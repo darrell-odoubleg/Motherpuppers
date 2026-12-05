@@ -28,14 +28,9 @@ const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct
 const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const d8 = (s) => new Date(`${s}T12:00:00Z`);
 const fmtD = (s, year = true) => { if (!s) return ''; const d = d8(s); return `${DOW[d.getUTCDay()]} ${MON[d.getUTCMonth()]} ${d.getUTCDate()}${year ? ', ' + d.getUTCFullYear() : ''}`; };
-const fmtRange = (r) => r.start_date === r.end_date
-  ? fmtD(r.start_date) + (r.hours ? ` · ${r.hours} hrs` : '')
-  : `${fmtD(r.start_date, d8(r.start_date).getUTCFullYear() !== d8(r.end_date).getUTCFullYear())} – ${fmtD(r.end_date)}`;
 const fmtTs = (ms) => new Date(ms).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
 const addDays = (s, n) => new Date(d8(s).getTime() + n * 86400000).toISOString().slice(0, 10);
-const days = (r) => Math.round((d8(r.end_date) - d8(r.start_date)) / 86400000) + 1;
 const kb = (n) => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
-const pill = (s) => `<span class="pill ${esc(s)}">${esc(s[0].toUpperCase() + s.slice(1))}</span>`;
 
 // ---- dialog helper: dialog({ title, html, ok, onOk(form) }) ----
 function dialog({ title, html, ok = 'Save', okClass = 'primary', onOk, cancel = 'Cancel' }) {
@@ -114,10 +109,6 @@ async function updateBadges() {
     const docs = await api('/api/documents');
     const n = docs.filter((d) => d.requires_ack && !(d.my_ack && d.my_ack.current)).length;
     $('signBadge').textContent = n; $('signBadge').classList.toggle('hidden', !n);
-    if (me.is_admin) {
-      const p = await api('/api/admin/timeoff?status=pending');
-      $('reqBadge').textContent = p.length; $('reqBadge').classList.toggle('hidden', !p.length);
-    }
   } catch {}
 }
 
@@ -129,7 +120,6 @@ VIEWS.home = { async render(v) {
   for (const d of h.to_sign) alerts.push(`<div class="alert warn">Please read and sign <a href="#policies">${esc(d.title)}</a>.</div>`);
   for (const f of h.my_expiring) alerts.push(`<div class="alert warn">Your <b>${esc(f.title)}</b> ${f.expires < me.today ? 'expired' : 'expires'} ${fmtD(f.expires)}. Upload the new one on <a href="#myinfo">My info</a>.</div>`);
   if (h.admin) {
-    if (h.admin.pending) alerts.push(`<div class="alert"><b>${h.admin.pending}</b> time-off request${h.admin.pending > 1 ? 's' : ''} waiting — <a href="#timeoff-admin">review</a>.</div>`);
     for (const d of h.admin.unsigned) alerts.push(`<div class="alert">Not signed yet: <a href="#policies">${esc(d.title)}</a> — ${esc(d.missing.join(', '))}</div>`);
     for (const f of h.admin.expiring) alerts.push(`<div class="alert warn"><a href="#staff/${f.user_id}">${esc(f.name)}</a>: ${esc(f.title)} ${f.expires < me.today ? 'expired' : 'expires'} ${fmtD(f.expires)}</div>`);
   }
@@ -144,16 +134,6 @@ VIEWS.home = { async render(v) {
             <div class="meta">${esc(a.author)} · ${fmtTs(a.created_at)}${a.updated_at ? ' (edited)' : ''}
             ${me.is_admin ? ` · <a href="#" data-edit="${a.id}">Edit</a>` : ''}</div>
             <div class="body">${esc(a.body)}</div></li>`).join('')}</ul>` : '<p class="empty">Nothing posted yet.</p>'}
-      </div>
-      <div>
-        <div class="card">
-          <div class="row"><h2>My time off</h2><span class="spacer"></span><a class="btn small primary" href="#timeoff">Request</a></div>
-          ${h.my_timeoff.length ? `<ul class="list">${h.my_timeoff.map((r) => `<li>${fmtRange(r)} · ${esc(r.kind)} ${pill(r.status)}</li>`).join('')}</ul>` : '<p class="empty">Nothing coming up.</p>'}
-        </div>
-        <div class="card">
-          <h2>Who's off (next 2 weeks)</h2>
-          ${h.off_soon.length ? `<ul class="list">${h.off_soon.map((r) => `<li><b>${esc(r.name)}</b> — ${fmtRange(r)}</li>`).join('')}</ul>` : '<p class="empty">Everyone is in.</p>'}
-        </div>
       </div>
     </div>`;
   if (me.is_admin) {
@@ -181,79 +161,6 @@ function editAnnouncement(a) {
     if (!confirm('Delete this announcement?')) return;
     try { await send('DELETE', `/api/admin/announcements/${a.id}`); $('dlg').close(); toast('Deleted'); reload(); } catch (err) { fail(err); }
   };
-}
-
-// ================= Time off (mine + calendar) =================
-const KINDS = ['Vacation', 'Sick', 'Personal', 'Unpaid', 'Other'];
-let calMonth = null;
-VIEWS.timeoff = { async render(v) {
-  const mine = await api('/api/timeoff');
-  if (!calMonth) calMonth = me.today.slice(0, 7);
-  v.innerHTML = `
-    <div class="grid">
-      <form class="card f" id="toForm">
-        <h2>Request time off</h2>
-        <div class="two">
-          <div><label for="toStart">First day off</label><input type="date" id="toStart" required min="${addDays(me.today, -30)}"></div>
-          <div><label for="toEnd">Last day off</label><input type="date" id="toEnd"></div>
-        </div>
-        <div class="two">
-          <div><label for="toKind">Type</label><select id="toKind">${KINDS.map((k) => `<option>${k}</option>`).join('')}</select></div>
-          <div id="hoursWrap"><label for="toHours">Hours (part day)</label><input type="number" id="toHours" min="0.5" max="24" step="0.5" placeholder="Whole day"></div>
-        </div>
-        <label for="toReason">Note (optional)</label>
-        <textarea id="toReason" class="short" maxlength="1000"></textarea>
-        <div class="err" id="toErr"></div>
-        <button class="btn primary big" type="submit">Send request</button>
-        <p class="help">Tammie gets an email and will approve or deny it here.</p>
-      </form>
-      <div class="card">
-        <h2>My requests</h2>
-        ${mine.length ? `<ul class="list">${mine.map((r) => `<li>
-          <div class="row"><b>${fmtRange(r)}</b>${pill(r.status)}<span class="spacer"></span>
-          ${['pending', 'approved'].includes(r.status) && r.end_date >= me.today ? `<button class="btn sm danger" data-cancel="${r.id}">Cancel</button>` : ''}</div>
-          <div class="meta">${esc(r.kind)}${r.start_date !== r.end_date ? ` · ${days(r)} days` : ''}${r.reason ? ' · ' + esc(r.reason) : ''}</div>
-          ${r.decided_by_name && r.status !== 'cancelled' ? `<div class="meta">${r.status === 'approved' ? 'Approved' : 'Denied'} by ${esc(r.decided_by_name)}${r.decision_note ? ': “' + esc(r.decision_note) + '”' : ''}</div>` : ''}
-        </li>`).join('')}</ul>` : '<p class="empty">No requests yet.</p>'}
-      </div>
-    </div>
-    <div class="card"><div class="row"><button class="btn sm" id="calPrev">‹</button><h2 id="calTitle" style="margin:0"></h2><button class="btn sm" id="calNext">›</button><span class="spacer"></span><span class="meta">Approved time off${me.is_admin ? ' (faded = pending)' : ''}</span></div>
-      <div id="cal" class="cal" style="margin-top:10px"></div></div>`;
-
-  const syncHours = () => { const s = $('toStart').value, e = $('toEnd').value; $('hoursWrap').style.visibility = !e || e === s ? 'visible' : 'hidden'; };
-  $('toStart').onchange = () => { if (!$('toEnd').value || $('toEnd').value < $('toStart').value) $('toEnd').value = $('toStart').value; $('toEnd').min = $('toStart').value; syncHours(); };
-  $('toEnd').onchange = syncHours;
-  $('toForm').onsubmit = async (e) => {
-    e.preventDefault(); $('toErr').textContent = '';
-    try {
-      await send('POST', '/api/timeoff', { start_date: $('toStart').value, end_date: $('toEnd').value || $('toStart').value, kind: $('toKind').value, hours: $('toHours').value, reason: $('toReason').value });
-      toast('Request sent'); reload();
-    } catch (err) { if (err.message !== 'Not signed in') $('toErr').textContent = err.message; }
-  };
-  for (const b of v.querySelectorAll('[data-cancel]')) b.onclick = async () => {
-    if (!confirm('Cancel this time-off request?')) return;
-    try { await send('POST', `/api/timeoff/${b.dataset.cancel}/cancel`); toast('Cancelled'); reload(); } catch (err) { fail(err); }
-  };
-  const shift = (n) => { const [y, m] = calMonth.split('-').map(Number); const d = new Date(Date.UTC(y, m - 1 + n, 1)); calMonth = d.toISOString().slice(0, 7); drawCal(); };
-  $('calPrev').onclick = () => shift(-1); $('calNext').onclick = () => shift(1);
-  drawCal();
-} };
-
-async function drawCal() {
-  const first = `${calMonth}-01`;
-  const start = addDays(first, -d8(first).getUTCDay());
-  const end = addDays(start, 41);
-  const rows = await api(`/api/timeoff/calendar?from=${start}&to=${end}`).catch(() => []);
-  const [y, m] = calMonth.split('-').map(Number);
-  $('calTitle').textContent = `${['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'][m - 1]} ${y}`;
-  let html = DOW.map((d) => `<div class="dow">${d}</div>`).join('');
-  for (let i = 0; i < 42; i++) {
-    const d = addDays(start, i);
-    const who = rows.filter((r) => r.start_date <= d && r.end_date >= d);
-    html += `<div class="day${d.slice(0, 7) !== calMonth ? ' other' : ''}${d === me.today ? ' today' : ''}"><span class="n">${Number(d.slice(8))}</span>
-      ${who.map((r) => `<span class="who${r.status === 'pending' ? ' pend' : ''}" style="background:${esc(r.color || '#7357a4')}" title="${esc(r.name)}${r.kind ? ' — ' + esc(r.kind) : ''}${r.hours ? ' (' + r.hours + ' hrs)' : ''}">${esc(r.name)}</span>`).join('')}</div>`;
-  }
-  $('cal').innerHTML = html;
 }
 
 // ================= Policies =================
@@ -484,8 +391,6 @@ async function staffDetail(v, id) {
       <div>
         <div class="card"><div class="row"><h2>Files</h2><span class="spacer"></span><button class="btn small" id="aUp">+ Upload</button></div>
           ${fileList(r.files, { admin: true, canDelete: () => true })}</div>
-        <div class="card"><h2>Time off</h2>
-          ${r.timeoff.length ? `<ul class="list">${r.timeoff.map((t) => `<li>${fmtRange(t)} · ${esc(t.kind)} ${pill(t.status)}</li>`).join('')}</ul>` : '<p class="empty">None.</p>'}</div>
       </div>
     </div>`;
   $('empForm').onsubmit = async (ev) => {
@@ -509,34 +414,6 @@ async function staffDetail(v, id) {
   $('aUp').onclick = () => uploadDialog(`/api/admin/staff/${id}/files`, { admin: true });
   wireDeletes(v);
 }
-
-// ================= Admin: requests =================
-let reqFilter = 'pending';
-VIEWS['timeoff-admin'] = { admin: true, async render(v) {
-  const rows = await api(`/api/admin/timeoff${reqFilter ? `?status=${reqFilter}` : ''}`);
-  v.innerHTML = `<div class="card"><div class="row"><h2>Time-off requests</h2><span class="spacer"></span>
-    <select id="reqFilter" style="width:auto">${[['pending', 'Waiting'], ['approved', 'Approved'], ['denied', 'Denied'], ['cancelled', 'Cancelled'], ['', 'All']].map(([k, l]) => `<option value="${k}" ${reqFilter === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
-    ${rows.length ? `<ul class="list">${rows.map((r) => `<li>
-      <div class="row"><b>${esc(r.name)}</b> — ${fmtRange(r)}${r.start_date !== r.end_date ? ` <span class="meta">(${days(r)} days)</span>` : ''} ${pill(r.status)}<span class="spacer"></span>
-      ${r.status === 'pending' ? `<button class="btn sm ok" data-dec="approved" data-id="${r.id}">Approve</button><button class="btn sm danger" data-dec="denied" data-id="${r.id}">Deny</button>` : ''}
-      ${r.status === 'approved' ? `<button class="btn sm" data-dec="denied" data-id="${r.id}">Change to denied</button>` : ''}
-      ${r.status === 'denied' ? `<button class="btn sm" data-dec="approved" data-id="${r.id}">Change to approved</button>` : ''}</div>
-      <div class="meta">${esc(r.kind)} · asked ${fmtTs(r.created_at)}${r.reason ? ` · “${esc(r.reason)}”` : ''}</div>
-      ${r.decided_by_name ? `<div class="meta">${r.status === 'cancelled' ? 'Cancelled' : r.status === 'approved' ? 'Approved' : 'Denied'} by ${esc(r.decided_by_name)} ${fmtTs(r.decided_at)}${r.decision_note ? `: “${esc(r.decision_note)}”` : ''}</div>` : ''}
-      ${r.status === 'pending' && r.email_error ? `<div class="meta unsigned">Email to Tammie hasn't gone through yet (retrying)</div>` : ''}
-    </li>`).join('')}</ul>` : '<p class="empty">Nothing here.</p>'}</div>`;
-  $('reqFilter').onchange = () => { reqFilter = $('reqFilter').value; reload(); };
-  for (const b of v.querySelectorAll('[data-dec]')) b.onclick = () => {
-    const r = rows.find((x) => x.id === Number(b.dataset.id));
-    const ok = b.dataset.dec === 'approved';
-    dialog({
-      title: `${ok ? 'Approve' : 'Deny'} ${r.name}'s time off?`,
-      html: `<p>${fmtRange(r)} · ${esc(r.kind)}</p><div class="f"><label>Note to ${esc(r.name)} (optional)</label><textarea name="note" class="short" maxlength="1000"></textarea></div>`,
-      ok: ok ? 'Approve' : 'Deny', okClass: ok ? 'ok' : 'danger',
-      async onOk(form) { await send('POST', `/api/admin/timeoff/${r.id}/decide`, { status: b.dataset.dec, note: val(form, 'note') }); toast(ok ? 'Approved' : 'Denied'); reload(); },
-    });
-  };
-} };
 
 // ================= Admin: activity =================
 VIEWS.activity = { admin: true, async render(v) {

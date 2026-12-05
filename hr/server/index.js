@@ -2,9 +2,9 @@
 // app's logins (shared/mpauth.js); any active login can use it. Cleaning admins
 // (is_admin) are HR admins.
 //
-// Staff: announcements, time-off requests, handbook/policies with sign-off, their own
+// Staff: announcements, handbook/policies with sign-off, their own
 // contact + emergency info, their certificates, and a staff directory.
-// Admins also: approve/deny time off, post announcements, upload policies and see who
+// Admins also: post announcements, upload policies and see who
 // has signed, and keep employee records (position, hire date, pay, private notes, files).
 //
 // On purpose this keeps no SSNs, bank details or tax forms: those stay with payroll.
@@ -16,7 +16,6 @@ const express = require('express');
 const multer = require('multer');
 const Database = require('better-sqlite3');
 const mpauth = require('../../shared/mpauth');
-const { notifyTimeOff } = require('./notify');
 
 const PORT = Number(process.env.PORT) || 5300;
 const TZ = process.env.TZ_NAME || 'America/Denver';
@@ -47,16 +46,6 @@ db.exec(`
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL,
     created_by INTEGER NOT NULL, created_at INTEGER NOT NULL
-  );
-  CREATE TABLE IF NOT EXISTS timeoff (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id INTEGER NOT NULL,
-    start_date TEXT NOT NULL, end_date TEXT NOT NULL,
-    kind TEXT NOT NULL, hours REAL, reason TEXT,
-    status TEXT NOT NULL DEFAULT 'pending',     -- pending / approved / denied / cancelled
-    decided_by INTEGER, decided_at INTEGER, decision_note TEXT,
-    created_at INTEGER NOT NULL,
-    emailed_at INTEGER, email_error TEXT, email_tries INTEGER NOT NULL DEFAULT 0
   );
   CREATE TABLE IF NOT EXISTS announcements (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -207,15 +196,11 @@ app.get('/api/home', requireUser, (req, res) => {
     announcements: db.prepare('SELECT id, title, body, pinned, created_by, created_at, updated_at FROM announcements ORDER BY pinned DESC, created_at DESC LIMIT 20').all()
       .map((a) => ({ ...a, author: userName(a.created_by) })),
     to_sign: docsToSign(req.user.id),
-    my_timeoff: db.prepare("SELECT * FROM timeoff WHERE user_id = ? AND status IN ('pending','approved') AND end_date >= ? ORDER BY start_date").all(req.user.id, t),
-    off_soon: db.prepare("SELECT user_id, start_date, end_date, kind, hours FROM timeoff WHERE status = 'approved' AND end_date >= ? AND start_date <= ? ORDER BY start_date").all(t, addDays(t, 14))
-      .map((r) => ({ ...r, name: userName(r.user_id), kind: req.user.is_admin || r.user_id === req.user.id ? r.kind : null })),
     my_expiring: db.prepare('SELECT id, title, expires FROM staff_files WHERE user_id = ? AND staff_visible = 1 AND expires IS NOT NULL AND expires <= ? ORDER BY expires').all(req.user.id, addDays(t, 30)),
     profile_missing: !db.prepare("SELECT 1 FROM profiles WHERE user_id = ? AND COALESCE(phone,'') <> '' AND COALESCE(emergency_name,'') <> '' AND COALESCE(emergency_phone,'') <> ''").get(req.user.id),
   };
   if (req.user.is_admin) {
     out.admin = {
-      pending: db.prepare("SELECT COUNT(*) n FROM timeoff WHERE status = 'pending'").get().n,
       expiring: db.prepare('SELECT id, user_id, title, expires FROM staff_files WHERE expires IS NOT NULL AND expires <= ? ORDER BY expires').all(addDays(t, 30))
         .map((r) => ({ ...r, name: userName(r.user_id) })),
       unsigned: db.prepare('SELECT id, title, version FROM documents WHERE archived = 0 AND requires_ack = 1').all().map((d) => {
@@ -273,89 +258,6 @@ app.get('/api/directory', requireUser, (req, res) => {
     };
   }));
 });
-
-// ---- time off --------------------------------------------------------------------------
-const KINDS = ['Vacation', 'Sick', 'Personal', 'Unpaid', 'Other'];
-const withNames = (rows) => rows.map((r) => ({ ...r, name: userName(r.user_id), decided_by_name: r.decided_by ? userName(r.decided_by) : null }));
-
-app.get('/api/timeoff', requireUser, (req, res) => {
-  res.json(withNames(db.prepare('SELECT * FROM timeoff WHERE user_id = ? ORDER BY start_date DESC, id DESC LIMIT 200').all(req.user.id)));
-});
-
-// Everyone's approved time off for a month view (names + dates only).
-app.get('/api/timeoff/calendar', requireUser, h((req, res) => {
-  const from = optDate(req.query.from) || today();
-  const to = optDate(req.query.to) || addDays(from, 42);
-  const rows = db.prepare("SELECT id, user_id, start_date, end_date, hours, kind, status FROM timeoff WHERE status IN ('approved','pending') AND end_date >= ? AND start_date <= ? ORDER BY start_date").all(from, to);
-  res.json(rows.filter((r) => r.status === 'approved' || req.user.is_admin || r.user_id === req.user.id)
-    .map((r) => ({ ...r, name: userName(r.user_id), color: (users.prepare('SELECT color FROM users WHERE id = ?').get(r.user_id) || {}).color, kind: req.user.is_admin || r.user_id === req.user.id ? r.kind : null })));
-}));
-
-app.post('/api/timeoff', requireUser, h(async (req, res) => {
-  const b = req.body || {};
-  const start = optDate(b.start_date), end = optDate(b.end_date) || start;
-  if (!start) throw httpErr(400, 'Pick the first day off');
-  if (end < start) throw httpErr(400, 'The last day is before the first day');
-  if (end > addDays(start, 60)) throw httpErr(400, 'That is more than 60 days — please talk to Tammie');
-  if (start < addDays(today(), -30)) throw httpErr(400, 'That date is too far in the past');
-  const kind = KINDS.includes(b.kind) ? b.kind : 'Other';
-  let hours = b.hours === '' || b.hours == null ? null : Number(b.hours);
-  if (hours != null && (!(hours > 0) || hours > 24)) throw httpErr(400, 'Hours must be between 0 and 24');
-  if (hours != null && start !== end) hours = null;   // partial day only for one day
-  const reason = str(b.reason, 1000) || null;
-  const id = db.prepare('INSERT INTO timeoff (user_id, start_date, end_date, kind, hours, reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-    .run(req.user.id, start, end, kind, hours, reason, Date.now()).lastInsertRowid;
-  log(req.user.id, 'timeoff', `Requested ${kind} ${start}${end !== start ? ' to ' + end : ''}`);
-  deliver(id);   // email admins in the background
-  res.json({ ok: true, id });
-}));
-
-app.post('/api/timeoff/:id/cancel', requireUser, h((req, res) => {
-  const r = db.prepare('SELECT * FROM timeoff WHERE id = ?').get(Number(req.params.id));
-  if (!r || (r.user_id !== req.user.id && !req.user.is_admin)) throw httpErr(404, 'Not found');
-  if (!['pending', 'approved'].includes(r.status)) throw httpErr(400, 'That request is already closed');
-  if (r.status === 'approved' && r.end_date < today() && !req.user.is_admin) throw httpErr(400, 'That time off is already past');
-  db.prepare("UPDATE timeoff SET status = 'cancelled', decided_by = ?, decided_at = ? WHERE id = ?").run(req.user.id, Date.now(), r.id);
-  log(req.user.id, 'timeoff', `Cancelled time off #${r.id} (${userName(r.user_id)} ${r.start_date})`);
-  res.json({ ok: true });
-}));
-
-app.get('/api/admin/timeoff', requireAdmin, (req, res) => {
-  const status = ['pending', 'approved', 'denied', 'cancelled'].includes(req.query.status) ? req.query.status : null;
-  const rows = status
-    ? db.prepare(`SELECT * FROM timeoff WHERE status = ? ORDER BY ${status === 'pending' ? 'start_date ASC' : 'start_date DESC'}, id DESC LIMIT 300`).all(status)
-    : db.prepare('SELECT * FROM timeoff ORDER BY start_date DESC, id DESC LIMIT 300').all();
-  res.json(withNames(rows));
-});
-
-app.post('/api/admin/timeoff/:id/decide', requireAdmin, h((req, res) => {
-  const r = db.prepare('SELECT * FROM timeoff WHERE id = ?').get(Number(req.params.id));
-  if (!r) throw httpErr(404, 'Not found');
-  const status = req.body && req.body.status;
-  if (!['approved', 'denied'].includes(status)) throw httpErr(400, 'Approve or deny');
-  if (r.status === 'cancelled') throw httpErr(400, 'That request was cancelled');
-  const note = str(req.body.note, 1000) || null;
-  db.prepare('UPDATE timeoff SET status = ?, decided_by = ?, decided_at = ?, decision_note = ? WHERE id = ?').run(status, req.user.id, Date.now(), note, r.id);
-  log(req.user.id, 'timeoff', `${status === 'approved' ? 'Approved' : 'Denied'} ${userName(r.user_id)} ${r.kind} ${r.start_date}${r.end_date !== r.start_date ? ' to ' + r.end_date : ''}`);
-  res.json({ ok: true });
-}));
-
-// Emails a new request to NOTIFY_TO; failures retry every 10 minutes for 2 days.
-async function deliver(id) {
-  const r = db.prepare('SELECT * FROM timeoff WHERE id = ?').get(id);
-  if (!r || r.emailed_at || r.status !== 'pending') return;
-  try {
-    await notifyTimeOff({ ...r, name: userName(r.user_id) });
-    db.prepare('UPDATE timeoff SET emailed_at = ?, email_error = NULL, email_tries = email_tries + 1 WHERE id = ?').run(Date.now(), id);
-  } catch (err) {
-    console.error(`timeoff ${id} email failed:`, err.message);
-    db.prepare('UPDATE timeoff SET email_error = ?, email_tries = email_tries + 1 WHERE id = ?').run(String(err.message).slice(0, 500), id);
-  }
-}
-setInterval(async () => {
-  const rows = db.prepare("SELECT id FROM timeoff WHERE emailed_at IS NULL AND status = 'pending' AND created_at > ? ORDER BY id").all(Date.now() - 2 * 86400000);
-  for (const r of rows) await deliver(r.id);
-}, 10 * 60000).unref();
 
 // ---- announcements ----------------------------------------------------------------------
 app.post('/api/admin/announcements', requireAdmin, h((req, res) => {
@@ -504,7 +406,6 @@ app.get('/api/admin/staff/:id', requireAdmin, (req, res) => {
     notes: db.prepare('SELECT * FROM notes WHERE user_id = ? ORDER BY created_at DESC').all(id).map((n) => ({ ...n, by: userName(n.created_by) })),
     files: db.prepare('SELECT id, title, orig_name, size, expires, staff_visible, uploaded_by, created_at FROM staff_files WHERE user_id = ? ORDER BY created_at DESC').all(id)
       .map((f) => ({ ...f, uploaded_by_name: userName(f.uploaded_by) })),
-    timeoff: withNames(db.prepare('SELECT * FROM timeoff WHERE user_id = ? ORDER BY start_date DESC LIMIT 50').all(id)),
     unsigned: docsToSign(id),
   });
 });
