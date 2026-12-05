@@ -16,6 +16,7 @@ const express = require('express');
 const multer = require('multer');
 const Database = require('better-sqlite3');
 const mpauth = require('../../shared/mpauth');
+const pawpartner = require('./pawpartner');
 
 const PORT = Number(process.env.PORT) || 5300;
 const TZ = process.env.TZ_NAME || 'America/Denver';
@@ -75,6 +76,12 @@ db.exec(`
     staff_visible INTEGER NOT NULL DEFAULT 1,
     uploaded_by INTEGER NOT NULL, created_at INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS pp_events (       -- PawPartner schedule, replaced on every sync
+    uid TEXT PRIMARY KEY, person TEXT NOT NULL, kind TEXT NOT NULL, job TEXT, note TEXT,
+    start_date TEXT NOT NULL, start_time TEXT, end_date TEXT NOT NULL, end_time TEXT
+  );
+  CREATE INDEX IF NOT EXISTS pp_events_person ON pp_events (person, start_date);
+  CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
   CREATE TABLE IF NOT EXISTS activity (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL, action TEXT NOT NULL, detail TEXT, at INTEGER NOT NULL
@@ -87,6 +94,13 @@ const users = new Database(process.env.CLEANING_DB || path.join(__dirname, '..',
 });
 const staffList = () => users.prepare('SELECT id, name, username, color, is_admin FROM users WHERE active = 1 ORDER BY name COLLATE NOCASE').all();
 const userName = (id) => (users.prepare('SELECT name FROM users WHERE id = ?').get(id) || {}).name || `#${id}`;
+
+// Older databases: the PawPartner name a login goes by, when the first name doesn't match.
+if (!db.prepare("SELECT 1 FROM pragma_table_info('employment') WHERE name = 'pawpartner_name'").get()) {
+  db.exec('ALTER TABLE employment ADD COLUMN pawpartner_name TEXT');
+}
+const getSetting = (k) => (db.prepare('SELECT value FROM settings WHERE key = ?').get(k) || {}).value || null;
+const setSetting = (k, v) => db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(k, v == null ? null : String(v));
 
 const log = (uid, action, detail) => db.prepare('INSERT INTO activity (user_id, action, detail, at) VALUES (?, ?, ?, ?)').run(uid, action, detail || null, Date.now());
 
@@ -197,6 +211,7 @@ app.get('/api/home', requireUser, (req, res) => {
       .map((a) => ({ ...a, author: userName(a.created_by) })),
     to_sign: docsToSign(req.user.id),
     my_expiring: db.prepare('SELECT id, title, expires FROM staff_files WHERE user_id = ? AND staff_visible = 1 AND expires IS NOT NULL AND expires <= ? ORDER BY expires').all(req.user.id, addDays(t, 30)),
+    my_shifts: scheduleFor(req.user.id, t, addDays(t, 13)),
     profile_missing: !db.prepare("SELECT 1 FROM profiles WHERE user_id = ? AND COALESCE(phone,'') <> '' AND COALESCE(emergency_name,'') <> '' AND COALESCE(emergency_phone,'') <> ''").get(req.user.id),
   };
   if (req.user.is_admin) {
@@ -391,6 +406,8 @@ app.get('/api/admin/staff', requireAdmin, (req, res) => {
       ...s, position: e.position || null, hire_date: e.hire_date || null, emp_type: e.emp_type || null, status: e.status || null,
       phone: p.phone || null, has_emergency: !!(p.emergency_name && p.emergency_phone),
       unsigned: docsToSign(s.id).length,
+      pawpartner: personFor(s.id),
+      next_shift: (() => { const p = personFor(s.id); return p ? db.prepare("SELECT start_date, start_time, end_time, job FROM pp_events WHERE person = ? AND kind = 'shift' AND start_date >= ? ORDER BY start_date, start_time LIMIT 1").get(p, t) || null : null; })(),
       expiring: db.prepare('SELECT COUNT(*) n FROM staff_files WHERE user_id = ? AND expires IS NOT NULL AND expires <= ?').get(s.id, addDays(t, 30)).n,
     };
   }));
@@ -407,6 +424,9 @@ app.get('/api/admin/staff/:id', requireAdmin, (req, res) => {
     files: db.prepare('SELECT id, title, orig_name, size, expires, staff_visible, uploaded_by, created_at FROM staff_files WHERE user_id = ? ORDER BY created_at DESC').all(id)
       .map((f) => ({ ...f, uploaded_by_name: userName(f.uploaded_by) })),
     unsigned: docsToSign(id),
+    pawpartner: personFor(id),
+    pawpartner_names: ppPeople(),
+    schedule: scheduleFor(id, addDays(today(), -14), addDays(today(), 70)),
   });
 });
 
@@ -429,11 +449,12 @@ app.put('/api/admin/staff/:id/employment', requireAdmin, h((req, res) => {
     position: str(b.position, 80) || null, hire_date: optDate(b.hire_date), end_date: optDate(b.end_date),
     emp_type: str(b.emp_type, 40) || null, status: str(b.status, 40) || null,
     pay_rate_cents: pay, pay_unit: ['hour', 'year', 'week'].includes(b.pay_unit) ? b.pay_unit : 'hour',
+    pawpartner_name: str(b.pawpartner_name, 120) || null,
   };
-  db.prepare(`INSERT INTO employment (user_id, position, hire_date, end_date, emp_type, status, pay_rate_cents, pay_unit, updated_at)
-    VALUES (@user_id, @position, @hire_date, @end_date, @emp_type, @status, @pay_rate_cents, @pay_unit, @updated_at)
+  db.prepare(`INSERT INTO employment (user_id, position, hire_date, end_date, emp_type, status, pay_rate_cents, pay_unit, pawpartner_name, updated_at)
+    VALUES (@user_id, @position, @hire_date, @end_date, @emp_type, @status, @pay_rate_cents, @pay_unit, @pawpartner_name, @updated_at)
     ON CONFLICT(user_id) DO UPDATE SET position = excluded.position, hire_date = excluded.hire_date, end_date = excluded.end_date,
-      emp_type = excluded.emp_type, status = excluded.status, pay_rate_cents = excluded.pay_rate_cents, pay_unit = excluded.pay_unit, updated_at = excluded.updated_at`)
+      emp_type = excluded.emp_type, status = excluded.status, pay_rate_cents = excluded.pay_rate_cents, pay_unit = excluded.pay_unit, pawpartner_name = excluded.pawpartner_name, updated_at = excluded.updated_at`)
     .run({ ...v, user_id: id, updated_at: Date.now() });
   log(req.user.id, 'employment', `Updated employment record for ${userName(id)}`);
   res.json({ ok: true });
@@ -471,6 +492,93 @@ app.post('/api/admin/staff/:id/files', requireAdmin, takeFile, h((req, res) => {
 app.get('/api/admin/activity', requireAdmin, (req, res) => {
   res.json(db.prepare('SELECT * FROM activity ORDER BY id DESC LIMIT 300').all().map((a) => ({ ...a, name: userName(a.user_id) })));
 });
+
+// ---- PawPartner schedule ---------------------------------------------------------------------------
+// The PawPartner names seen in the feed.
+const ppPeople = () => db.prepare('SELECT DISTINCT person FROM pp_events ORDER BY person COLLATE NOCASE').all().map((r) => r.person);
+
+// The PawPartner name for a login: the one set on their record, else the only feed name
+// whose first name matches the login's name ("Megan" → "Megan Munson").
+function personFor(userId) {
+  const e = db.prepare('SELECT pawpartner_name FROM employment WHERE user_id = ?').get(userId);
+  if (e && e.pawpartner_name) return e.pawpartner_name;
+  const u = users.prepare('SELECT name FROM users WHERE id = ?').get(userId);
+  if (!u) return null;
+  const first = u.name.trim().split(/\s+/)[0].toLowerCase();
+  const full = u.name.trim().toLowerCase();
+  const people = ppPeople();
+  const exact = people.filter((p) => p.toLowerCase() === full);
+  if (exact.length === 1) return exact[0];
+  const hits = people.filter((p) => p.split(/\s+/)[0].toLowerCase() === first);
+  return hits.length === 1 ? hits[0] : null;
+}
+
+const scheduleRows = (person, from, to) => db.prepare(`SELECT uid, person, kind, job, note, start_date, start_time, end_date, end_time
+  FROM pp_events WHERE person = ? AND end_date >= ? AND start_date <= ? ORDER BY start_date, start_time`).all(person, from, to);
+function scheduleFor(userId, from, to) {
+  const person = personFor(userId);
+  return person ? scheduleRows(person, from, to) : [];
+}
+const syncInfo = () => ({ synced_at: Number(getSetting('pp_synced_at')) || null, error: getSetting('pp_error'), tried_at: Number(getSetting('pp_tried_at')) || null });
+
+let syncing = null;
+async function syncSchedule() {
+  if (syncing) return syncing;
+  syncing = (async () => {
+    setSetting('pp_tried_at', Date.now());
+    try {
+      const events = await pawpartner.fetchSchedule();
+      if (!events.length) throw new Error('PawPartner calendar came back empty');
+      const ins = db.prepare(`INSERT OR REPLACE INTO pp_events (uid, person, kind, job, note, start_date, start_time, end_date, end_time)
+        VALUES (@uid, @person, @kind, @job, @note, @start_date, @start_time, @end_date, @end_time)`);
+      db.transaction(() => { db.exec('DELETE FROM pp_events'); for (const e of events) ins.run(e); })();
+      setSetting('pp_synced_at', Date.now());
+      setSetting('pp_error', null);
+      return events.length;
+    } catch (err) {
+      console.error('PawPartner schedule sync failed:', err.message);
+      setSetting('pp_error', String(err.message).slice(0, 300));
+      throw err;
+    } finally { syncing = null; }
+  })();
+  return syncing;
+}
+// Every 30 minutes (PawPartner's own feed says to check every 15), and at start-up.
+if (process.env.PAWPARTNER_ICS_URL) {
+  setTimeout(() => syncSchedule().catch(() => {}), 3000).unref();
+  setInterval(() => syncSchedule().catch(() => {}), 30 * 60000).unref();
+}
+
+app.get('/api/schedule', requireUser, h((req, res) => {
+  const from = optDate(req.query.from) || addDays(today(), -7);
+  const to = optDate(req.query.to) || addDays(from, 70);
+  if (to > addDays(from, 400)) throw httpErr(400, 'That range is too long');
+  res.json({ person: personFor(req.user.id), events: scheduleFor(req.user.id, from, to), sync: syncInfo() });
+}));
+
+// Everyone's week (admins): each login with their PawPartner shifts.
+app.get('/api/admin/schedule', requireAdmin, h((req, res) => {
+  const from = optDate(req.query.from) || today();
+  const to = optDate(req.query.to) || addDays(from, 6);
+  if (to > addDays(from, 62)) throw httpErr(400, 'That range is too long');
+  const matched = new Set();
+  const rows = staffList().map((s) => {
+    const person = personFor(s.id);
+    if (person) matched.add(person);
+    return { id: s.id, name: s.name, color: s.color, person, events: person ? scheduleRows(person, from, to) : [] };
+  });
+  // PawPartner people with no login here still show, so nobody's shifts go missing.
+  for (const p of ppPeople()) if (!matched.has(p)) rows.push({ id: null, name: p, color: '#9a94a6', person: p, events: scheduleRows(p, from, to) });
+  res.json({ from, to, rows, sync: syncInfo() });
+}));
+
+app.post('/api/admin/schedule/refresh', requireAdmin, h(async (req, res) => {
+  const last = Number(getSetting('pp_tried_at')) || 0;
+  if (Date.now() - last < 60000) throw httpErr(429, 'It just refreshed — try again in a minute');
+  const n = await syncSchedule().catch((err) => { throw httpErr(502, `PawPartner: ${err.message}`); });
+  log(req.user.id, 'schedule', `Refreshed the PawPartner schedule (${n} entries)`);
+  res.json({ ok: true, count: n, sync: syncInfo() });
+}));
 
 // ---- errors + static -----------------------------------------------------------------------------
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));

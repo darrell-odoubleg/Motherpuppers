@@ -28,6 +28,12 @@ const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct
 const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const d8 = (s) => new Date(`${s}T12:00:00Z`);
 const fmtD = (s, year = true) => { if (!s) return ''; const d = d8(s); return `${DOW[d.getUTCDay()]} ${MON[d.getUTCMonth()]} ${d.getUTCDate()}${year ? ', ' + d.getUTCFullYear() : ''}`; };
+// "06:00" → "6 AM", "19:30" → "7:30 PM"
+const fmtT = (t) => { if (!t) return ''; const [h, m] = t.split(':').map(Number); return `${h % 12 || 12}${m ? ':' + String(m).padStart(2, '0') : ''} ${h < 12 ? 'AM' : 'PM'}`; };
+const mins = (t) => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
+const shiftHours = (e) => (e.kind === 'shift' && e.start_time && e.end_time && e.start_date === e.end_date ? Math.max(0, mins(e.end_time) - mins(e.start_time)) / 60 : 0);
+const hrs = (n) => `${Math.round(n * 100) / 100} hr${n === 1 ? '' : 's'}`;
+const mondayOf = (d) => addDays(d, -((d8(d).getUTCDay() + 6) % 7));
 const fmtTs = (ms) => new Date(ms).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
 const addDays = (s, n) => new Date(d8(s).getTime() + n * 86400000).toISOString().slice(0, 10);
 const kb = (n) => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
@@ -135,6 +141,11 @@ VIEWS.home = { async render(v) {
             ${me.is_admin ? ` · <a href="#" data-edit="${a.id}">Edit</a>` : ''}</div>
             <div class="body">${esc(a.body)}</div></li>`).join('')}</ul>` : '<p class="empty">Nothing posted yet.</p>'}
       </div>
+      <div class="card">
+        <div class="row"><h2>My shifts</h2><span class="spacer"></span><a class="btn small" href="#schedule">Full schedule</a></div>
+        <p class="help" style="margin-top:-6px">Next 2 weeks, from PawPartner</p>
+        ${scheduleList(h.my_shifts, { empty: 'No shifts in PawPartner for the next 2 weeks.', weeks: false })}
+      </div>
     </div>`;
   if (me.is_admin) {
     $('newAnn').onclick = () => editAnnouncement(null);
@@ -162,6 +173,67 @@ function editAnnouncement(a) {
     try { await send('DELETE', `/api/admin/announcements/${a.id}`); $('dlg').close(); toast('Deleted'); reload(); } catch (err) { fail(err); }
   };
 }
+
+// ================= Schedule (from PawPartner) =================
+// A list of shifts and unavailable times, grouped by week with each week's hours.
+function scheduleList(events, { empty = 'Nothing scheduled.', weeks = true, notes = true } = {}) {
+  if (!events.length) return `<p class="empty">${esc(empty)}</p>`;
+  const groups = new Map();
+  for (const e of events) { const k = weeks ? mondayOf(e.start_date) : 'all'; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(e); }
+  return [...groups].map(([wk, list]) => {
+    const total = list.reduce((n, e) => n + shiftHours(e), 0);
+    return `${weeks ? `<h3 class="wk">Week of ${fmtD(wk, false)}${total ? ` <span class="meta">· ${hrs(total)}</span>` : ''}</h3>` : ''}
+    <ul class="list sched">${list.map((e) => `<li class="${e.kind}${e.end_date < me.today ? ' past' : ''}${e.start_date <= me.today && e.end_date >= me.today ? ' now' : ''}">
+      <span class="sd">${fmtD(e.start_date, false)}${e.end_date !== e.start_date ? ` – ${fmtD(e.end_date, false)}` : ''}</span>
+      <span class="st">${e.start_time ? `${fmtT(e.start_time)} – ${fmtT(e.end_time)}` : 'All day'}</span>
+      <span class="sj">${e.kind === 'shift' ? `${esc(e.job || 'Shift')}${shiftHours(e) ? ` <span class="meta">(${hrs(shiftHours(e))})</span>` : ''}` : '<b>Unavailable</b>'}${notes && e.note ? `<div class="meta">${esc(e.note)}</div>` : ''}</span>
+    </li>`).join('')}</ul>`;
+  }).join('');
+}
+const syncLine = (s) => `<span class="meta">${s.synced_at ? `From PawPartner · updated ${fmtTs(s.synced_at)}` : 'Not loaded from PawPartner yet'}${s.error ? ` · <span class="unsigned">last try failed: ${esc(s.error)}</span>` : ''}</span>`;
+
+let schedWeek = null, schedMode = null;
+VIEWS.schedule = { async render(v) {
+  if (!schedMode) schedMode = me.is_admin ? 'everyone' : 'mine';
+  const toggle = me.is_admin ? `<select id="schedMode" style="width:auto"><option value="everyone" ${schedMode === 'everyone' ? 'selected' : ''}>Everyone (week)</option><option value="mine" ${schedMode === 'mine' ? 'selected' : ''}>My schedule</option></select>
+    <button class="btn small" id="schedRefresh">Refresh from PawPartner</button>` : '';
+  if (schedMode === 'mine') {
+    const r = await api(`/api/schedule?from=${addDays(me.today, -7)}&to=${addDays(me.today, 84)}`);
+    v.innerHTML = `<div class="card"><div class="row"><h2>My schedule</h2><span class="spacer"></span>${toggle}</div>
+      ${syncLine(r.sync)}
+      ${r.person ? scheduleList(r.events, { empty: 'Nothing in PawPartner for you from last week through the next 12 weeks.' })
+        : '<p class="empty">Your login isn’t matched to anyone in PawPartner yet. Let Tammie know.</p>'}
+      <p class="help">Shifts are set in PawPartner. Ask Tammie about changes.</p></div>`;
+  } else {
+    if (!schedWeek) schedWeek = mondayOf(me.today);
+    const r = await api(`/api/admin/schedule?from=${schedWeek}&to=${addDays(schedWeek, 6)}`);
+    const dayList = [...Array(7)].map((_, i) => addDays(schedWeek, i));
+    v.innerHTML = `<div class="card"><div class="row"><button class="btn sm" id="wkPrev">‹</button><h2 style="margin:0">Week of ${fmtD(schedWeek)}</h2><button class="btn sm" id="wkNext">›</button>
+      ${schedWeek !== mondayOf(me.today) ? '<button class="btn sm" id="wkToday">This week</button>' : ''}<span class="spacer"></span>${toggle}</div>
+      ${syncLine(r.sync)}
+      <div class="scroll" style="margin-top:10px"><table class="t week"><tr><th>Staff</th>${dayList.map((d) => `<th class="${d === me.today ? 'today' : ''}">${fmtD(d, false).replace(' ', '<br>')}</th>`).join('')}<th>Hours</th></tr>
+      ${r.rows.map((p) => {
+        const total = p.events.filter((e) => e.start_date >= schedWeek && e.start_date <= dayList[6]).reduce((n, e) => n + shiftHours(e), 0);
+        return `<tr><td>${p.id ? `<a href="#staff/${p.id}"><span class="dot" style="background:${esc(p.color)}"></span>${esc(p.name)}</a>` : `<span class="dot" style="background:${esc(p.color)}"></span>${esc(p.name)} <span class="meta">(no login)</span>`}
+          ${p.id && !p.person ? '<div class="meta">not in PawPartner</div>' : ''}</td>
+          ${dayList.map((d) => `<td class="${d === me.today ? 'today' : ''}">${p.events.filter((e) => e.start_date <= d && e.end_date >= d).map((e) => e.kind === 'shift'
+            ? `<div class="chip" style="border-color:${esc(p.color)}" title="${esc(e.job || '')}">${fmtT(e.start_time)}–${fmtT(e.end_time)}</div>`
+            : `<div class="chip off" title="${esc(e.note || '')}">Unavail.${e.start_time && !(e.start_time <= '06:00' && e.end_time >= '21:00') ? `<br>${fmtT(e.start_time)}–${fmtT(e.end_time)}` : ''}</div>`).join('')}</td>`).join('')}
+          <td><b>${total ? hrs(total) : ''}</b></td></tr>`;
+      }).join('')}</table></div>
+      <p class="help">Hover “Unavail.” for the note. Notes are only shown to admins and to that person.</p></div>`;
+    $('wkPrev').onclick = () => { schedWeek = addDays(schedWeek, -7); reload(); };
+    $('wkNext').onclick = () => { schedWeek = addDays(schedWeek, 7); reload(); };
+    if ($('wkToday')) $('wkToday').onclick = () => { schedWeek = mondayOf(me.today); reload(); };
+  }
+  if (me.is_admin) {
+    $('schedMode').onchange = () => { schedMode = $('schedMode').value; reload(); };
+    $('schedRefresh').onclick = async () => {
+      $('schedRefresh').disabled = true;
+      try { const r = await send('POST', '/api/admin/schedule/refresh'); toast(`Updated — ${r.count} entries`); reload(); } catch (err) { fail(err); $('schedRefresh').disabled = false; }
+    };
+  }
+} };
 
 // ================= Policies =================
 VIEWS.policies = { async render(v) {
@@ -344,12 +416,12 @@ VIEWS.staff = { admin: true, async render(v, arg) {
   if (arg) return staffDetail(v, Number(arg));
   const list = await api('/api/admin/staff');
   v.innerHTML = `<div class="card"><h2>Staff records</h2><p class="help" style="margin-top:-6px">Logins are added and turned off on the cleaning app's admin page; everyone active shows here.</p>
-    <div class="scroll"><table class="t"><tr><th>Name</th><th>Position</th><th>Started</th><th>Type</th><th>Phone</th><th>Needs</th></tr>
+    <div class="scroll"><table class="t"><tr><th>Name</th><th>Position</th><th>Started</th><th>Type</th><th>Next shift</th><th>Needs</th></tr>
     ${list.map((s) => {
       const needs = [!s.has_emergency && 'emergency contact', s.unsigned && `${s.unsigned} to sign`, s.expiring && `${s.expiring} expiring`].filter(Boolean);
       return `<tr class="click" data-id="${s.id}"><td><span class="dot" style="background:${esc(s.color)}"></span><b>${esc(s.name)}</b>${s.is_admin ? ' <span class="pill">Admin</span>' : ''}</td>
         <td>${esc(s.position || '')}</td><td>${s.hire_date ? fmtD(s.hire_date) : ''}</td><td>${esc(s.emp_type || '')}${s.status && s.status !== 'Active' ? ` · ${esc(s.status)}` : ''}</td>
-        <td>${esc(s.phone || '')}</td><td class="${needs.length ? 'unsigned' : 'signed'}">${needs.length ? esc(needs.join(', ')) : '✓'}</td></tr>`;
+        <td>${s.next_shift ? `${fmtD(s.next_shift.start_date, false)} ${fmtT(s.next_shift.start_time)}–${fmtT(s.next_shift.end_time)}` : s.pawpartner ? '<span class="meta">none scheduled</span>' : '<span class="meta">not in PawPartner</span>'}</td><td class="${needs.length ? 'unsigned' : 'signed'}">${needs.length ? esc(needs.join(', ')) : '✓'}</td></tr>`;
     }).join('')}</table></div></div>`;
   for (const tr of v.querySelectorAll('tr[data-id]')) tr.onclick = () => { location.hash = `staff/${tr.dataset.id}`; };
 } };
@@ -374,6 +446,8 @@ async function staffDetail(v, id) {
           <div><label>Pay rate ($)</label><input type="text" inputmode="decimal" name="pay_rate" value="${e.pay_rate_cents != null ? (e.pay_rate_cents / 100).toFixed(2) : ''}"></div>
           <div><label>Per</label><select name="pay_unit">${['hour', 'week', 'year'].map((t) => `<option ${(e.pay_unit || 'hour') === t ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
           <div><label>End date</label><input type="date" name="end_date" value="${esc(e.end_date)}"></div>
+          <div><label>PawPartner name</label><select name="pawpartner_name"><option value="">${e.pawpartner_name ? 'Match by first name' : r.pawpartner ? `Auto: ${esc(r.pawpartner)}` : 'Auto: no match'}</option>
+            ${r.pawpartner_names.map((n) => `<option ${e.pawpartner_name === n ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div>
         </div>
         <button class="btn primary big" type="submit">Save employment</button>
         <p class="help">Staff see their position, start date and type on My info — not pay or notes.</p>
@@ -392,11 +466,13 @@ async function staffDetail(v, id) {
         <div class="card"><div class="row"><h2>Files</h2><span class="spacer"></span><button class="btn small" id="aUp">+ Upload</button></div>
           ${fileList(r.files, { admin: true, canDelete: () => true })}</div>
       </div>
-    </div>`;
+    </div>
+    <div class="card"><h2>Schedule <span class="meta">(PawPartner${r.pawpartner ? ': ' + esc(r.pawpartner) : ''})</span></h2>
+      ${r.pawpartner ? scheduleList(r.schedule, { empty: 'Nothing in PawPartner from 2 weeks ago to 10 weeks ahead.', notes: true }) : '<p class="empty">No PawPartner name matches this login. Pick one under Employment → PawPartner name.</p>'}</div>`;
   $('empForm').onsubmit = async (ev) => {
     ev.preventDefault();
     const f = $('empForm'), o = {};
-    for (const k of ['position', 'emp_type', 'hire_date', 'status', 'pay_rate', 'pay_unit', 'end_date']) o[k] = val(f, k);
+    for (const k of ['position', 'emp_type', 'hire_date', 'status', 'pay_rate', 'pay_unit', 'end_date', 'pawpartner_name']) o[k] = val(f, k);
     try { await send('PUT', `/api/admin/staff/${id}/employment`, o); toast('Saved'); } catch (err) { fail(err); }
   };
   $('aprofForm').onsubmit = async (ev) => {
