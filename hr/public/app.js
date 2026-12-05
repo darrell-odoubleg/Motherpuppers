@@ -1,0 +1,550 @@
+// Mother Puppers HR portal (single page, tabs by #hash).
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+let me = null;
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, opts);
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401) { showLogin(data.no_access ? data.error : ''); throw new Error('Not signed in'); }
+  if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
+  return data;
+}
+const send = (method, path, body) => api(path, body instanceof FormData
+  ? { method, body }
+  : { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+
+function toast(msg) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.classList.remove('hidden');
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => t.classList.add('hidden'), 2800);
+}
+const fail = (err) => { if (err.message !== 'Not signed in') toast(err.message); };
+
+// ---- dates ----
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const d8 = (s) => new Date(`${s}T12:00:00Z`);
+const fmtD = (s, year = true) => { if (!s) return ''; const d = d8(s); return `${DOW[d.getUTCDay()]} ${MON[d.getUTCMonth()]} ${d.getUTCDate()}${year ? ', ' + d.getUTCFullYear() : ''}`; };
+const fmtRange = (r) => r.start_date === r.end_date
+  ? fmtD(r.start_date) + (r.hours ? ` · ${r.hours} hrs` : '')
+  : `${fmtD(r.start_date, d8(r.start_date).getUTCFullYear() !== d8(r.end_date).getUTCFullYear())} – ${fmtD(r.end_date)}`;
+const fmtTs = (ms) => new Date(ms).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+const addDays = (s, n) => new Date(d8(s).getTime() + n * 86400000).toISOString().slice(0, 10);
+const days = (r) => Math.round((d8(r.end_date) - d8(r.start_date)) / 86400000) + 1;
+const kb = (n) => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+const pill = (s) => `<span class="pill ${esc(s)}">${esc(s[0].toUpperCase() + s.slice(1))}</span>`;
+
+// ---- dialog helper: dialog({ title, html, ok, onOk(form) }) ----
+function dialog({ title, html, ok = 'Save', okClass = 'primary', onOk, cancel = 'Cancel' }) {
+  const d = $('dlg'), f = $('dlgForm');
+  f.innerHTML = `<h2>${esc(title)}</h2>${html}<div class="err" id="dlgErr"></div>
+    <div class="row end">${cancel ? `<button class="btn" value="cancel" formnovalidate>${esc(cancel)}</button>` : ''}${ok ? `<button class="btn ${okClass}" value="ok" id="dlgOk">${esc(ok)}</button>` : ''}</div>`;
+  f.onsubmit = async (e) => {
+    if (e.submitter && e.submitter.value === 'cancel') return;
+    e.preventDefault();
+    if (!onOk) return d.close();
+    $('dlgErr').textContent = '';
+    const b = $('dlgOk'); b.disabled = true;
+    try { if ((await onOk(f)) !== false) d.close(); } catch (err) { if (err.message !== 'Not signed in') $('dlgErr').textContent = err.message; else d.close(); } finally { b.disabled = false; }
+  };
+  d.showModal();
+  return f;
+}
+const val = (f, name) => (f.elements[name] ? f.elements[name].value : '');
+
+// ---- sign-in ----
+function showLogin(msg) {
+  me = null;
+  if ($('dlg').open) $('dlg').close();
+  if (msg) $('loginErr').textContent = msg;
+  if (!$('login').classList.contains('hidden')) return;
+  $('app').classList.add('hidden');
+  $('login').classList.remove('hidden');
+  $('loginErr').textContent = msg || '';
+  $('loginForm').reset();
+  $('view').innerHTML = '';
+}
+
+async function start() {
+  try { me = await api('/api/me'); } catch { return; }
+  $('login').classList.add('hidden');
+  $('app').classList.remove('hidden');
+  $('meName').textContent = me.name;
+  document.body.classList.toggle('admin', me.is_admin);
+  route();
+}
+
+$('loginForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('loginErr').textContent = '';
+  try {
+    await send('POST', '/api/login', { username: $('u').value, password: $('p').value });
+    $('loginForm').reset();
+    await start();
+  } catch (err) {
+    $('loginErr').textContent = err.message === 'Not signed in' ? 'Wrong username or password' : err.message;
+  }
+});
+$('logout').addEventListener('click', async () => {
+  try { await send('POST', '/api/logout'); } catch {}
+  showLogin('');
+});
+
+// ---- routing ----
+const VIEWS = {};
+async function route() {
+  if (!me) return;
+  let [tab, arg] = (location.hash.slice(1) || 'home').split('/');
+  if (!VIEWS[tab] || (VIEWS[tab].admin && !me.is_admin)) tab = 'home';
+  for (const a of document.querySelectorAll('#tabs a')) a.classList.toggle('on', a.dataset.tab === tab);
+  const v = $('view');
+  try {
+    await VIEWS[tab].render(v, arg);
+  } catch (err) { if (err.message !== 'Not signed in') v.innerHTML = `<div class="card"><p class="err">${esc(err.message)}</p></div>`; }
+  updateBadges();
+}
+window.addEventListener('hashchange', route);
+const reload = () => route();
+
+async function updateBadges() {
+  try {
+    const docs = await api('/api/documents');
+    const n = docs.filter((d) => d.requires_ack && !(d.my_ack && d.my_ack.current)).length;
+    $('signBadge').textContent = n; $('signBadge').classList.toggle('hidden', !n);
+    if (me.is_admin) {
+      const p = await api('/api/admin/timeoff?status=pending');
+      $('reqBadge').textContent = p.length; $('reqBadge').classList.toggle('hidden', !p.length);
+    }
+  } catch {}
+}
+
+// ================= Home =================
+VIEWS.home = { async render(v) {
+  const h = await api('/api/home');
+  const alerts = [];
+  if (h.profile_missing) alerts.push(`<div class="alert">Please add your phone number and an emergency contact on <a href="#myinfo">My info</a>.</div>`);
+  for (const d of h.to_sign) alerts.push(`<div class="alert warn">Please read and sign <a href="#policies">${esc(d.title)}</a>.</div>`);
+  for (const f of h.my_expiring) alerts.push(`<div class="alert warn">Your <b>${esc(f.title)}</b> ${f.expires < me.today ? 'expired' : 'expires'} ${fmtD(f.expires)}. Upload the new one on <a href="#myinfo">My info</a>.</div>`);
+  if (h.admin) {
+    if (h.admin.pending) alerts.push(`<div class="alert"><b>${h.admin.pending}</b> time-off request${h.admin.pending > 1 ? 's' : ''} waiting — <a href="#timeoff-admin">review</a>.</div>`);
+    for (const d of h.admin.unsigned) alerts.push(`<div class="alert">Not signed yet: <a href="#policies">${esc(d.title)}</a> — ${esc(d.missing.join(', '))}</div>`);
+    for (const f of h.admin.expiring) alerts.push(`<div class="alert warn"><a href="#staff/${f.user_id}">${esc(f.name)}</a>: ${esc(f.title)} ${f.expires < me.today ? 'expired' : 'expires'} ${fmtD(f.expires)}</div>`);
+  }
+  v.innerHTML = `
+    <h2>Hi ${esc(me.name)} 🐾</h2>
+    ${alerts.join('') || ''}
+    <div class="grid">
+      <div class="card">
+        <div class="row"><h2>Announcements</h2><span class="spacer"></span>${me.is_admin ? '<button class="btn small" id="newAnn">+ New</button>' : ''}</div>
+        ${h.announcements.length ? `<ul class="list">${h.announcements.map((a) => `
+          <li class="ann"><h3>${a.pinned ? '<span class="pin" title="Pinned">📌</span> ' : ''}${esc(a.title)}</h3>
+            <div class="meta">${esc(a.author)} · ${fmtTs(a.created_at)}${a.updated_at ? ' (edited)' : ''}
+            ${me.is_admin ? ` · <a href="#" data-edit="${a.id}">Edit</a>` : ''}</div>
+            <div class="body">${esc(a.body)}</div></li>`).join('')}</ul>` : '<p class="empty">Nothing posted yet.</p>'}
+      </div>
+      <div>
+        <div class="card">
+          <div class="row"><h2>My time off</h2><span class="spacer"></span><a class="btn small primary" href="#timeoff">Request</a></div>
+          ${h.my_timeoff.length ? `<ul class="list">${h.my_timeoff.map((r) => `<li>${fmtRange(r)} · ${esc(r.kind)} ${pill(r.status)}</li>`).join('')}</ul>` : '<p class="empty">Nothing coming up.</p>'}
+        </div>
+        <div class="card">
+          <h2>Who's off (next 2 weeks)</h2>
+          ${h.off_soon.length ? `<ul class="list">${h.off_soon.map((r) => `<li><b>${esc(r.name)}</b> — ${fmtRange(r)}</li>`).join('')}</ul>` : '<p class="empty">Everyone is in.</p>'}
+        </div>
+      </div>
+    </div>`;
+  if (me.is_admin) {
+    $('newAnn').onclick = () => editAnnouncement(null);
+    for (const a of v.querySelectorAll('[data-edit]')) a.onclick = (e) => { e.preventDefault(); editAnnouncement(h.announcements.find((x) => x.id === Number(a.dataset.edit))); };
+  }
+} };
+
+function editAnnouncement(a) {
+  const f = dialog({
+    title: a ? 'Edit announcement' : 'New announcement',
+    html: `<div class="f"><label>Title</label><input type="text" name="title" maxlength="150" required value="${esc(a ? a.title : '')}">
+      <label>Message</label><textarea name="body" maxlength="5000" required>${esc(a ? a.body : '')}</textarea>
+      <label class="check"><input type="checkbox" name="pinned" ${a && a.pinned ? 'checked' : ''}> Pin to the top</label>
+      ${a ? '<p><button type="button" class="btn small danger" id="annDel">Delete this announcement</button></p>' : ''}</div>`,
+    ok: a ? 'Save' : 'Post',
+    async onOk(form) {
+      const body = { title: val(form, 'title'), body: val(form, 'body'), pinned: form.elements.pinned.checked };
+      await send(a ? 'PUT' : 'POST', a ? `/api/admin/announcements/${a.id}` : '/api/admin/announcements', body);
+      toast(a ? 'Saved' : 'Posted'); reload();
+    },
+  });
+  f.classList.add('f');
+  if (a) $('annDel').onclick = async () => {
+    if (!confirm('Delete this announcement?')) return;
+    try { await send('DELETE', `/api/admin/announcements/${a.id}`); $('dlg').close(); toast('Deleted'); reload(); } catch (err) { fail(err); }
+  };
+}
+
+// ================= Time off (mine + calendar) =================
+const KINDS = ['Vacation', 'Sick', 'Personal', 'Unpaid', 'Other'];
+let calMonth = null;
+VIEWS.timeoff = { async render(v) {
+  const mine = await api('/api/timeoff');
+  if (!calMonth) calMonth = me.today.slice(0, 7);
+  v.innerHTML = `
+    <div class="grid">
+      <form class="card f" id="toForm">
+        <h2>Request time off</h2>
+        <div class="two">
+          <div><label for="toStart">First day off</label><input type="date" id="toStart" required min="${addDays(me.today, -30)}"></div>
+          <div><label for="toEnd">Last day off</label><input type="date" id="toEnd"></div>
+        </div>
+        <div class="two">
+          <div><label for="toKind">Type</label><select id="toKind">${KINDS.map((k) => `<option>${k}</option>`).join('')}</select></div>
+          <div id="hoursWrap"><label for="toHours">Hours (part day)</label><input type="number" id="toHours" min="0.5" max="24" step="0.5" placeholder="Whole day"></div>
+        </div>
+        <label for="toReason">Note (optional)</label>
+        <textarea id="toReason" class="short" maxlength="1000"></textarea>
+        <div class="err" id="toErr"></div>
+        <button class="btn primary big" type="submit">Send request</button>
+        <p class="help">Tammie gets an email and will approve or deny it here.</p>
+      </form>
+      <div class="card">
+        <h2>My requests</h2>
+        ${mine.length ? `<ul class="list">${mine.map((r) => `<li>
+          <div class="row"><b>${fmtRange(r)}</b>${pill(r.status)}<span class="spacer"></span>
+          ${['pending', 'approved'].includes(r.status) && r.end_date >= me.today ? `<button class="btn sm danger" data-cancel="${r.id}">Cancel</button>` : ''}</div>
+          <div class="meta">${esc(r.kind)}${r.start_date !== r.end_date ? ` · ${days(r)} days` : ''}${r.reason ? ' · ' + esc(r.reason) : ''}</div>
+          ${r.decided_by_name && r.status !== 'cancelled' ? `<div class="meta">${r.status === 'approved' ? 'Approved' : 'Denied'} by ${esc(r.decided_by_name)}${r.decision_note ? ': “' + esc(r.decision_note) + '”' : ''}</div>` : ''}
+        </li>`).join('')}</ul>` : '<p class="empty">No requests yet.</p>'}
+      </div>
+    </div>
+    <div class="card"><div class="row"><button class="btn sm" id="calPrev">‹</button><h2 id="calTitle" style="margin:0"></h2><button class="btn sm" id="calNext">›</button><span class="spacer"></span><span class="meta">Approved time off${me.is_admin ? ' (faded = pending)' : ''}</span></div>
+      <div id="cal" class="cal" style="margin-top:10px"></div></div>`;
+
+  const syncHours = () => { const s = $('toStart').value, e = $('toEnd').value; $('hoursWrap').style.visibility = !e || e === s ? 'visible' : 'hidden'; };
+  $('toStart').onchange = () => { if (!$('toEnd').value || $('toEnd').value < $('toStart').value) $('toEnd').value = $('toStart').value; $('toEnd').min = $('toStart').value; syncHours(); };
+  $('toEnd').onchange = syncHours;
+  $('toForm').onsubmit = async (e) => {
+    e.preventDefault(); $('toErr').textContent = '';
+    try {
+      await send('POST', '/api/timeoff', { start_date: $('toStart').value, end_date: $('toEnd').value || $('toStart').value, kind: $('toKind').value, hours: $('toHours').value, reason: $('toReason').value });
+      toast('Request sent'); reload();
+    } catch (err) { if (err.message !== 'Not signed in') $('toErr').textContent = err.message; }
+  };
+  for (const b of v.querySelectorAll('[data-cancel]')) b.onclick = async () => {
+    if (!confirm('Cancel this time-off request?')) return;
+    try { await send('POST', `/api/timeoff/${b.dataset.cancel}/cancel`); toast('Cancelled'); reload(); } catch (err) { fail(err); }
+  };
+  const shift = (n) => { const [y, m] = calMonth.split('-').map(Number); const d = new Date(Date.UTC(y, m - 1 + n, 1)); calMonth = d.toISOString().slice(0, 7); drawCal(); };
+  $('calPrev').onclick = () => shift(-1); $('calNext').onclick = () => shift(1);
+  drawCal();
+} };
+
+async function drawCal() {
+  const first = `${calMonth}-01`;
+  const start = addDays(first, -d8(first).getUTCDay());
+  const end = addDays(start, 41);
+  const rows = await api(`/api/timeoff/calendar?from=${start}&to=${end}`).catch(() => []);
+  const [y, m] = calMonth.split('-').map(Number);
+  $('calTitle').textContent = `${['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'][m - 1]} ${y}`;
+  let html = DOW.map((d) => `<div class="dow">${d}</div>`).join('');
+  for (let i = 0; i < 42; i++) {
+    const d = addDays(start, i);
+    const who = rows.filter((r) => r.start_date <= d && r.end_date >= d);
+    html += `<div class="day${d.slice(0, 7) !== calMonth ? ' other' : ''}${d === me.today ? ' today' : ''}"><span class="n">${Number(d.slice(8))}</span>
+      ${who.map((r) => `<span class="who${r.status === 'pending' ? ' pend' : ''}" style="background:${esc(r.color || '#7357a4')}" title="${esc(r.name)}${r.kind ? ' — ' + esc(r.kind) : ''}${r.hours ? ' (' + r.hours + ' hrs)' : ''}">${esc(r.name)}</span>`).join('')}</div>`;
+  }
+  $('cal').innerHTML = html;
+}
+
+// ================= Policies =================
+VIEWS.policies = { async render(v) {
+  const docs = await api(`/api/documents${me.is_admin ? '?all=1' : ''}`);
+  const groups = {};
+  for (const d of docs) (groups[d.category || 'General'] ||= []).push(d);
+  v.innerHTML = `
+    <div class="row"><h2>Handbook &amp; policies</h2><span class="spacer"></span>${me.is_admin ? '<button class="btn small primary" id="addDoc">+ Add document</button>' : ''}</div>
+    ${docs.length ? Object.entries(groups).map(([g, list]) => `<div class="card"><h3 style="margin-top:0">${esc(g)}</h3><ul class="list">${list.map((d) => `
+      <li class="doc"><span class="ic">${d.orig_name.toLowerCase().endsWith('.pdf') ? '📄' : '📎'}</span>
+        <div class="grow">
+          <div><b>${esc(d.title)}</b>${d.archived ? ' <span class="pill">Archived</span>' : ''}</div>
+          ${d.description ? `<div class="meta">${esc(d.description)}</div>` : ''}
+          <div class="meta">${esc(d.orig_name)} · ${kb(d.size)}${d.version > 1 ? ` · version ${d.version}` : ''}</div>
+          ${d.requires_ack ? (d.my_ack && d.my_ack.current
+            ? `<div class="signed">✓ You signed this ${fmtTs(d.my_ack.at)}</div>`
+            : `<div class="unsigned">${d.my_ack ? 'Updated since you signed — please read and sign again' : 'Please read and sign'}</div>`) : ''}
+        </div>
+        <div class="row">
+          <a class="btn sm" href="/api/documents/${d.id}/file" target="_blank" rel="noopener">Open</a>
+          ${d.requires_ack && !(d.my_ack && d.my_ack.current) && !d.archived ? `<button class="btn sm primary" data-sign="${d.id}">Sign</button>` : ''}
+          ${me.is_admin ? `${d.requires_ack ? `<button class="btn sm" data-who="${d.id}">Who signed</button>` : ''}<button class="btn sm" data-editdoc="${d.id}">Edit</button>` : ''}
+        </div></li>`).join('')}</ul></div>`).join('') : `<div class="card"><p class="empty">No documents yet.${me.is_admin ? ' Add the employee handbook and any policies staff should read.' : ''}</p></div>`}`;
+
+  for (const b of v.querySelectorAll('[data-sign]')) b.onclick = () => signDoc(docs.find((d) => d.id === Number(b.dataset.sign)));
+  if (me.is_admin) {
+    $('addDoc').onclick = () => editDoc(null);
+    for (const b of v.querySelectorAll('[data-editdoc]')) b.onclick = () => editDoc(docs.find((d) => d.id === Number(b.dataset.editdoc)));
+    for (const b of v.querySelectorAll('[data-who]')) b.onclick = () => whoSigned(Number(b.dataset.who));
+  }
+} };
+
+function signDoc(d) {
+  const isPdf = d.orig_name.toLowerCase().endsWith('.pdf');
+  dialog({
+    title: `Sign: ${d.title}`,
+    html: `${isPdf ? `<iframe class="frame" src="/api/documents/${d.id}/file"></iframe>` : `<p><a class="btn" href="/api/documents/${d.id}/file" target="_blank" rel="noopener">Open the document</a></p>`}
+      <p>By typing my name below I confirm that I have read <b>${esc(d.title)}</b>, understand it, and agree to follow it.</p>
+      <div class="f"><label>Type your full name</label><input type="text" name="typed" maxlength="120" required autocomplete="off"></div>`,
+    ok: 'I have read this — sign',
+    async onOk(form) {
+      await send('POST', `/api/documents/${d.id}/ack`, { typed_name: val(form, 'typed') });
+      toast('Signed — thank you'); reload();
+    },
+  });
+}
+
+function editDoc(d) {
+  dialog({
+    title: d ? 'Edit document' : 'Add document',
+    html: `<div class="f">
+      <label>Title</label><input type="text" name="title" maxlength="150" required value="${esc(d ? d.title : '')}" placeholder="Employee Handbook">
+      <label>Section</label><input type="text" name="category" maxlength="60" value="${esc(d ? d.category || '' : '')}" placeholder="Handbook, Safety, Forms…" list="cats">
+      <datalist id="cats"><option>Handbook</option><option>Policies</option><option>Safety</option><option>Forms</option><option>Training</option></datalist>
+      <label>Short description (optional)</label><input type="text" name="description" maxlength="1000" value="${esc(d ? d.description || '' : '')}">
+      <label>${d ? 'Replace file (optional — staff will need to sign again)' : 'File'}</label><input type="file" name="file" ${d ? '' : 'required'} accept=".pdf,.doc,.docx,.xls,.xlsx,.txt,.jpg,.jpeg,.png">
+      <label class="check"><input type="checkbox" name="requires_ack" ${d && d.requires_ack ? 'checked' : ''}> Staff must read and sign this</label>
+      ${d ? `<label class="check"><input type="checkbox" name="archived" ${d.archived ? 'checked' : ''}> Archived (hidden from staff)</label>` : ''}
+      </div>`,
+    ok: d ? 'Save' : 'Add',
+    async onOk(form) {
+      const fd = new FormData();
+      for (const k of ['title', 'category', 'description']) fd.append(k, val(form, k));
+      fd.append('requires_ack', form.elements.requires_ack.checked ? '1' : '0');
+      if (d) fd.append('archived', form.elements.archived.checked ? '1' : '0');
+      if (form.elements.file.files[0]) fd.append('file', form.elements.file.files[0]);
+      await send(d ? 'PUT' : 'POST', d ? `/api/admin/documents/${d.id}` : '/api/admin/documents', fd);
+      toast('Saved'); reload();
+    },
+  });
+}
+
+async function whoSigned(id) {
+  try {
+    const r = await api(`/api/admin/documents/${id}/acks`);
+    dialog({
+      title: `${r.title} (v${r.version})`,
+      html: `<table class="t"><tr><th>Staff</th><th>Signed</th></tr>${r.staff.map((s) => `<tr><td>${esc(s.name)}</td><td>${s.signed
+        ? `<span class="signed">✓ ${fmtTs(s.signed.at)}</span><div class="meta">as “${esc(s.signed.typed_name)}”</div>`
+        : `<span class="unsigned">Not yet</span>${s.earlier ? `<div class="meta">signed v${s.earlier.version} ${fmtTs(s.earlier.at)}</div>` : ''}`}</td></tr>`).join('')}</table>`,
+      ok: null, cancel: 'Close',
+    });
+  } catch (err) { fail(err); }
+}
+
+// ================= My info =================
+const PROFILE_FORM = (p) => `
+  <div class="two">
+    <div><label>Legal name</label><input type="text" name="legal_name" maxlength="120" value="${esc(p.legal_name)}"></div>
+    <div><label>Birthday</label><input type="date" name="birthday" value="${esc(p.birthday)}"></div>
+    <div><label>Phone</label><input type="tel" name="phone" maxlength="40" value="${esc(p.phone)}"></div>
+    <div><label>Email</label><input type="email" name="email" maxlength="160" value="${esc(p.email)}"></div>
+  </div>
+  <label>Mailing address</label><textarea name="address" class="short" maxlength="400">${esc(p.address)}</textarea>
+  <h3>Emergency contact</h3>
+  <div class="two">
+    <div><label>Name</label><input type="text" name="emergency_name" maxlength="120" value="${esc(p.emergency_name)}"></div>
+    <div><label>Relationship</label><input type="text" name="emergency_relation" maxlength="60" value="${esc(p.emergency_relation)}"></div>
+    <div><label>Phone</label><input type="tel" name="emergency_phone" maxlength="40" value="${esc(p.emergency_phone)}"></div>
+    <div><label>Shirt size</label><select name="shirt_size">${['', 'XS', 'S', 'M', 'L', 'XL', '2XL', '3XL'].map((s) => `<option ${p.shirt_size === s ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
+  </div>
+  <label class="check"><input type="checkbox" name="share_contact" ${p.share_contact !== 0 ? 'checked' : ''}> Show my phone and email in the staff directory</label>`;
+const profileBody = (f) => {
+  const o = {};
+  for (const k of ['legal_name', 'birthday', 'phone', 'email', 'address', 'emergency_name', 'emergency_relation', 'emergency_phone', 'shirt_size']) o[k] = val(f, k);
+  o.share_contact = f.elements.share_contact.checked;
+  return o;
+};
+const fileList = (files, { admin = false, canDelete } = {}) => files.length ? `<ul class="list">${files.map((f) => `<li class="doc">
+    <span class="ic">📎</span><div class="grow"><b>${esc(f.title)}</b>${admin && !f.staff_visible ? ' <span class="pill">Admin only</span>' : ''}
+    <div class="meta">${esc(f.orig_name)} · ${kb(f.size)} · added ${fmtTs(f.created_at)} by ${esc(f.uploaded_by_name)}</div>
+    ${f.expires ? `<div class="${f.expires < me.today ? 'unsigned' : f.expires <= addDays(me.today, 30) ? 'unsigned' : 'meta'}">${f.expires < me.today ? 'Expired' : 'Expires'} ${fmtD(f.expires)}</div>` : ''}</div>
+    <div class="row"><a class="btn sm" href="/api/files/${f.id}" target="_blank" rel="noopener">Open</a>
+    ${canDelete(f) ? `<button class="btn sm danger" data-delfile="${f.id}">Delete</button>` : ''}</div></li>`).join('')}</ul>` : '<p class="empty">No files yet.</p>';
+function wireDeletes(v) {
+  for (const b of v.querySelectorAll('[data-delfile]')) b.onclick = async () => {
+    if (!confirm('Delete this file?')) return;
+    try { await send('DELETE', `/api/files/${b.dataset.delfile}`); toast('Deleted'); reload(); } catch (err) { fail(err); }
+  };
+}
+function uploadDialog(url, { admin = false } = {}) {
+  dialog({
+    title: 'Upload a file',
+    html: `<div class="f"><label>What is it?</label><input type="text" name="title" maxlength="150" required placeholder="Pet CPR certificate">
+      <label>File</label><input type="file" name="file" required accept=".pdf,.jpg,.jpeg,.png,.heic,.webp,.doc,.docx,.xls,.xlsx,.txt">
+      <label>Expires (optional)</label><input type="date" name="expires">
+      ${admin ? '<label class="check"><input type="checkbox" name="staff_visible" checked> Staff member can see this file</label>' : ''}</div>`,
+    ok: 'Upload',
+    async onOk(form) {
+      const fd = new FormData();
+      fd.append('title', val(form, 'title')); fd.append('expires', val(form, 'expires'));
+      if (admin) fd.append('staff_visible', form.elements.staff_visible.checked ? '1' : '0');
+      fd.append('file', form.elements.file.files[0]);
+      await send('POST', url, fd);
+      toast('Uploaded'); reload();
+    },
+  });
+}
+
+VIEWS.myinfo = { async render(v) {
+  const [{ profile: p, employment: e }, files] = await Promise.all([api('/api/profile'), api('/api/files')]);
+  v.innerHTML = `
+    <div class="grid">
+      <form class="card f" id="profForm"><h2>My info</h2>${PROFILE_FORM(p)}
+        <div class="err" id="profErr"></div><button class="btn primary big" type="submit">Save</button>
+        <p class="privacy">Only you and the owners can see your address, birthday year and emergency contact. Please don't put Social Security, bank or tax details here — those go through payroll.</p>
+      </form>
+      <div>
+        <div class="card"><h2>My job</h2>
+          <table class="t"><tr><td class="meta">Position</td><td>${esc(e.position || '—')}</td></tr>
+          <tr><td class="meta">Start date</td><td>${e.hire_date ? fmtD(e.hire_date) : '—'}</td></tr>
+          <tr><td class="meta">Type</td><td>${esc(e.emp_type || '—')}</td></tr></table>
+          <p class="help">Something wrong here? Let Tammie know.</p></div>
+        <div class="card"><div class="row"><h2>My certificates &amp; files</h2><span class="spacer"></span><button class="btn small" id="upFile">+ Upload</button></div>
+          ${fileList(files, { canDelete: (f) => f.mine })}</div>
+      </div>
+    </div>`;
+  $('profForm').onsubmit = async (ev) => {
+    ev.preventDefault(); $('profErr').textContent = '';
+    try { await send('PUT', '/api/profile', profileBody($('profForm'))); toast('Saved'); } catch (err) { if (err.message !== 'Not signed in') $('profErr').textContent = err.message; }
+  };
+  $('upFile').onclick = () => uploadDialog('/api/files');
+  wireDeletes(v);
+} };
+
+// ================= Directory =================
+VIEWS.directory = { async render(v) {
+  const list = await api('/api/directory');
+  v.innerHTML = `<div class="card"><h2>Staff directory</h2><div class="scroll"><table class="t">
+    <tr><th>Name</th><th>Position</th><th>Phone</th><th>Email</th><th>Birthday</th></tr>
+    ${list.map((s) => `<tr><td><span class="dot" style="background:${esc(s.color)}"></span><b>${esc(s.name)}</b></td><td>${esc(s.position || '')}</td>
+      <td>${s.phone ? `<a href="tel:${esc(s.phone.replace(/[^\d+]/g, ''))}">${esc(s.phone)}</a>` : ''}</td>
+      <td>${s.email ? `<a href="mailto:${esc(s.email)}">${esc(s.email)}</a>` : ''}</td>
+      <td>${s.birthday ? `${MON[Number(s.birthday.slice(0, 2)) - 1]} ${Number(s.birthday.slice(3))}` : ''}</td></tr>`).join('')}
+    </table></div></div>`;
+} };
+
+// ================= Admin: staff =================
+VIEWS.staff = { admin: true, async render(v, arg) {
+  if (arg) return staffDetail(v, Number(arg));
+  const list = await api('/api/admin/staff');
+  v.innerHTML = `<div class="card"><h2>Staff records</h2><p class="help" style="margin-top:-6px">Logins are added and turned off on the cleaning app's admin page; everyone active shows here.</p>
+    <div class="scroll"><table class="t"><tr><th>Name</th><th>Position</th><th>Started</th><th>Type</th><th>Phone</th><th>Needs</th></tr>
+    ${list.map((s) => {
+      const needs = [!s.has_emergency && 'emergency contact', s.unsigned && `${s.unsigned} to sign`, s.expiring && `${s.expiring} expiring`].filter(Boolean);
+      return `<tr class="click" data-id="${s.id}"><td><span class="dot" style="background:${esc(s.color)}"></span><b>${esc(s.name)}</b>${s.is_admin ? ' <span class="pill">Admin</span>' : ''}</td>
+        <td>${esc(s.position || '')}</td><td>${s.hire_date ? fmtD(s.hire_date) : ''}</td><td>${esc(s.emp_type || '')}${s.status && s.status !== 'Active' ? ` · ${esc(s.status)}` : ''}</td>
+        <td>${esc(s.phone || '')}</td><td class="${needs.length ? 'unsigned' : 'signed'}">${needs.length ? esc(needs.join(', ')) : '✓'}</td></tr>`;
+    }).join('')}</table></div></div>`;
+  for (const tr of v.querySelectorAll('tr[data-id]')) tr.onclick = () => { location.hash = `staff/${tr.dataset.id}`; };
+} };
+
+const EMP_TYPES = ['', 'Full-time', 'Part-time', 'Seasonal', 'Contractor'];
+const EMP_STATUS = ['Active', 'On leave', 'Former'];
+const NOTE_KINDS = ['Note', 'Praise', 'Review', 'Coaching', 'Write-up'];
+
+async function staffDetail(v, id) {
+  const r = await api(`/api/admin/staff/${id}`);
+  const e = r.employment, p = r.profile;
+  v.innerHTML = `<a class="back" href="#staff">‹ All staff</a>
+    <h2><span class="dot" style="background:${esc(r.user.color)}"></span>${esc(r.user.name)} <span class="meta">(${esc(r.user.username)})</span></h2>
+    ${r.unsigned.length ? `<div class="alert warn">Not signed: ${r.unsigned.map((d) => esc(d.title)).join(', ')}</div>` : ''}
+    <div class="grid">
+      <form class="card f" id="empForm"><h2>Employment <span class="meta">(admins only)</span></h2>
+        <div class="two">
+          <div><label>Position</label><input type="text" name="position" maxlength="80" value="${esc(e.position)}" placeholder="Kennel tech, Groomer…"></div>
+          <div><label>Type</label><select name="emp_type">${EMP_TYPES.map((t) => `<option ${e.emp_type === t ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+          <div><label>Start date</label><input type="date" name="hire_date" value="${esc(e.hire_date)}"></div>
+          <div><label>Status</label><select name="status">${EMP_STATUS.map((t) => `<option ${(e.status || 'Active') === t ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+          <div><label>Pay rate ($)</label><input type="text" inputmode="decimal" name="pay_rate" value="${e.pay_rate_cents != null ? (e.pay_rate_cents / 100).toFixed(2) : ''}"></div>
+          <div><label>Per</label><select name="pay_unit">${['hour', 'week', 'year'].map((t) => `<option ${(e.pay_unit || 'hour') === t ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+          <div><label>End date</label><input type="date" name="end_date" value="${esc(e.end_date)}"></div>
+        </div>
+        <button class="btn primary big" type="submit">Save employment</button>
+        <p class="help">Staff see their position, start date and type on My info — not pay or notes.</p>
+      </form>
+      <form class="card f" id="aprofForm"><h2>Contact info</h2>${PROFILE_FORM(p)}<button class="btn primary big" type="submit">Save contact info</button></form>
+    </div>
+    <div class="grid" style="margin-top:16px">
+      <div class="card"><h2>Notes <span class="meta">(admins only)</span></h2>
+        <form class="f" id="noteForm"><div class="row"><select name="kind" style="width:auto">${NOTE_KINDS.map((k) => `<option>${k}</option>`).join('')}</select></div>
+          <textarea name="body" class="short" maxlength="5000" placeholder="What happened, what was agreed…" required></textarea>
+          <button class="btn small primary" type="submit" style="margin-top:6px">Add note</button></form>
+        ${r.notes.length ? `<ul class="list" style="margin-top:10px">${r.notes.map((n) => `<li><div class="row"><span class="note-kind ${esc(n.kind)}">${esc(n.kind)}</span><span class="meta">${fmtTs(n.created_at)} · ${esc(n.by)}</span><span class="spacer"></span><button class="btn sm danger" data-delnote="${n.id}">Delete</button></div>
+          <div style="white-space:pre-wrap">${esc(n.body)}</div></li>`).join('')}</ul>` : '<p class="empty">No notes.</p>'}
+      </div>
+      <div>
+        <div class="card"><div class="row"><h2>Files</h2><span class="spacer"></span><button class="btn small" id="aUp">+ Upload</button></div>
+          ${fileList(r.files, { admin: true, canDelete: () => true })}</div>
+        <div class="card"><h2>Time off</h2>
+          ${r.timeoff.length ? `<ul class="list">${r.timeoff.map((t) => `<li>${fmtRange(t)} · ${esc(t.kind)} ${pill(t.status)}</li>`).join('')}</ul>` : '<p class="empty">None.</p>'}</div>
+      </div>
+    </div>`;
+  $('empForm').onsubmit = async (ev) => {
+    ev.preventDefault();
+    const f = $('empForm'), o = {};
+    for (const k of ['position', 'emp_type', 'hire_date', 'status', 'pay_rate', 'pay_unit', 'end_date']) o[k] = val(f, k);
+    try { await send('PUT', `/api/admin/staff/${id}/employment`, o); toast('Saved'); } catch (err) { fail(err); }
+  };
+  $('aprofForm').onsubmit = async (ev) => {
+    ev.preventDefault();
+    try { await send('PUT', `/api/admin/staff/${id}/profile`, profileBody($('aprofForm'))); toast('Saved'); } catch (err) { fail(err); }
+  };
+  $('noteForm').onsubmit = async (ev) => {
+    ev.preventDefault();
+    try { await send('POST', `/api/admin/staff/${id}/notes`, { kind: val($('noteForm'), 'kind'), body: val($('noteForm'), 'body') }); toast('Note added'); reload(); } catch (err) { fail(err); }
+  };
+  for (const b of v.querySelectorAll('[data-delnote]')) b.onclick = async () => {
+    if (!confirm('Delete this note? This can’t be undone.')) return;
+    try { await send('DELETE', `/api/admin/notes/${b.dataset.delnote}`); toast('Deleted'); reload(); } catch (err) { fail(err); }
+  };
+  $('aUp').onclick = () => uploadDialog(`/api/admin/staff/${id}/files`, { admin: true });
+  wireDeletes(v);
+}
+
+// ================= Admin: requests =================
+let reqFilter = 'pending';
+VIEWS['timeoff-admin'] = { admin: true, async render(v) {
+  const rows = await api(`/api/admin/timeoff${reqFilter ? `?status=${reqFilter}` : ''}`);
+  v.innerHTML = `<div class="card"><div class="row"><h2>Time-off requests</h2><span class="spacer"></span>
+    <select id="reqFilter" style="width:auto">${[['pending', 'Waiting'], ['approved', 'Approved'], ['denied', 'Denied'], ['cancelled', 'Cancelled'], ['', 'All']].map(([k, l]) => `<option value="${k}" ${reqFilter === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+    ${rows.length ? `<ul class="list">${rows.map((r) => `<li>
+      <div class="row"><b>${esc(r.name)}</b> — ${fmtRange(r)}${r.start_date !== r.end_date ? ` <span class="meta">(${days(r)} days)</span>` : ''} ${pill(r.status)}<span class="spacer"></span>
+      ${r.status === 'pending' ? `<button class="btn sm ok" data-dec="approved" data-id="${r.id}">Approve</button><button class="btn sm danger" data-dec="denied" data-id="${r.id}">Deny</button>` : ''}
+      ${r.status === 'approved' ? `<button class="btn sm" data-dec="denied" data-id="${r.id}">Change to denied</button>` : ''}
+      ${r.status === 'denied' ? `<button class="btn sm" data-dec="approved" data-id="${r.id}">Change to approved</button>` : ''}</div>
+      <div class="meta">${esc(r.kind)} · asked ${fmtTs(r.created_at)}${r.reason ? ` · “${esc(r.reason)}”` : ''}</div>
+      ${r.decided_by_name ? `<div class="meta">${r.status === 'cancelled' ? 'Cancelled' : r.status === 'approved' ? 'Approved' : 'Denied'} by ${esc(r.decided_by_name)} ${fmtTs(r.decided_at)}${r.decision_note ? `: “${esc(r.decision_note)}”` : ''}</div>` : ''}
+      ${r.status === 'pending' && r.email_error ? `<div class="meta unsigned">Email to Tammie hasn't gone through yet (retrying)</div>` : ''}
+    </li>`).join('')}</ul>` : '<p class="empty">Nothing here.</p>'}</div>`;
+  $('reqFilter').onchange = () => { reqFilter = $('reqFilter').value; reload(); };
+  for (const b of v.querySelectorAll('[data-dec]')) b.onclick = () => {
+    const r = rows.find((x) => x.id === Number(b.dataset.id));
+    const ok = b.dataset.dec === 'approved';
+    dialog({
+      title: `${ok ? 'Approve' : 'Deny'} ${r.name}'s time off?`,
+      html: `<p>${fmtRange(r)} · ${esc(r.kind)}</p><div class="f"><label>Note to ${esc(r.name)} (optional)</label><textarea name="note" class="short" maxlength="1000"></textarea></div>`,
+      ok: ok ? 'Approve' : 'Deny', okClass: ok ? 'ok' : 'danger',
+      async onOk(form) { await send('POST', `/api/admin/timeoff/${r.id}/decide`, { status: b.dataset.dec, note: val(form, 'note') }); toast(ok ? 'Approved' : 'Denied'); reload(); },
+    });
+  };
+} };
+
+// ================= Admin: activity =================
+VIEWS.activity = { admin: true, async render(v) {
+  const rows = await api('/api/admin/activity');
+  v.innerHTML = `<div class="card"><h2>Activity</h2>${rows.length ? `<div class="scroll"><table class="t"><tr><th>When</th><th>Who</th><th>What</th></tr>
+    ${rows.map((a) => `<tr><td class="meta" style="white-space:nowrap">${fmtTs(a.at)}</td><td>${esc(a.name)}</td><td>${esc(a.detail || a.action)}</td></tr>`).join('')}</table></div>` : '<p class="empty">Nothing yet.</p>'}</div>`;
+} };
+
+window.addEventListener('pageshow', (e) => { if (e.persisted) location.reload(); });
+mpIdle({ ping: '/api/auth/ping', onSignedOut: () => showLogin('') });
+start();

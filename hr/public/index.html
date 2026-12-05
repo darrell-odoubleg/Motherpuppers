@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mother Puppers HR</title>
+<link rel="stylesheet" href="/styles.css?v=1">
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="apple-touch-icon" href="/icon.png">
+<meta name="theme-color" content="#7357a4">
+</head>
+<body>
+
+<div id="login" class="login-wrap hidden">
+  <form class="login" id="loginForm" autocomplete="off">
+    <h1><picture><source srcset="/logo-dark.png" media="(prefers-color-scheme: dark)"><img class="login-logo" src="/logo.png" alt="Mother Puppers" width="640" height="334"></picture></h1>
+    <p>HR portal — sign in with your cleaning list login</p>
+    <label for="u">Username</label>
+    <input type="text" id="u" autocomplete="off" autocorrect="off" spellcheck="false" autocapitalize="none" required>
+    <label for="p">Password</label>
+    <input type="password" id="p" autocomplete="off" required>
+    <button class="btn primary" type="submit">Sign in</button>
+    <div class="err" id="loginErr"></div>
+  </form>
+</div>
+
+<div id="app" class="hidden">
+  <header class="top">
+    <div class="top-row">
+      <a class="brand" href="#home"><picture><source srcset="/logo-dark.png" media="(prefers-color-scheme: dark)"><img class="logo" src="/logo.png" alt="Mother Puppers" width="640" height="334"></picture><small>HR portal</small></a>
+      <span class="me" id="meName"></span>
+      <button class="btn" id="logout">Sign out</button>
+    </div>
+    <nav class="tabs" id="tabs">
+      <a href="#home" data-tab="home">Home</a>
+      <a href="#timeoff" data-tab="timeoff">Time off</a>
+      <a href="#policies" data-tab="policies">Policies <span class="badge hidden" id="signBadge"></span></a>
+      <a href="#myinfo" data-tab="myinfo">My info</a>
+      <a href="#directory" data-tab="directory">Directory</a>
+      <a href="#staff" data-tab="staff" class="admin-only">Staff</a>
+      <a href="#timeoff-admin" data-tab="timeoff-admin" class="admin-only">Requests <span class="badge hidden" id="reqBadge"></span></a>
+      <a href="#activity" data-tab="activity" class="admin-only">Activity</a>
+    </nav>
+  </header>
+  <main id="view"></main>
+</div>
+
+<dialog id="dlg"><form method="dialog" id="dlgForm"></form></dialog>
+<div class="toast hidden" id="toast"></div>
+<script src="/mp-idle.js?v=1"></script>
+<script src="/app.js?v=1"></script>
+</body>
+</html>
