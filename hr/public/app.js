@@ -145,11 +145,11 @@ VIEWS.home = { async render(v) {
             ${me.is_admin ? ` · <a href="#" data-edit="${a.id}">Edit</a>` : ''}</div>
             <div class="body">${esc(a.body)}</div></li>`).join('')}</ul>` : '<p class="empty">Nothing posted yet.</p>'}
       </div>
-      <div class="card">
+      ${h.my_source === 'none' ? '' : `<div class="card">
         <div class="row"><h2>My shifts</h2><span class="spacer"></span><a class="btn small" href="#schedule">Full schedule</a></div>
-        <p class="help" style="margin-top:-6px">Next 2 weeks, from ${h.my_source === 'grooming' ? 'the grooming schedule' : 'PawPartner'}</p>
-        ${scheduleList(h.my_shifts, { empty: h.my_source === 'grooming' ? 'No grooming shifts in the next 2 weeks.' : 'No shifts in PawPartner for the next 2 weeks.', weeks: false })}
-      </div>
+        <p class="help" style="margin-top:-6px">Next 2 weeks, from PawPartner</p>
+        ${scheduleList(h.my_shifts, { empty: 'No shifts in PawPartner for the next 2 weeks.', weeks: false })}
+      </div>`}
     </div>`;
   if (me.is_admin) {
     $('newAnn').onclick = () => editAnnouncement(null);
@@ -187,12 +187,11 @@ function scheduleList(events, { empty = 'Nothing scheduled.', weeks = true, note
   for (const e of events) { const k = weeks ? mondayOf(e.start_date) : 'all'; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(e); }
   return [...groups].map(([wk, list]) => {
     const total = list.reduce((n, e) => n + shiftHours(e), 0);
-    const appts = list.filter((e) => e.kind === 'groom').length;
-    return `${weeks ? `<h3 class="wk">Week of ${fmtD(wk, false)}${total ? ` <span class="meta">· ${hrs(total)}</span>` : ''}${appts ? ` <span class="meta">· ${appts} grooming appointment${appts === 1 ? '' : 's'}</span>` : ''}</h3>` : ''}
+    return `${weeks ? `<h3 class="wk">Week of ${fmtD(wk, false)}${total ? ` <span class="meta">· ${hrs(total)}</span>` : ''}</h3>` : ''}
     <ul class="list sched">${list.map((e) => `<li class="${e.kind}${e.end_date < me.today ? ' past' : ''}${e.start_date <= me.today && e.end_date >= me.today ? ' now' : ''}">
       <span class="sd">${fmtD(e.start_date, false)}${e.end_date !== e.start_date ? ` – ${fmtD(e.end_date, false)}` : ''}</span>
       <span class="st">${e.start_time ? `${fmtT(e.start_time)} – ${fmtT(e.end_time)}` : 'All day'}</span>
-      <span class="sj">${e.kind === 'groom' ? `✂ ${esc(e.job || 'Grooming')}` : e.kind === 'shift' ? `${esc(e.job || 'Shift')}${shiftHours(e) ? ` <span class="meta">(${hrs(shiftHours(e))})</span>` : ''}` : '<b>Unavailable</b>'}${(notes || e.kind === 'groom') && e.note ? `<div class="meta">${esc(e.note)}</div>` : ''}</span>
+      <span class="sj">${e.kind === 'shift' ? `${esc(e.job || 'Shift')}${shiftHours(e) ? ` <span class="meta">(${hrs(shiftHours(e))})</span>` : ''}` : '<b>Unavailable</b>'}${notes && e.note ? `<div class="meta">${esc(e.note)}</div>` : ''}</span>
     </li>`).join('')}</ul>`;
   }).join('');
 }
@@ -208,24 +207,20 @@ function monthCalendar(events, from, to) {
   const head = `<div class="row cal-nav"><button class="btn sm" id="calPrev" aria-label="Previous month">‹</button><h3 class="wk" style="margin:0">${MONTH_NAMES[m - 1]} ${y}</h3><button class="btn sm" id="calNext" aria-label="Next month">›</button>
     ${calMonth !== me.today.slice(0, 7) ? '<button class="btn sm" id="calToday">This month</button>' : ''}</div>`;
   const t = (x) => fmtT(x).replace(' AM', 'a').replace(' PM', 'p');
-  const chip = (e) => e.kind === 'groom' ? `<div class="chip" title="${esc(`${e.job || 'Grooming'}${e.note ? ' — ' + e.note : ''}`)}">✂ ${t(e.start_time)}</div>`
-    : e.kind === 'shift' ? `<div class="chip" title="${esc(e.job || 'Shift')}">${t(e.start_time)}–${t(e.end_time)}</div>`
+  const chip = (e) => e.kind === 'shift' ? `<div class="chip" title="${esc(e.job || 'Shift')}">${t(e.start_time)}–${t(e.end_time)}</div>`
     : '<div class="chip off">Unavail.</div>';
   let rows = '';
   for (let wk = from; wk <= to; wk = addDays(wk, 7)) {
     rows += '<tr>' + [...Array(7)].map((_, i) => {
       const d = addDays(wk, i), list = events.filter((e) => e.start_date <= d && e.end_date >= d);
       const cls = [d.slice(0, 7) !== calMonth ? 'other' : '', d === me.today ? 'today' : '', list.length ? 'has' : ''].join(' ');
-      // Phones show a count of grooming appointments instead of each time (too narrow).
-      const g = list.filter((e) => e.kind === 'groom').length;
       return `<td class="${cls}" data-day="${d}"><div class="dn">${Number(d.slice(8))}</div><div class="full">${list.slice(0, 4).map(chip).join('')}${list.length > 4 ? `<div class="more">+${list.length - 4} more</div>` : ''}</div>
-        <div class="compact">${list.filter((e) => e.kind !== 'groom').map(chip).join('')}${g ? `<div class="chip">✂ ${g}</div>` : ''}</div></td>`;
+        <div class="compact">${list.map(chip).join('')}</div></td>`;
     }).join('') + '</tr>';
   }
   const total = events.filter((e) => e.start_date.slice(0, 7) === calMonth).reduce((n, e) => n + shiftHours(e), 0);
-  const appts = events.filter((e) => e.kind === 'groom' && e.start_date.slice(0, 7) === calMonth).length;
   return `${head}<div class="scroll"><table class="mcal"><tr>${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((n) => `<th>${n}</th>`).join('')}</tr>${rows}</table></div>
-    <p class="meta">${[total ? `${hrs(total)} this month` : '', appts ? `${appts} grooming appointment${appts === 1 ? '' : 's'} this month` : ''].filter(Boolean).join(' · ') || 'Nothing scheduled this month'}. Tap a day for details.</p>`;
+    <p class="meta">${total ? `${hrs(total)} this month` : 'Nothing scheduled this month'}. Tap a day for details.</p>`;
 }
 VIEWS.schedule = { async render(v) {
   if (!schedMode) schedMode = me.is_admin ? 'everyone' : 'mine';
@@ -250,15 +245,19 @@ VIEWS.schedule = { async render(v) {
     const lastDay = addDays(`${nextMonth(calMonth, 1)}-01`, -1), gridTo = addDays(mondayOf(lastDay), 6);
     const r = await api((cal ? `/api/schedule?from=${gridFrom}&to=${gridTo}` : `/api/schedule?from=${addDays(me.today, -7)}&to=${addDays(me.today, 84)}`) + who);
     const layoutSeg = `<span class="seg"><button class="btn small ${cal ? '' : 'on'}" data-layout="list">List</button><button class="btn small ${cal ? 'on' : ''}" data-layout="calendar">Calendar</button></span>`;
+    if (r.source === 'none') {
+      v.innerHTML = `<div class="card"><div class="row"><h2>${mine ? 'My schedule' : `${esc(r.name)}’s schedule`}</h2><span class="spacer"></span>${toggle}</div>
+        <p class="empty">${mine ? 'Groomers don’t have a schedule in the HR portal.' : `${esc(r.name)} is a groomer, so they don’t have a schedule here.`}</p></div>`;
+    } else {
     v.innerHTML = `<div class="card"><div class="row"><h2>${mine ? 'My schedule' : `${esc(r.name)}’s schedule`}</h2><span class="spacer"></span>${layoutSeg}${toggle}</div>
-      ${r.source === 'grooming' ? '<span class="meta">From the grooming schedule</span>' : syncLine(r.sync)}
-      ${!r.person && r.source !== 'grooming' ? `<p class="empty">${mine ? 'Your login isn’t matched to anyone in PawPartner yet. Let Tammie know.' : `${esc(r.name)}’s login isn’t matched to anyone in PawPartner. Pick their PawPartner name on <a href="#staff/${esc(schedMode.slice(5))}">their staff page</a>.`}</p>`
+      ${syncLine(r.sync)}
+      ${!r.person ? `<p class="empty">${mine ? 'Your login isn’t matched to anyone in PawPartner yet. Let Tammie know.' : `${esc(r.name)}’s login isn’t matched to anyone in PawPartner. Pick their PawPartner name on <a href="#staff/${esc(schedMode.slice(5))}">their staff page</a>.`}</p>`
         : cal ? monthCalendar(r.events, gridFrom, gridTo)
-        : r.source === 'grooming' ? scheduleList(r.events, { empty: 'No grooming shifts from last week through the next 12 weeks.' })
         : scheduleList(r.events, { empty: `Nothing in PawPartner for ${mine ? 'you' : esc(r.name)} from last week through the next 12 weeks.` })}
-      <p class="help">${r.source === 'grooming' ? 'Grooming shifts are set on the grooming schedule.' : 'Shifts are set in PawPartner.'}${mine ? ' Ask Tammie about changes.' : ''}</p></div>`;
+      <p class="help">Shifts are set in PawPartner.${mine ? ' Ask Tammie about changes.' : ''}</p></div>`;
     for (const b of v.querySelectorAll('[data-layout]')) b.onclick = () => { try { localStorage.setItem('hr_sched_layout', b.dataset.layout); } catch {} reload(); };
     if (cal && $('calPrev')) wireMonth(v, r.events, reload);
+    }
   } else {
     if (!schedWeek) schedWeek = mondayOf(me.today);
     const r = await api(`/api/admin/schedule?from=${schedWeek}&to=${addDays(schedWeek, 6)}`);
@@ -270,15 +269,13 @@ VIEWS.schedule = { async render(v) {
       ${r.rows.map((p) => {
         const total = p.events.filter((e) => e.start_date >= schedWeek && e.start_date <= dayList[6]).reduce((n, e) => n + shiftHours(e), 0);
         return `<tr><td>${p.id ? `<a href="#staff/${p.id}"><span class="dot" style="background:${esc(p.color)}"></span>${esc(p.name)}</a>` : `<span class="dot" style="background:${esc(p.color)}"></span>${esc(p.name)} <span class="meta">(no login)</span>`}
-          ${p.source === 'grooming' ? '<div class="meta">grooming schedule</div>' : p.id && !p.person ? '<div class="meta">not in PawPartner</div>' : ''}</td>
-          ${dayList.map((d) => `<td class="${d === me.today ? 'today' : ''}">${p.events.filter((e) => e.start_date <= d && e.end_date >= d).map((e) => e.kind === 'groom'
-            ? `<div class="chip" style="border-color:${esc(p.color)}" title="${esc(`${e.job || 'Grooming'}${e.note ? ' — ' + e.note : ''}`)}">✂ ${fmtT(e.start_time)}</div>`
-            : e.kind === 'shift'
+          ${p.id && !p.person ? '<div class="meta">not in PawPartner</div>' : ''}</td>
+          ${dayList.map((d) => `<td class="${d === me.today ? 'today' : ''}">${p.events.filter((e) => e.start_date <= d && e.end_date >= d).map((e) => e.kind === 'shift'
             ? `<div class="chip" style="border-color:${esc(p.color)}" title="${esc(e.job || '')}">${fmtT(e.start_time)}–${fmtT(e.end_time)}</div>`
             : `<div class="chip off" title="${esc(e.note || '')}">Unavail.${e.start_time && !(e.start_time <= '06:00' && e.end_time >= '21:00') ? `<br>${fmtT(e.start_time)}–${fmtT(e.end_time)}` : ''}</div>`).join('')}</td>`).join('')}
-          <td><b>${total ? hrs(total) : ''}</b>${(() => { const n = p.events.filter((e) => e.kind === 'groom' && e.start_date >= schedWeek && e.start_date <= dayList[6]).length; return n ? `<div class="meta">${n} groom${n === 1 ? '' : 's'}</div>` : ''; })()}</td></tr>`;
+          <td><b>${total ? hrs(total) : ''}</b></td></tr>`;
       }).join('')}</table></div>
-      <p class="help">Hover “Unavail.” for the note. Notes are only shown to admins and to that person. ✂ = grooming appointment from that groomer’s PawPartner grooming calendar (hover for the service and pet).</p></div>
+      <p class="help">Hover “Unavail.” for the note. Notes are only shown to admins and to that person. Groomers aren’t on this schedule.</p></div>
       <div class="card" id="groomCard"></div>`;
     groomingCard();
     $('wkPrev').onclick = () => { schedWeek = addDays(schedWeek, -7); reload(); };
@@ -294,31 +291,28 @@ VIEWS.schedule = { async render(v) {
   }
 } };
 
-// Staff page Schedule card: the PawPartner name dropdown (names in the feed),
-// and the shifts. A groomer not yet in the PawPartner feed shows the grooming schedule.
+// Staff page Schedule card: the PawPartner name dropdown (names in the feed) and the shifts.
+// Groomers have no schedule here.
 function ppScheduleCard(r) {
+  if (r.source === 'none') return `<div class="card"><h2>Schedule</h2><p class="empty">Groomer: no schedule in the HR portal.</p></div>`;
   const feed = r.pawpartner_names;
-  const known = feed;
   const opt = (n) => `<option ${r.pawpartner_name === n ? 'selected' : ''}>${esc(n)}</option>`;
-  const fromGroom = r.source === 'grooming';
-  const cal = schedLayout() === 'calendar' && (fromGroom || r.pawpartner);
-  return `<div class="card"><div class="row"><h2>Schedule <span class="meta">(${fromGroom ? 'grooming schedule' : `PawPartner${r.pawpartner ? ': ' + esc(r.pawpartner) : ''}`})</span></h2><span class="spacer"></span>
-      ${fromGroom || r.pawpartner ? `<span class="seg"><button class="btn small ${cal ? '' : 'on'}" data-layout="list">List</button><button class="btn small ${cal ? 'on' : ''}" data-layout="calendar">Calendar</button></span>` : ''}
-      ${r.grooming ? '<a class="btn small" href="https://schedules.motherpuppers.net/#grooming" target="_blank" rel="noopener">Open grooming schedule</a>' : ''}</div>
+  const cal = schedLayout() === 'calendar' && r.pawpartner;
+  return `<div class="card"><div class="row"><h2>Schedule <span class="meta">(PawPartner${r.pawpartner ? ': ' + esc(r.pawpartner) : ''})</span></h2><span class="spacer"></span>
+      ${r.pawpartner ? `<span class="seg"><button class="btn small ${cal ? '' : 'on'}" data-layout="list">List</button><button class="btn small ${cal ? 'on' : ''}" data-layout="calendar">Calendar</button></span>` : ''}</div>
     <div class="row pp"><label class="meta" for="ppName">PawPartner name</label><select id="ppName"><option value="">${r.pawpartner_name ? 'Match by first name' : r.pawpartner ? `Automatic: ${esc(r.pawpartner)}` : 'Automatic: no match'}</option>
       ${feed.length ? `<optgroup label="In the PawPartner schedule">${feed.map(opt).join('')}</optgroup>` : ''}
-      ${r.pawpartner_name && !known.includes(r.pawpartner_name) ? `<optgroup label="Set by hand">${opt(r.pawpartner_name)}</optgroup>` : ''}
+      ${r.pawpartner_name && !feed.includes(r.pawpartner_name) ? `<optgroup label="Set by hand">${opt(r.pawpartner_name)}</optgroup>` : ''}
       <option value="__other">Other name…</option></select></div>
-    <div id="ppSched" ${cal ? 'data-cal="1"' : ''}>${cal ? '<p class="meta">Loading…</p>' : fromGroom ? scheduleList(r.schedule, { empty: 'No grooming shifts from 2 weeks ago to 10 weeks ahead.', notes: true })
-      : r.pawpartner ? scheduleList(r.schedule, { empty: 'Nothing in PawPartner from 2 weeks ago to 10 weeks ahead.', notes: true }) : '<p class="empty">No PawPartner name matches this login. Pick one above.</p>'}</div>
-    ${r.grooming ? `<p class="help">${fromGroom ? `Groomer: ${r.pawpartner ? `“${esc(r.pawpartner)}” isn’t in the PawPartner schedule yet, so` : 'no PawPartner name yet, so'} these shifts come from the grooming schedule. They switch to PawPartner automatically once that name shows up in PawPartner.` : 'Groomer: these shifts come from their name in the PawPartner schedule.'}</p>` : ''}</div>`;
+    <div id="ppSched" ${cal ? 'data-cal="1"' : ''}>${cal ? '<p class="meta">Loading…</p>'
+      : r.pawpartner ? scheduleList(r.schedule, { empty: 'Nothing in PawPartner from 2 weeks ago to 10 weeks ahead.', notes: true }) : '<p class="empty">No PawPartner name matches this login. Pick one above.</p>'}</div></div>`;
 }
 
 // Staff page: the person's month calendar inside the Schedule card (#ppSched); the
 // month arrows redraw just the calendar.
 async function staffCalendar(userId) {
   const box = $('ppSched');
-  if (!box || !box.dataset.cal) return;   // no PawPartner name / grooming schedule: nothing to show
+  if (!box || !box.dataset.cal) return;   // no PawPartner name or a groomer: nothing to show
   if (!calMonth) calMonth = me.today.slice(0, 7);
   const lastDay = addDays(`${nextMonth(calMonth, 1)}-01`, -1);
   const from = mondayOf(`${calMonth}-01`), to = addDays(mondayOf(lastDay), 6);
@@ -346,7 +340,7 @@ async function groomingCard() {
   let list;
   try { list = await api('/api/admin/grooming'); } catch (err) { box.remove(); return fail(err); }
   box.innerHTML = `<div class="row"><h2>Grooming schedule</h2><span class="spacer"></span><a class="btn small" href="https://schedules.motherpuppers.net/#grooming" target="_blank" rel="noopener">Open grooming schedule</a></div>
-    <p class="help" style="margin-top:-6px">Tick who appears on the Grooming schedule at schedules.motherpuppers.net. They can then be put on grooming shifts there.</p>
+    <p class="help" style="margin-top:-6px">Tick who appears on the Grooming schedule at schedules.motherpuppers.net. They can then be put on grooming shifts there. Anyone ticked here is a groomer: they’re left off the staff schedule above and have no schedule in the HR portal.</p>
     <div class="picklist groom">${list.map((u) => `<label class="check"><input type="checkbox" value="${u.id}" ${u.grooming ? 'checked' : ''}><span class="dot" style="background:${esc(u.color)}"></span>${esc(u.name)}${u.can_view ? '' : ' <span class="meta" title="Give them Schedule access on Staff → Change login / access to let them see it">(can’t open Schedule)</span>'}</label>`).join('')}</div>`;
   for (const c of box.querySelectorAll('input[type=checkbox]')) c.onchange = async () => {
     try {
@@ -675,7 +669,7 @@ VIEWS.staff = { admin: true, async render(v, arg) {
     const needs = s.hr ? [s.unsigned && `${s.unsigned} to sign`, s.expiring && `${s.expiring} expiring`].filter(Boolean) : [];
     return `<tr class="click" data-id="${s.id}"><td><span class="dot" style="background:${esc(s.color)}"></span><b>${esc(s.name)}</b>${s.is_admin ? ' <span class="pill">Admin</span>' : ''}</td>
       <td>${accessChips(s)}</td>
-      <td>${s.next_shift ? `${fmtD(s.next_shift.start_date, false)} ${fmtT(s.next_shift.start_time)}–${fmtT(s.next_shift.end_time)}` : s.pawpartner || s.grooming ? '<span class="meta">none scheduled</span>' : '<span class="meta">not in PawPartner</span>'}</td>
+      <td>${s.next_shift ? `${fmtD(s.next_shift.start_date, false)} ${fmtT(s.next_shift.start_time)}–${fmtT(s.next_shift.end_time)}` : s.grooming ? '<span class="meta">groomer</span>' : s.pawpartner ? '<span class="meta">none scheduled</span>' : '<span class="meta">not in PawPartner</span>'}</td>
       <td class="${needs.length ? 'unsigned' : 'signed'}">${!s.active ? '' : needs.length ? esc(needs.join(', ')) : s.hr ? '✓' : ''}</td></tr>`;
   };
   const table = (rows) => `<div class="scroll"><table class="t"><tr><th>Name</th><th>Can use</th><th>Next shift</th><th>Needs</th></tr>${rows.map(row).join('')}</table></div>`;
@@ -757,7 +751,7 @@ async function staffDetail(v, id) {
     ${ppScheduleCard(r)}`;
   for (const b of v.querySelectorAll('[data-layout]')) b.onclick = () => { try { localStorage.setItem('hr_sched_layout', b.dataset.layout); } catch {} reload(); };
   if (schedLayout() === 'calendar') staffCalendar(id);
-  $('ppName').onchange = async () => {
+  if ($('ppName')) $('ppName').onchange = async () => {
     let name = $('ppName').value;
     if (name === '__other') {
       name = prompt('Their name exactly as it shows in PawPartner:', r.pawpartner_name || r.name || '');
