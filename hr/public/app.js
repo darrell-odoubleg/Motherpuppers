@@ -187,11 +187,12 @@ function scheduleList(events, { empty = 'Nothing scheduled.', weeks = true, note
   for (const e of events) { const k = weeks ? mondayOf(e.start_date) : 'all'; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(e); }
   return [...groups].map(([wk, list]) => {
     const total = list.reduce((n, e) => n + shiftHours(e), 0);
-    return `${weeks ? `<h3 class="wk">Week of ${fmtD(wk, false)}${total ? ` <span class="meta">· ${hrs(total)}</span>` : ''}</h3>` : ''}
+    const appts = list.filter((e) => e.kind === 'groom').length;
+    return `${weeks ? `<h3 class="wk">Week of ${fmtD(wk, false)}${total ? ` <span class="meta">· ${hrs(total)}</span>` : ''}${appts ? ` <span class="meta">· ${appts} grooming appointment${appts === 1 ? '' : 's'}</span>` : ''}</h3>` : ''}
     <ul class="list sched">${list.map((e) => `<li class="${e.kind}${e.end_date < me.today ? ' past' : ''}${e.start_date <= me.today && e.end_date >= me.today ? ' now' : ''}">
       <span class="sd">${fmtD(e.start_date, false)}${e.end_date !== e.start_date ? ` – ${fmtD(e.end_date, false)}` : ''}</span>
       <span class="st">${e.start_time ? `${fmtT(e.start_time)} – ${fmtT(e.end_time)}` : 'All day'}</span>
-      <span class="sj">${e.kind === 'shift' ? `${esc(e.job || 'Shift')}${shiftHours(e) ? ` <span class="meta">(${hrs(shiftHours(e))})</span>` : ''}` : '<b>Unavailable</b>'}${notes && e.note ? `<div class="meta">${esc(e.note)}</div>` : ''}</span>
+      <span class="sj">${e.kind === 'groom' ? `✂ ${esc(e.job || 'Grooming')}` : e.kind === 'shift' ? `${esc(e.job || 'Shift')}${shiftHours(e) ? ` <span class="meta">(${hrs(shiftHours(e))})</span>` : ''}` : '<b>Unavailable</b>'}${(notes || e.kind === 'groom') && e.note ? `<div class="meta">${esc(e.note)}</div>` : ''}</span>
     </li>`).join('')}</ul>`;
   }).join('');
 }
@@ -222,12 +223,14 @@ VIEWS.schedule = { async render(v) {
         const total = p.events.filter((e) => e.start_date >= schedWeek && e.start_date <= dayList[6]).reduce((n, e) => n + shiftHours(e), 0);
         return `<tr><td>${p.id ? `<a href="#staff/${p.id}"><span class="dot" style="background:${esc(p.color)}"></span>${esc(p.name)}</a>` : `<span class="dot" style="background:${esc(p.color)}"></span>${esc(p.name)} <span class="meta">(no login)</span>`}
           ${p.source === 'grooming' ? '<div class="meta">grooming schedule</div>' : p.id && !p.person ? '<div class="meta">not in PawPartner</div>' : ''}</td>
-          ${dayList.map((d) => `<td class="${d === me.today ? 'today' : ''}">${p.events.filter((e) => e.start_date <= d && e.end_date >= d).map((e) => e.kind === 'shift'
+          ${dayList.map((d) => `<td class="${d === me.today ? 'today' : ''}">${p.events.filter((e) => e.start_date <= d && e.end_date >= d).map((e) => e.kind === 'groom'
+            ? `<div class="chip" style="border-color:${esc(p.color)}" title="${esc(`${e.job || 'Grooming'}${e.note ? ' — ' + e.note : ''}`)}">✂ ${fmtT(e.start_time)}</div>`
+            : e.kind === 'shift'
             ? `<div class="chip" style="border-color:${esc(p.color)}" title="${esc(e.job || '')}">${fmtT(e.start_time)}–${fmtT(e.end_time)}</div>`
             : `<div class="chip off" title="${esc(e.note || '')}">Unavail.${e.start_time && !(e.start_time <= '06:00' && e.end_time >= '21:00') ? `<br>${fmtT(e.start_time)}–${fmtT(e.end_time)}` : ''}</div>`).join('')}</td>`).join('')}
-          <td><b>${total ? hrs(total) : ''}</b></td></tr>`;
+          <td><b>${total ? hrs(total) : ''}</b>${(() => { const n = p.events.filter((e) => e.kind === 'groom' && e.start_date >= schedWeek && e.start_date <= dayList[6]).length; return n ? `<div class="meta">${n} groom${n === 1 ? '' : 's'}</div>` : ''; })()}</td></tr>`;
       }).join('')}</table></div>
-      <p class="help">Hover “Unavail.” for the note. Notes are only shown to admins and to that person. Groomers not yet in PawPartner show their grooming-schedule shifts.</p></div>
+      <p class="help">Hover “Unavail.” for the note. Notes are only shown to admins and to that person. ✂ = grooming appointment from that groomer’s PawPartner grooming calendar (hover for the service and pet).</p></div>
       <div class="card" id="groomCard"></div>`;
     groomingCard();
     $('wkPrev').onclick = () => { schedWeek = addDays(schedWeek, -7); reload(); };
@@ -260,7 +263,7 @@ function ppScheduleCard(r) {
       <option value="__other">Other name…</option></select></div>
     ${fromGroom ? scheduleList(r.schedule, { empty: 'No grooming shifts from 2 weeks ago to 10 weeks ahead.', notes: true })
       : r.pawpartner ? scheduleList(r.schedule, { empty: 'Nothing in PawPartner from 2 weeks ago to 10 weeks ahead.', notes: true }) : '<p class="empty">No PawPartner name matches this login. Pick one above.</p>'}
-    ${r.grooming ? `<p class="help">${fromGroom ? `Groomer: ${r.pawpartner ? `“${esc(r.pawpartner)}” isn’t in the PawPartner schedule yet, so` : 'no PawPartner name yet, so'} these shifts come from the grooming schedule. They switch to PawPartner automatically once that name shows up in PawPartner.` : 'Groomer: shifts come from PawPartner.'}</p>` : ''}</div>`;
+    ${r.grooming ? `<p class="help">${fromGroom ? `Groomer: ${r.pawpartner ? `“${esc(r.pawpartner)}” isn’t in the PawPartner schedule yet, so` : 'no PawPartner name yet, so'} these shifts come from the grooming schedule. They switch to PawPartner automatically once that name shows up in PawPartner.` : 'Groomer: grooming appointments come from their PawPartner grooming calendar.'}</p>` : ''}</div>`;
 }
 
 // Admin: who appears on the grooming schedule (schedules.motherpuppers.net → Grooming).

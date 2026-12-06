@@ -654,7 +654,7 @@ app.get('/api/admin/staff', requireAdmin, (req, res) => {
       unsigned: docsToSign(s.id).length,
       pawpartner: personFor(s.id),
       grooming: isGroomer(s.id),
-      next_shift: scheduleSource(s.id) === 'grooming' ? (groomingRows(s.id, t, addDays(t, 120))[0] || null) : (() => { const p = personFor(s.id); return p ? db.prepare("SELECT start_date, start_time, end_time, job FROM pp_events WHERE person = ? AND kind = 'shift' AND start_date >= ? ORDER BY start_date, start_time LIMIT 1").get(p, t) || null : null; })(),
+      next_shift: scheduleSource(s.id) === 'grooming' ? (groomingRows(s.id, t, addDays(t, 120))[0] || null) : (() => { const p = personFor(s.id); return p ? db.prepare("SELECT start_date, start_time, end_time, job FROM pp_events WHERE person = ? AND kind IN ('shift', 'groom') AND start_date >= ? ORDER BY start_date, start_time LIMIT 1").get(p, t) || null : null; })(),
       expiring: db.prepare('SELECT COUNT(*) n FROM staff_files WHERE user_id = ? AND expires IS NOT NULL AND expires <= ?').get(s.id, addDays(t, 30)).n,
     };
   }));
@@ -802,10 +802,11 @@ app.get('/api/admin/activity', requireAdmin, (req, res) => {
 
 // ---- PawPartner schedule ---------------------------------------------------------------------------
 // The PawPartner names seen in the feed.
-const ppPeople = () => db.prepare('SELECT DISTINCT person FROM pp_events ORDER BY person COLLATE NOCASE').all().map((r) => r.person);
-// PawPartner's groomers (staff whose Jobs is "Groomer" on the PawPartner staff page). They aren't in
-// the schedule feed, so the list is kept in settings (pp_groomers, a JSON array of names).
-const ppGroomers = () => { try { return JSON.parse(getSetting('pp_groomers') || '[]').filter((n) => typeof n === 'string'); } catch { return []; } };
+const ppPeople = () => db.prepare("SELECT DISTINCT person FROM pp_events WHERE kind != 'groom' ORDER BY person COLLATE NOCASE").all().map((r) => r.person);
+// PawPartner's groomers and their grooming-calendar feeds (Groomers dashboard → Calendar → Link),
+// kept in settings pp_groom_feeds as [{ name, url }]. The URLs hold a secret key: never sent to the page.
+const groomFeeds = () => { try { return JSON.parse(getSetting('pp_groom_feeds') || '[]').filter((f) => f && typeof f.name === 'string' && typeof f.url === 'string'); } catch { return []; } };
+const ppGroomers = () => groomFeeds().map((f) => f.name);
 
 // The PawPartner name for a login: the one set on their record, else the only feed name
 // whose first name matches the login's name ("Megan" → "Megan Munson").
@@ -858,7 +859,7 @@ function groomingRows(userId, from, to) {
 }
 // A groomer's shifts come from PawPartner once their PawPartner name is in the feed;
 // until then from the grooming schedule. Everyone else: PawPartner.
-const inFeed = (person) => !!(person && db.prepare('SELECT 1 FROM pp_events WHERE person = ? LIMIT 1').get(person));
+const inFeed = (person) => !!(person && (ppGroomers().includes(person) || db.prepare('SELECT 1 FROM pp_events WHERE person = ? LIMIT 1').get(person)));
 const scheduleSource = (userId) => (isGroomer(userId) && !inFeed(personFor(userId)) ? 'grooming' : 'pawpartner');
 
 const scheduleRows = (person, from, to) => db.prepare(`SELECT uid, person, kind, job, note, start_date, start_time, end_date, end_time
@@ -880,10 +881,21 @@ async function syncSchedule() {
       if (!events.length) throw new Error('PawPartner calendar came back empty');
       const ins = db.prepare(`INSERT OR REPLACE INTO pp_events (uid, person, kind, job, note, start_date, start_time, end_date, end_time)
         VALUES (@uid, @person, @kind, @job, @note, @start_date, @start_time, @end_date, @end_time)`);
-      db.transaction(() => { db.exec('DELETE FROM pp_events'); for (const e of events) ins.run(e); })();
+      // Each groomer's grooming calendar; one that fails keeps its last copy.
+      const groom = [], failed = [], ok = [];
+      for (const f of groomFeeds()) {
+        try { groom.push(...await pawpartner.fetchGrooming(f.name, f.url)); ok.push(f.name); } catch (err) { failed.push(`${f.name}: ${err.message}`); }
+      }
+      db.transaction(() => {
+        db.exec("DELETE FROM pp_events WHERE kind != 'groom'");
+        const delG = db.prepare("DELETE FROM pp_events WHERE kind = 'groom' AND person = ?");
+        for (const n of ok) delG.run(n);
+        db.prepare(`DELETE FROM pp_events WHERE kind = 'groom' AND person NOT IN (SELECT value FROM json_each(?))`).run(JSON.stringify(ppGroomers()));
+        for (const e of [...events, ...groom]) ins.run(e);
+      })();
       setSetting('pp_synced_at', Date.now());
-      setSetting('pp_error', null);
-      return events.length;
+      setSetting('pp_error', failed.length ? `Grooming calendar — ${failed.join('; ')}`.slice(0, 300) : null);
+      return events.length + groom.length;
     } catch (err) {
       console.error('PawPartner schedule sync failed:', err.message);
       setSetting('pp_error', String(err.message).slice(0, 300));
@@ -919,7 +931,7 @@ app.get('/api/admin/schedule', requireAdmin, h((req, res) => {
     return { id: s.id, name: s.name, color: s.color, person, source: 'pawpartner', events: person ? scheduleRows(person, from, to) : [] };
   });
   // PawPartner people with no login here still show, so nobody's shifts go missing.
-  for (const p of ppPeople()) if (!matched.has(p)) rows.push({ id: null, name: p, color: '#9a94a6', person: p, events: scheduleRows(p, from, to) });
+  for (const p of new Set([...ppPeople(), ...ppGroomers()])) if (!matched.has(p)) rows.push({ id: null, name: p, color: '#9a94a6', person: p, events: scheduleRows(p, from, to) });
   res.json({ from, to, rows, sync: syncInfo() });
 }));
 
