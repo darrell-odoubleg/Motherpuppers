@@ -42,6 +42,12 @@ function wrap(text, font, size, width) {
   return out;
 }
 
+// Signature-page wording as paragraphs; a line in capitals with no lower case is a heading.
+function statementParas(text) {
+  return String(text).replace(/\r/g, '').split(/\n+/).map((t) => t.trim()).filter(Boolean)
+    .map((t) => ({ text: t, heading: /[A-Z]/.test(t) && !/[a-z]/.test(t) }));
+}
+
 module.exports = function signedCopies({ fileDir, logoPath, tz }) {
   const cacheDir = path.join(fileDir, 'pdf');
   fs.mkdirSync(cacheDir, { recursive: true });
@@ -183,9 +189,19 @@ module.exports = function signedCopies({ fileDir, logoPath, tz }) {
     y -= 22;
 
     // The document's own wording for its signature page, on top.
+    // One paragraph (e.g. the contract wording) is bold. With several, an ALL-CAPS line is a bold,
+    // centred heading and the rest are normal paragraphs with space between them.
     if (doc.sign_statement) {
-      for (const ln of wrap(doc.sign_statement, bold, 11.5, W)) { page.drawText(ln, { x: L, y, size: 11.5, font: bold }); y -= 16; }
-      y -= 10;
+      const paras = statementParas(doc.sign_statement);
+      for (const p of paras) {
+        const f = paras.length === 1 || p.heading ? bold : font;
+        for (const ln of wrap(p.text, f, 11.5, W)) {
+          const x = p.heading ? L + Math.max(0, (W - f.widthOfTextAtSize(ln, 11.5)) / 2) : L;
+          page.drawText(ln, { x, y, size: 11.5, font: f }); y -= 16;
+        }
+        y -= 8;
+      }
+      y -= 4;
     }
 
     const statement = `By typing their name below, ${signer} confirmed that they have read "${doc.title}", understand it, and agree to it.`

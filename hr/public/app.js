@@ -406,7 +406,13 @@ function adminDocButton(d) {
   if (st.done_user) return `<a class="btn sm primary" href="${signedUrl(d.id, st.done_user, d.version)}">⬇ Download signed copy</a><button class="btn sm" data-who="${d.id}">Signatures</button>`;
   return `<button class="btn sm ${st.waiting ? 'primary' : ''}" data-who="${d.id}">Admin signature${st.waiting ? ` (${st.waiting})` : ''}</button>`;
 }
-const statementHtml = (text) => (text ? `<p class="statement">${esc(text)}</p>` : '');
+// Signature-page wording: one paragraph shows bold; with several, an ALL-CAPS line is a heading.
+const statementHtml = (text) => {
+  const paras = String(text || '').replace(/\r/g, '').split(/\n+/).map((t) => t.trim()).filter(Boolean);
+  if (!paras.length) return '';
+  if (paras.length === 1) return `<p class="statement">${esc(paras[0])}</p>`;
+  return `<div class="statement multi">${paras.map((t) => (/[A-Z]/.test(t) && !/[a-z]/.test(t) ? `<h4>${esc(t)}</h4>` : `<p>${esc(t)}</p>`)).join('')}</div>`;
+};
 
 function signDoc(d) {
   if (d.initial_pages) return initialAndSign(d);
@@ -527,6 +533,13 @@ async function countersign({ docId, userId, title, name, initialPages, statement
 }
 const wireCountersign = (root, info) => { for (const b of root.querySelectorAll('[data-csign]')) b.onclick = () => countersign(info(b)); };
 
+const HANDBOOK_STATEMENT = `EMPLOYEE ACKNOWLEDGMENT AND RECEIPT
+
+I have received and read a copy of Mother Puppers, LLC's Employee Handbook, including the Non-Harassment Policy (Section 1.4). I understand that the policies, rules, and benefits described in it may be changed at any time at the sole discretion of the Company.
+
+I understand that during the probationary period my employment is at will and may be ended by me or the Company at any time, with or without cause or notice, subject to the Montana Wrongful Discharge from Employment Act, and that only the Owner may change this, in a signed writing.
+
+My signature below confirms that I have read and understand these statements.`;
 const CONTRACT_STATEMENT = 'By signing below, both parties acknowledge that they have read, understood, and agree to all terms of this complete Grooming Services Contract, including Sections 1 through 10. Each party confirms they are signing the complete, unaltered Contract as presented and have initialed each page.';
 
 async function editDoc(d) {
@@ -551,7 +564,7 @@ async function editDoc(d) {
       <label class="check"><input type="checkbox" name="requires_ack" ${d && d.requires_ack ? 'checked' : ''}> They must read and sign this</label>
       <label class="check"><input type="checkbox" name="initial_pages" ${d && d.initial_pages ? 'checked' : ''}> They must initial every page</label>
       <label class="check"><input type="checkbox" name="admin_sign" ${d && d.admin_sign ? 'checked' : ''}> Mother Puppers signs too (an admin signs after the employee)</label>
-      <label>Signature page wording <span class="meta">(printed at the top of the signature page and shown when signing; anything in Contracts gets the standard contract wording if left blank)</span></label>
+      <label>Signature page wording <span class="meta">(printed at the top of the signature page and shown when signing; Contracts and Handbook get their standard wording if left blank)</span></label>
       <textarea name="sign_statement" class="short" maxlength="3000">${esc(d ? d.sign_statement || '' : '')}</textarea>
       ${d ? `<label class="check"><input type="checkbox" name="archived" ${d.archived ? 'checked' : ''}> Archived (hidden from staff)</label>
         <p class="help" style="margin-top:12px"><button type="button" class="btn sm danger" id="delDoc">Delete this document</button> — also deletes every signature on it. Archive instead to keep the records.</p>` : ''}
@@ -572,9 +585,12 @@ async function editDoc(d) {
       toast('Saved'); reload();
     },
   });
-  // Contracts start with the standard two-party wording (editable).
+  // Contracts and Handbooks start with their standard wording (editable). Switching section swaps
+  // one standard wording for the other, but never replaces wording someone typed.
   const fillStatement = () => {
-    if (/^contracts?$/i.test(val(f, 'category').trim()) && !f.elements.sign_statement.value.trim()) f.elements.sign_statement.value = CONTRACT_STATEMENT;
+    const c = val(f, 'category').trim(), box = f.elements.sign_statement, cur = box.value.trim();
+    const want = /^contracts?$/i.test(c) ? CONTRACT_STATEMENT : /^handbooks?$/i.test(c) ? HANDBOOK_STATEMENT : '';
+    if (!cur || ((cur === CONTRACT_STATEMENT || cur === HANDBOOK_STATEMENT) && want)) box.value = want;
   };
   f.elements.category.addEventListener('change', fillStatement);
   f.elements.category.addEventListener('input', fillStatement);

@@ -575,10 +575,21 @@ app.post('/api/admin/documents', requireAdmin, takeFile, h((req, res) => {
   res.json({ ok: true, id });
 }));
 
-// Signature-page wording: what was typed, else the standard wording for anything in Contracts.
+// Signature-page wording: what was typed, else the standard wording for the section (Contracts, Handbook).
 const CONTRACT_STATEMENT = 'By signing below, both parties acknowledge that they have read, understood, and agree to all terms of this complete Grooming Services Contract, including Sections 1 through 10. Each party confirms they are signing the complete, unaltered Contract as presented and have initialed each page.';
-const isContracts = (category) => /^contracts?$/i.test(String(category || '').trim());
-const statementFor = (body) => str(body.sign_statement, 3000) || (isContracts(body.category) ? CONTRACT_STATEMENT : null);
+const HANDBOOK_STATEMENT = `EMPLOYEE ACKNOWLEDGMENT AND RECEIPT
+
+I have received and read a copy of Mother Puppers, LLC's Employee Handbook, including the Non-Harassment Policy (Section 1.4). I understand that the policies, rules, and benefits described in it may be changed at any time at the sole discretion of the Company.
+
+I understand that during the probationary period my employment is at will and may be ended by me or the Company at any time, with or without cause or notice, subject to the Montana Wrongful Discharge from Employment Act, and that only the Owner may change this, in a signed writing.
+
+My signature below confirms that I have read and understand these statements.`;
+// Section → default wording (Contract(s), Handbook(s)).
+const defaultStatement = (category) => {
+  const c = String(category || '').trim();
+  return /^contracts?$/i.test(c) ? CONTRACT_STATEMENT : /^handbooks?$/i.test(c) ? HANDBOOK_STATEMENT : null;
+};
+const statementFor = (body) => str(body.sign_statement, 3000) || defaultStatement(body.category);
 
 // Edit details; a new file makes a new version that everyone must sign again.
 app.put('/api/admin/documents/:id', requireAdmin, takeFile, h((req, res) => {

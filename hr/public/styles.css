@@ -263,3 +263,7 @@ table.mcal .more { font-size: 10px; color: var(--muted); }
 @media (max-width: 520px) { table.mcal td { height: 64px; padding: 2px 1px; } table.mcal th { font-size: 10px; } table.mcal .chip { font-size: 9px; border-left-width: 2px; padding: 0 1px; margin: 1px 0; } }
 table.mcal .compact { display: none; }
 @media (max-width: 520px) { table.mcal .full { display: none; } table.mcal .compact { display: block; } }
+.statement.multi { font-weight: 400; }
+.statement.multi h4 { margin: 2px 0 8px; text-align: center; font-size: 14px; letter-spacing: .02em; }
+.statement.multi p { margin: 0 0 8px; }
+.statement.multi p:last-child { margin-bottom: 0; }
