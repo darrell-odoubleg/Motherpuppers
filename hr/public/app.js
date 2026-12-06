@@ -227,7 +227,7 @@ VIEWS.schedule = { async render(v) {
             : `<div class="chip off" title="${esc(e.note || '')}">Unavail.${e.start_time && !(e.start_time <= '06:00' && e.end_time >= '21:00') ? `<br>${fmtT(e.start_time)}–${fmtT(e.end_time)}` : ''}</div>`).join('')}</td>`).join('')}
           <td><b>${total ? hrs(total) : ''}</b></td></tr>`;
       }).join('')}</table></div>
-      <p class="help">Hover “Unavail.” for the note. Notes are only shown to admins and to that person. Groomers’ shifts come from the grooming schedule instead of PawPartner.</p></div>
+      <p class="help">Hover “Unavail.” for the note. Notes are only shown to admins and to that person. Groomers not yet in PawPartner show their grooming-schedule shifts.</p></div>
       <div class="card" id="groomCard"></div>`;
     groomingCard();
     $('wkPrev').onclick = () => { schedWeek = addDays(schedWeek, -7); reload(); };
@@ -242,6 +242,26 @@ VIEWS.schedule = { async render(v) {
     };
   }
 } };
+
+// Staff page Schedule card: the PawPartner name dropdown (feed names, then the groomers),
+// and the shifts. A groomer not yet in the PawPartner feed shows the grooming schedule.
+function ppScheduleCard(r) {
+  const feed = r.pawpartner_names;
+  const groomers = r.groomer_names.filter((n) => !feed.includes(n));
+  const known = [...feed, ...groomers];
+  const opt = (n) => `<option ${r.pawpartner_name === n ? 'selected' : ''}>${esc(n)}</option>`;
+  const fromGroom = r.source === 'grooming';
+  return `<div class="card"><div class="row"><h2>Schedule <span class="meta">(${fromGroom ? 'grooming schedule' : `PawPartner${r.pawpartner ? ': ' + esc(r.pawpartner) : ''}`})</span></h2><span class="spacer"></span>
+      ${r.grooming ? '<a class="btn small" href="https://schedules.motherpuppers.net/#grooming" target="_blank" rel="noopener">Open grooming schedule</a>' : ''}</div>
+    <div class="row pp"><label class="meta" for="ppName">PawPartner name</label><select id="ppName"><option value="">${r.pawpartner_name ? 'Match by first name' : r.pawpartner ? `Automatic: ${esc(r.pawpartner)}` : 'Automatic: no match'}</option>
+      ${feed.length ? `<optgroup label="In the PawPartner schedule">${feed.map(opt).join('')}</optgroup>` : ''}
+      ${groomers.length ? `<optgroup label="Groomers">${groomers.map(opt).join('')}</optgroup>` : ''}
+      ${r.pawpartner_name && !known.includes(r.pawpartner_name) ? `<optgroup label="Set by hand">${opt(r.pawpartner_name)}</optgroup>` : ''}
+      <option value="__other">Other name…</option></select></div>
+    ${fromGroom ? scheduleList(r.schedule, { empty: 'No grooming shifts from 2 weeks ago to 10 weeks ahead.', notes: true })
+      : r.pawpartner ? scheduleList(r.schedule, { empty: 'Nothing in PawPartner from 2 weeks ago to 10 weeks ahead.', notes: true }) : '<p class="empty">No PawPartner name matches this login. Pick one above.</p>'}
+    ${r.grooming ? `<p class="help">${fromGroom ? `Groomer: ${r.pawpartner ? `“${esc(r.pawpartner)}” isn’t in the PawPartner schedule yet, so` : 'no PawPartner name yet, so'} these shifts come from the grooming schedule. They switch to PawPartner automatically once that name shows up in PawPartner.` : 'Groomer: shifts come from PawPartner.'}</p>` : ''}</div>`;
+}
 
 // Admin: who appears on the grooming schedule (schedules.motherpuppers.net → Grooming).
 async function groomingCard() {
@@ -640,14 +660,14 @@ async function staffDetail(v, id) {
         <div class="meta">Version ${a.version}${a.version !== a.current_version ? ` (now version ${a.current_version})` : ''} · signed ${fmtTs(a.at)} as “${esc(a.typed_name)}”${a.initials ? ` · every page initialed “${esc(a.initials)}”` : ''}</div>
         ${a.admin_sign ? (a.admin_at ? `<div class="signed">✓ Signed for Mother Puppers ${fmtTs(a.admin_at)}</div>` : '<div class="unsigned">Waiting for a Mother Puppers signature</div>') : ''}</div>
         <div class="row">${a.admin_sign && !a.admin_at && id !== me.id ? `<button class="btn sm primary" data-csign="${a.doc_id}">Sign</button>` : ''}<a class="btn sm" href="${signedUrl(a.doc_id, id, a.version)}">⬇ ${a.admin_sign && !a.admin_at ? 'Employee-signed copy' : 'Download signed copy'}</a></div></li>`).join('')}</ul>` : '<p class="empty">Nothing signed yet.</p>'}</div>
-    ${r.grooming ? `<div class="card"><div class="row"><h2>Schedule <span class="meta">(grooming schedule)</span></h2><span class="spacer"></span><a class="btn small" href="https://schedules.motherpuppers.net/#grooming" target="_blank" rel="noopener">Open grooming schedule</a></div>
-      ${scheduleList(r.schedule, { empty: 'No grooming shifts from 2 weeks ago to 10 weeks ahead.', notes: true })}
-      <p class="help">On the grooming schedule, so PawPartner shifts aren’t shown. Untick them on Schedule → Grooming schedule to go back to PawPartner.</p></div>` : `<div class="card"><h2>Schedule <span class="meta">(PawPartner${r.pawpartner ? ': ' + esc(r.pawpartner) : ''})</span></h2>
-      <div class="row pp"><label class="meta" for="ppName">PawPartner name</label><select id="ppName"><option value="">${r.pawpartner_name ? 'Match by first name' : r.pawpartner ? `Automatic: ${esc(r.pawpartner)}` : 'Automatic: no match'}</option>
-        ${r.pawpartner_names.map((n) => `<option ${r.pawpartner_name === n ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div>
-      ${r.pawpartner ? scheduleList(r.schedule, { empty: 'Nothing in PawPartner from 2 weeks ago to 10 weeks ahead.', notes: true }) : '<p class="empty">No PawPartner name matches this login. Pick one above.</p>'}</div>`}`;
-  if ($('ppName')) $('ppName').onchange = async () => {
-    try { await send('PUT', `/api/admin/staff/${id}/pawpartner`, { pawpartner_name: $('ppName').value }); toast('Saved'); reload(); } catch (err) { fail(err); }
+    ${ppScheduleCard(r)}`;
+  $('ppName').onchange = async () => {
+    let name = $('ppName').value;
+    if (name === '__other') {
+      name = prompt('Their name exactly as it shows in PawPartner:', r.pawpartner_name || r.name || '');
+      if (name === null || !name.trim()) { $('ppName').value = r.pawpartner_name || ''; return; }
+    }
+    try { await send('PUT', `/api/admin/staff/${id}/pawpartner`, { pawpartner_name: name.trim() }); toast('Saved'); reload(); } catch (err) { fail(err); }
   };
   $('noteForm').onsubmit = async (ev) => {
     ev.preventDefault();

@@ -654,7 +654,7 @@ app.get('/api/admin/staff', requireAdmin, (req, res) => {
       unsigned: docsToSign(s.id).length,
       pawpartner: personFor(s.id),
       grooming: isGroomer(s.id),
-      next_shift: isGroomer(s.id) ? (groomingRows(s.id, t, addDays(t, 120))[0] || null) : (() => { const p = personFor(s.id); return p ? db.prepare("SELECT start_date, start_time, end_time, job FROM pp_events WHERE person = ? AND kind = 'shift' AND start_date >= ? ORDER BY start_date, start_time LIMIT 1").get(p, t) || null : null; })(),
+      next_shift: scheduleSource(s.id) === 'grooming' ? (groomingRows(s.id, t, addDays(t, 120))[0] || null) : (() => { const p = personFor(s.id); return p ? db.prepare("SELECT start_date, start_time, end_time, job FROM pp_events WHERE person = ? AND kind = 'shift' AND start_date >= ? ORDER BY start_date, start_time LIMIT 1").get(p, t) || null : null; })(),
       expiring: db.prepare('SELECT COUNT(*) n FROM staff_files WHERE user_id = ? AND expires IS NOT NULL AND expires <= ?').get(s.id, addDays(t, 30)).n,
     };
   }));
@@ -675,6 +675,8 @@ app.get('/api/admin/staff/:id', requireAdmin, (req, res) => {
     pawpartner: personFor(id),
     pawpartner_names: ppPeople(),
     grooming: isGroomer(id),
+    source: scheduleSource(id),
+    groomer_names: groomerNames(),
     schedule: scheduleFor(id, addDays(today(), -14), addDays(today(), 70)),
   });
 });
@@ -851,12 +853,17 @@ function groomingRows(userId, from, to) {
   }
   return out.map(({ _end, ...e }) => ({ ...e, end_time: slotTime(_end + 1) }));
 }
-const scheduleSource = (userId) => (isGroomer(userId) ? 'grooming' : 'pawpartner');
+// A groomer's shifts come from PawPartner once their PawPartner name is in the feed;
+// until then from the grooming schedule. Everyone else: PawPartner.
+const inFeed = (person) => !!(person && db.prepare('SELECT 1 FROM pp_events WHERE person = ? LIMIT 1').get(person));
+const scheduleSource = (userId) => (isGroomer(userId) && !inFeed(personFor(userId)) ? 'grooming' : 'pawpartner');
+// Groomer logins, offered in the PawPartner name dropdown.
+const groomerNames = () => users.prepare('SELECT name FROM users WHERE grooming = 1 AND active = 1 ORDER BY name COLLATE NOCASE').all().map((u) => u.name);
 
 const scheduleRows = (person, from, to) => db.prepare(`SELECT uid, person, kind, job, note, start_date, start_time, end_date, end_time
   FROM pp_events WHERE person = ? AND end_date >= ? AND start_date <= ? ORDER BY start_date, start_time`).all(person, from, to);
 function scheduleFor(userId, from, to) {
-  if (isGroomer(userId)) return groomingRows(userId, from, to);
+  if (scheduleSource(userId) === 'grooming') return groomingRows(userId, from, to);
   const person = personFor(userId);
   return person ? scheduleRows(person, from, to) : [];
 }
@@ -907,7 +914,7 @@ app.get('/api/admin/schedule', requireAdmin, h((req, res) => {
   const rows = staffList().map((s) => {
     const person = personFor(s.id);
     if (person) matched.add(person); // a groomer's PawPartner shifts are left out, not listed as someone else
-    if (isGroomer(s.id)) return { id: s.id, name: s.name, color: s.color, person: 'grooming', source: 'grooming', events: groomingRows(s.id, from, to) };
+    if (scheduleSource(s.id) === 'grooming') return { id: s.id, name: s.name, color: s.color, person: 'grooming', source: 'grooming', events: groomingRows(s.id, from, to) };
     return { id: s.id, name: s.name, color: s.color, person, source: 'pawpartner', events: person ? scheduleRows(person, from, to) : [] };
   });
   // PawPartner people with no login here still show, so nobody's shifts go missing.
