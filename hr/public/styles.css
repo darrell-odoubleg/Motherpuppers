@@ -215,3 +215,18 @@ table.week .today { background: var(--ok-bg); }
   .doc .grow { flex: 1 1 0; }
   .doc > .row { flex-basis: 100%; justify-content: flex-start; padding-left: 36px; }
 }
+
+/* initial every page */
+dialog.wide { width: min(860px, calc(100% - 24px)); }
+.tags { display: flex; gap: 6px; flex-wrap: wrap; margin: 3px 0; }
+.f.inl { display: flex; align-items: center; gap: 10px; }
+.f.inl label { margin: 0; }
+.pager { display: flex; align-items: center; justify-content: space-between; margin: 10px 0 6px; }
+.pageview { border: 1px solid var(--line); border-radius: 8px; background: #fff; max-height: 62vh; overflow: auto; text-align: center; }
+.pageview img { max-width: 100%; display: block; margin: 0 auto; }
+.pgact { margin-top: 8px; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 8px 0; }
+.chipbtn { border: 1px solid var(--line); background: var(--box); color: var(--ink); border-radius: 12px; padding: 2px 9px; font: inherit; font-size: 12px; cursor: pointer; }
+.chipbtn.ok { background: #dff5e8; color: #1f6b43; border-color: #a6dcbc; }
+.chipbtn.on { outline: 2px solid var(--accent); }
+@media (prefers-color-scheme: dark) { .chipbtn.ok { background: #193a29; color: #8fe0b3; border-color: #275a3e; } }

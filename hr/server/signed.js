@@ -91,8 +91,32 @@ module.exports = function signedCopies({ fileDir, logoPath, tz }) {
     timeZone: tz, month: 'long', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
   });
 
-  // doc: { title, category }, ver: { version, file, orig_name, sha256 }, ack: { typed_name, at, ip }, signer: login name
-  async function build({ doc, ver, ack, signer }) {
+  // Page pictures for initialing page by page (pdftoppm), cached next to the PDF.
+  async function pdfFile(file) {
+    if (path.extname(file).toLowerCase() === '.pdf') return path.join(fileDir, file);
+    return (await asPdf(file)) ? path.join(cacheDir, `${file}.pdf`) : null;
+  }
+  async function pageCount(file) {
+    const src = await asPdf(file);
+    if (!src) return 0;
+    try { return (await PDFDocument.load(src, { ignoreEncryption: true })).getPageCount(); } catch { return 0; }
+  }
+  async function pageImage(file, n) {
+    const out = path.join(cacheDir, `${file}.p${n}.png`);
+    if (fs.existsSync(out)) return out;
+    const pdf = await pdfFile(file);
+    if (!pdf) return null;
+    const base = path.join(cacheDir, `${file}.tmp${process.pid}${n}`);
+    await new Promise((resolve) => execFile('pdftoppm', ['-png', '-r', '110', '-f', String(n), '-l', String(n), '-singlefile', pdf, base], { timeout: 60000 }, () => resolve()));
+    if (!fs.existsSync(`${base}.png`)) return null;
+    fs.renameSync(`${base}.png`, out);
+    return out;
+  }
+
+  // doc: { title, category }, ver: { version, file, orig_name, sha256 },
+  // ack: { typed_name, at, ip, initials, admin_typed, admin_at, admin_ip }, signer / admin: display names,
+  // initialed: [{ page, at }] when the document asked for every page to be initialed.
+  async function build({ doc, ver, ack, signer, admin, initialed = [] }) {
     const original = fs.readFileSync(path.join(fileDir, ver.file));
     const sha = ver.sha256 || crypto.createHash('sha256').update(original).digest('hex');
     const out = await PDFDocument.create();
@@ -102,10 +126,13 @@ module.exports = function signedCopies({ fileDir, logoPath, tz }) {
     const font = await out.embedFont(StandardFonts.Helvetica);
     const bold = await out.embedFont(StandardFonts.HelveticaBold);
     const script = await out.embedFont(StandardFonts.TimesRomanItalic);
-    const grey = rgb(0.38, 0.36, 0.42), purple = rgb(0.45, 0.34, 0.64);
-    const stampText = safe(`Signed by ${ack.typed_name} on ${when(ack.at)} - ${doc.title}, version ${ver.version}`);
+    const grey = rgb(0.38, 0.36, 0.42), purple = rgb(0.45, 0.34, 0.64), ink = rgb(0.1, 0.1, 0.35);
+    const countersigned = !!(doc.admin_sign && ack.admin_at);
+    const stampText = safe(`Signed by ${ack.typed_name} on ${when(ack.at)}${countersigned ? ` and by ${ack.admin_typed} for Mother Puppers` : ''} - ${doc.title}, version ${ver.version}`);
+    const initialAt = new Map(initialed.map((r) => [r.page, r.at]));
+    const short = (ms) => new Date(ms).toLocaleDateString('en-US', { timeZone: tz, month: 'numeric', day: 'numeric', year: '2-digit' });
 
-    // 1. The document itself, stamped on every page.
+    // 1. The document itself, stamped on every page (and initialed, if asked).
     let included = false;
     try {
       const src = await asPdf(ver.file);
@@ -121,6 +148,15 @@ module.exports = function signedCopies({ fileDir, logoPath, tz }) {
           const w = font.widthOfTextAtSize(line, size);
           p.drawRectangle({ x: (width - w) / 2 - 4, y: 6, width: w + 8, height: size + 5, color: rgb(1, 1, 1), opacity: 0.85 });
           p.drawText(line, { x: (width - w) / 2, y: 9, size, font, color: grey });
+          const at = initialAt.get(i + 1);
+          if (ack.initials && at) {
+            const bw = 78, bh = 30, bx = width - bw - 18, by = 22;
+            p.drawRectangle({ x: bx, y: by, width: bw, height: bh, color: rgb(1, 1, 1), opacity: 0.92, borderColor: purple, borderWidth: 0.8 });
+            p.drawText('Initials', { x: bx + 4, y: by + bh - 8, size: 5.5, font, color: grey });
+            p.drawText(safe(ack.initials), { x: bx + 8, y: by + 9, size: 15, font: script, color: ink });
+            const d = short(at);
+            p.drawText(d, { x: bx + bw - 4 - font.widthOfTextAtSize(d, 5.5), y: by + 3, size: 5.5, font, color: grey });
+          }
         });
         included = pages.length > 0;
       }
@@ -129,57 +165,67 @@ module.exports = function signedCopies({ fileDir, logoPath, tz }) {
     // 2. Signature record page.
     const page = out.addPage(LETTER);
     const L = 64, W = LETTER[0] - L * 2;
-    let y = LETTER[1] - 60;
+    let y = LETTER[1] - 54;
     try {
       const logo = await out.embedPng(fs.readFileSync(logoPath));
-      const lw = 150, lh = (logo.height / logo.width) * lw;
+      const lw = 120, lh = (logo.height / logo.width) * lw;
       page.drawImage(logo, { x: L, y: y - lh, width: lw, height: lh });
-      y -= lh + 24;
+      y -= lh + 20;
     } catch { /* no logo, carry on */ }
-    page.drawText('Signature record', { x: L, y, size: 22, font: bold, color: purple });
-    y -= 12;
-    page.drawLine({ start: { x: L, y }, end: { x: L + W, y }, thickness: 1, color: rgb(0.85, 0.82, 0.9) });
-    y -= 26;
-
-    for (const ln of wrap(`By typing their name below, ${signer} confirmed that they have read "${doc.title}", understand it, and agree to follow it.`, font, 12, W)) {
-      page.drawText(ln, { x: L, y, size: 12, font }); y -= 17;
-    }
-    y -= 18;
-    page.drawText(safe(ack.typed_name), { x: L + 6, y, size: 26, font: script });
+    page.drawText('Signature record', { x: L, y, size: 20, font: bold, color: purple });
     y -= 10;
-    page.drawLine({ start: { x: L, y }, end: { x: L + 300, y }, thickness: 0.8, color: grey });
-    y -= 13;
-    page.drawText('Typed signature', { x: L, y, size: 9, font, color: grey });
-    y -= 34;
+    page.drawLine({ start: { x: L, y }, end: { x: L + W, y }, thickness: 1, color: rgb(0.85, 0.82, 0.9) });
+    y -= 22;
+
+    const statement = `By typing their name below, ${signer} confirmed that they have read "${doc.title}", understand it, and agree to it.`
+      + (ack.initials && initialed.length ? ` They initialed each of its ${initialed.length} page${initialed.length === 1 ? '' : 's'}.` : '');
+    for (const ln of wrap(statement, font, 11.5, W)) { page.drawText(ln, { x: L, y, size: 11.5, font }); y -= 16; }
+    y -= 14;
+
+    const sigBlock = (x, name, caption, blank) => {
+      if (!blank) page.drawText(safe(name), { x: x + 6, y, size: 24, font: script, color: ink });
+      page.drawLine({ start: { x, y: y - 9 }, end: { x: x + 220, y: y - 9 }, thickness: 0.8, color: grey });
+      wrap(caption, font, 8.5, 220).forEach((ln, i) => page.drawText(ln, { x, y: y - 21 - i * 11, size: 8.5, font, color: grey }));
+    };
+    sigBlock(L, ack.typed_name, `Employee: ${signer} - ${when(ack.at)}`);
+    if (doc.admin_sign) {
+      sigBlock(L + 252, ack.admin_typed || '', countersigned ? `For Mother Puppers: ${admin} - ${when(ack.admin_at)}` : 'For Mother Puppers: not signed yet', !countersigned);
+    }
+    y -= 58;
 
     const rows = [
-      ['Employee', signer],
-      ['Signed', when(ack.at)],
       ['Document', doc.title],
       ['Section', doc.category || 'General'],
       ['Version', String(ver.version)],
       ['File', ver.orig_name],
       ['File fingerprint (SHA-256)', sha],
-      ['Signed from (IP address)', ack.ip || 'not recorded'],
+      ['Employee signed', `${when(ack.at)} from IP ${ack.ip || 'not recorded'}`],
     ];
+    if (ack.initials && initialed.length) {
+      const times = initialed.map((r) => r.at);
+      rows.push(['Pages initialed', `${initialed.length} of ${initialed.length} as "${ack.initials}", ${when(Math.min(...times))} to ${when(Math.max(...times))}`]);
+    }
+    if (doc.admin_sign) {
+      rows.push(['Mother Puppers signed', countersigned ? `${ack.admin_typed} (${admin}), ${when(ack.admin_at)} from IP ${ack.admin_ip || 'not recorded'}` : 'Not yet - this copy is waiting for a Mother Puppers signature']);
+    }
     for (const [k, v] of rows) {
-      const lines = wrap(v, font, 11, W - 170);
-      page.drawText(safe(k), { x: L, y, size: 10, font: bold, color: grey });
-      lines.forEach((ln, i) => page.drawText(ln, { x: L + 170, y: y - i * 14, size: 11, font }));
-      y -= Math.max(1, lines.length) * 14 + 10;
+      const lines = wrap(v, font, 10.5, W - 160);
+      page.drawText(safe(k), { x: L, y, size: 9.5, font: bold, color: grey });
+      lines.forEach((ln, i) => page.drawText(ln, { x: L + 160, y: y - i * 13, size: 10.5, font }));
+      y -= Math.max(1, lines.length) * 13 + 8;
     }
-    y -= 8;
+    y -= 6;
     const note = included
-      ? 'The pages before this one are the document as it was when it was signed. Every page carries a "Signed by" line.'
+      ? `The pages before this one are the document as it was when it was signed. Every page carries a "Signed by" line${ack.initials && initialed.length ? ' and the employee\'s initials' : ''}.`
       : 'The signed file could not be shown as pages here; it is attached inside this PDF (open the attachments panel in your PDF reader).';
-    for (const ln of wrap(`${note} The original file is also attached inside this PDF, and its fingerprint above matches the file that was signed.`, font, 9.5, W)) {
-      page.drawText(ln, { x: L, y, size: 9.5, font, color: grey }); y -= 13;
+    for (const ln of wrap(`${note} The original file is also attached inside this PDF, and its fingerprint above matches the file that was signed.`, font, 9, W)) {
+      page.drawText(ln, { x: L, y, size: 9, font, color: grey }); y -= 12;
     }
-    page.drawText(safe(`Mother Puppers HR portal - hr.motherpuppers.net - copy made ${when(Date.now())}`), { x: L, y: 40, size: 8, font, color: grey });
+    page.drawText(safe(`Mother Puppers HR portal - hr.motherpuppers.net - copy made ${when(Date.now())}`), { x: L, y: 36, size: 8, font, color: grey });
 
     await out.attach(original, safe(ver.orig_name), { description: safe(`${doc.title}, version ${ver.version} (the file that was signed)`), creationDate: new Date(ack.at) });
     return Buffer.from(await out.save());
   }
 
-  return { build };
+  return { build, pageCount, pageImage };
 };
