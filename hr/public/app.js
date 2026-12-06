@@ -147,8 +147,8 @@ VIEWS.home = { async render(v) {
       </div>
       <div class="card">
         <div class="row"><h2>My shifts</h2><span class="spacer"></span><a class="btn small" href="#schedule">Full schedule</a></div>
-        <p class="help" style="margin-top:-6px">Next 2 weeks, from PawPartner</p>
-        ${scheduleList(h.my_shifts, { empty: 'No shifts in PawPartner for the next 2 weeks.', weeks: false })}
+        <p class="help" style="margin-top:-6px">Next 2 weeks, from ${h.my_source === 'grooming' ? 'the grooming schedule' : 'PawPartner'}</p>
+        ${scheduleList(h.my_shifts, { empty: h.my_source === 'grooming' ? 'No grooming shifts in the next 2 weeks.' : 'No shifts in PawPartner for the next 2 weeks.', weeks: false })}
       </div>
     </div>`;
   if (me.is_admin) {
@@ -205,10 +205,11 @@ VIEWS.schedule = { async render(v) {
   if (schedMode === 'mine') {
     const r = await api(`/api/schedule?from=${addDays(me.today, -7)}&to=${addDays(me.today, 84)}`);
     v.innerHTML = `<div class="card"><div class="row"><h2>My schedule</h2><span class="spacer"></span>${toggle}</div>
-      ${syncLine(r.sync)}
-      ${r.person ? scheduleList(r.events, { empty: 'Nothing in PawPartner for you from last week through the next 12 weeks.' })
+      ${r.source === 'grooming' ? '<span class="meta">From the grooming schedule</span>' : syncLine(r.sync)}
+      ${r.source === 'grooming' ? scheduleList(r.events, { empty: 'No grooming shifts from last week through the next 12 weeks.' })
+        : r.person ? scheduleList(r.events, { empty: 'Nothing in PawPartner for you from last week through the next 12 weeks.' })
         : '<p class="empty">Your login isn’t matched to anyone in PawPartner yet. Let Tammie know.</p>'}
-      <p class="help">Shifts are set in PawPartner. Ask Tammie about changes.</p></div>`;
+      <p class="help">${r.source === 'grooming' ? 'Grooming shifts are set on the grooming schedule.' : 'Shifts are set in PawPartner.'} Ask Tammie about changes.</p></div>`;
   } else {
     if (!schedWeek) schedWeek = mondayOf(me.today);
     const r = await api(`/api/admin/schedule?from=${schedWeek}&to=${addDays(schedWeek, 6)}`);
@@ -220,13 +221,13 @@ VIEWS.schedule = { async render(v) {
       ${r.rows.map((p) => {
         const total = p.events.filter((e) => e.start_date >= schedWeek && e.start_date <= dayList[6]).reduce((n, e) => n + shiftHours(e), 0);
         return `<tr><td>${p.id ? `<a href="#staff/${p.id}"><span class="dot" style="background:${esc(p.color)}"></span>${esc(p.name)}</a>` : `<span class="dot" style="background:${esc(p.color)}"></span>${esc(p.name)} <span class="meta">(no login)</span>`}
-          ${p.id && !p.person ? '<div class="meta">not in PawPartner</div>' : ''}</td>
+          ${p.source === 'grooming' ? '<div class="meta">grooming schedule</div>' : p.id && !p.person ? '<div class="meta">not in PawPartner</div>' : ''}</td>
           ${dayList.map((d) => `<td class="${d === me.today ? 'today' : ''}">${p.events.filter((e) => e.start_date <= d && e.end_date >= d).map((e) => e.kind === 'shift'
             ? `<div class="chip" style="border-color:${esc(p.color)}" title="${esc(e.job || '')}">${fmtT(e.start_time)}–${fmtT(e.end_time)}</div>`
             : `<div class="chip off" title="${esc(e.note || '')}">Unavail.${e.start_time && !(e.start_time <= '06:00' && e.end_time >= '21:00') ? `<br>${fmtT(e.start_time)}–${fmtT(e.end_time)}` : ''}</div>`).join('')}</td>`).join('')}
           <td><b>${total ? hrs(total) : ''}</b></td></tr>`;
       }).join('')}</table></div>
-      <p class="help">Hover “Unavail.” for the note. Notes are only shown to admins and to that person.</p></div>
+      <p class="help">Hover “Unavail.” for the note. Notes are only shown to admins and to that person. Groomers’ shifts come from the grooming schedule instead of PawPartner.</p></div>
       <div class="card" id="groomCard"></div>`;
     groomingCard();
     $('wkPrev').onclick = () => { schedWeek = addDays(schedWeek, -7); reload(); };
@@ -560,7 +561,7 @@ VIEWS.staff = { admin: true, async render(v, arg) {
     const needs = s.hr ? [s.unsigned && `${s.unsigned} to sign`, s.expiring && `${s.expiring} expiring`].filter(Boolean) : [];
     return `<tr class="click" data-id="${s.id}"><td><span class="dot" style="background:${esc(s.color)}"></span><b>${esc(s.name)}</b>${s.is_admin ? ' <span class="pill">Admin</span>' : ''}</td>
       <td>${accessChips(s)}</td>
-      <td>${s.next_shift ? `${fmtD(s.next_shift.start_date, false)} ${fmtT(s.next_shift.start_time)}–${fmtT(s.next_shift.end_time)}` : s.pawpartner ? '<span class="meta">none scheduled</span>' : '<span class="meta">not in PawPartner</span>'}</td>
+      <td>${s.next_shift ? `${fmtD(s.next_shift.start_date, false)} ${fmtT(s.next_shift.start_time)}–${fmtT(s.next_shift.end_time)}` : s.pawpartner || s.grooming ? '<span class="meta">none scheduled</span>' : '<span class="meta">not in PawPartner</span>'}</td>
       <td class="${needs.length ? 'unsigned' : 'signed'}">${!s.active ? '' : needs.length ? esc(needs.join(', ')) : s.hr ? '✓' : ''}</td></tr>`;
   };
   const table = (rows) => `<div class="scroll"><table class="t"><tr><th>Name</th><th>Can use</th><th>Next shift</th><th>Needs</th></tr>${rows.map(row).join('')}</table></div>`;
@@ -639,11 +640,13 @@ async function staffDetail(v, id) {
         <div class="meta">Version ${a.version}${a.version !== a.current_version ? ` (now version ${a.current_version})` : ''} · signed ${fmtTs(a.at)} as “${esc(a.typed_name)}”${a.initials ? ` · every page initialed “${esc(a.initials)}”` : ''}</div>
         ${a.admin_sign ? (a.admin_at ? `<div class="signed">✓ Signed for Mother Puppers ${fmtTs(a.admin_at)}</div>` : '<div class="unsigned">Waiting for a Mother Puppers signature</div>') : ''}</div>
         <div class="row">${a.admin_sign && !a.admin_at && id !== me.id ? `<button class="btn sm primary" data-csign="${a.doc_id}">Sign</button>` : ''}<a class="btn sm" href="${signedUrl(a.doc_id, id, a.version)}">⬇ ${a.admin_sign && !a.admin_at ? 'Employee-signed copy' : 'Download signed copy'}</a></div></li>`).join('')}</ul>` : '<p class="empty">Nothing signed yet.</p>'}</div>
-    <div class="card"><h2>Schedule <span class="meta">(PawPartner${r.pawpartner ? ': ' + esc(r.pawpartner) : ''})</span></h2>
+    ${r.grooming ? `<div class="card"><div class="row"><h2>Schedule <span class="meta">(grooming schedule)</span></h2><span class="spacer"></span><a class="btn small" href="https://schedules.motherpuppers.net/#grooming" target="_blank" rel="noopener">Open grooming schedule</a></div>
+      ${scheduleList(r.schedule, { empty: 'No grooming shifts from 2 weeks ago to 10 weeks ahead.', notes: true })}
+      <p class="help">On the grooming schedule, so PawPartner shifts aren’t shown. Untick them on Schedule → Grooming schedule to go back to PawPartner.</p></div>` : `<div class="card"><h2>Schedule <span class="meta">(PawPartner${r.pawpartner ? ': ' + esc(r.pawpartner) : ''})</span></h2>
       <div class="row pp"><label class="meta" for="ppName">PawPartner name</label><select id="ppName"><option value="">${r.pawpartner_name ? 'Match by first name' : r.pawpartner ? `Automatic: ${esc(r.pawpartner)}` : 'Automatic: no match'}</option>
         ${r.pawpartner_names.map((n) => `<option ${r.pawpartner_name === n ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div>
-      ${r.pawpartner ? scheduleList(r.schedule, { empty: 'Nothing in PawPartner from 2 weeks ago to 10 weeks ahead.', notes: true }) : '<p class="empty">No PawPartner name matches this login. Pick one above.</p>'}</div>`;
-  $('ppName').onchange = async () => {
+      ${r.pawpartner ? scheduleList(r.schedule, { empty: 'Nothing in PawPartner from 2 weeks ago to 10 weeks ahead.', notes: true }) : '<p class="empty">No PawPartner name matches this login. Pick one above.</p>'}</div>`}`;
+  if ($('ppName')) $('ppName').onchange = async () => {
     try { await send('PUT', `/api/admin/staff/${id}/pawpartner`, { pawpartner_name: $('ppName').value }); toast('Saved'); reload(); } catch (err) { fail(err); }
   };
   $('noteForm').onsubmit = async (ev) => {

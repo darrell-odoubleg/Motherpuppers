@@ -299,6 +299,7 @@ app.get('/api/home', requireUser, (req, res) => {
     to_sign: docsToSign(req.user.id),
     my_expiring: db.prepare('SELECT id, title, expires FROM staff_files WHERE user_id = ? AND staff_visible = 1 AND expires IS NOT NULL AND expires <= ? ORDER BY expires').all(req.user.id, addDays(t, 30)),
     my_shifts: scheduleFor(req.user.id, t, addDays(t, 13)),
+    my_source: scheduleSource(req.user.id),
   };
   if (req.user.is_admin) {
     out.admin = {
@@ -652,7 +653,8 @@ app.get('/api/admin/staff', requireAdmin, (req, res) => {
       ...s, hr: s.apps.includes('hr'),
       unsigned: docsToSign(s.id).length,
       pawpartner: personFor(s.id),
-      next_shift: (() => { const p = personFor(s.id); return p ? db.prepare("SELECT start_date, start_time, end_time, job FROM pp_events WHERE person = ? AND kind = 'shift' AND start_date >= ? ORDER BY start_date, start_time LIMIT 1").get(p, t) || null : null; })(),
+      grooming: isGroomer(s.id),
+      next_shift: isGroomer(s.id) ? (groomingRows(s.id, t, addDays(t, 120))[0] || null) : (() => { const p = personFor(s.id); return p ? db.prepare("SELECT start_date, start_time, end_time, job FROM pp_events WHERE person = ? AND kind = 'shift' AND start_date >= ? ORDER BY start_date, start_time LIMIT 1").get(p, t) || null : null; })(),
       expiring: db.prepare('SELECT COUNT(*) n FROM staff_files WHERE user_id = ? AND expires IS NOT NULL AND expires <= ?').get(s.id, addDays(t, 30)).n,
     };
   }));
@@ -672,6 +674,7 @@ app.get('/api/admin/staff/:id', requireAdmin, (req, res) => {
       FROM acks a JOIN documents d ON d.id = a.doc_id WHERE a.user_id = ? ORDER BY a.at DESC`).all(id),
     pawpartner: personFor(id),
     pawpartner_names: ppPeople(),
+    grooming: isGroomer(id),
     schedule: scheduleFor(id, addDays(today(), -14), addDays(today(), 70)),
   });
 });
@@ -815,9 +818,45 @@ function personFor(userId) {
   return hits.length === 1 ? hits[0] : null;
 }
 
+// ---- grooming schedule (schedules.motherpuppers.net → Grooming) ----
+// Groomers (ticked on the Schedule tab) get their shifts from there instead of PawPartner.
+let schedDb = null;
+function groomDb() {
+  if (!schedDb) {
+    try {
+      schedDb = new Database(process.env.SCHEDULES_DB || path.join(__dirname, '..', '..', 'schedules', 'db', 'schedules.db'), { readonly: true, fileMustExist: true, timeout: 5000 });
+    } catch (err) { console.error('Grooming schedule not readable:', err.message); return null; }
+  }
+  return schedDb;
+}
+const isGroomer = (userId) => !!(users.prepare('SELECT grooming FROM users WHERE id = ? AND active = 1').get(userId) || {}).grooming;
+const SLOT0 = 360; // 6:00am, the schedules site's first half hour
+const slotTime = (n) => { const m = SLOT0 + n * 30; return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; };
+// Grooming shifts for a login, shaped like PawPartner events (contiguous half hours joined).
+function groomingRows(userId, from, to) {
+  const g = groomDb();
+  if (!g) return [];
+  let rows;
+  try {
+    rows = g.prepare(`SELECT c.date, c.slot, GROUP_CONCAT(NULLIF(c.note, ''), ', ') note FROM grooming_cells c JOIN people p ON p.id = c.person_id
+      WHERE p.user_id = ? AND c.date BETWEEN ? AND ? GROUP BY c.date, c.slot ORDER BY c.date, c.slot`).all(userId, from, to);
+  } catch (err) { console.error('Grooming schedule read failed:', err.message); return []; }
+  const out = [];
+  for (const r of rows) {
+    const last = out[out.length - 1];
+    if (last && last.start_date === r.date && last._end === r.slot - 1) {
+      last._end = r.slot;
+      if (r.note && !last.note.split(', ').includes(r.note)) last.note = last.note ? `${last.note}, ${r.note}` : r.note;
+    } else out.push({ uid: `groom-${r.date}-${r.slot}`, person: 'grooming', kind: 'shift', job: 'Grooming', note: r.note || '', start_date: r.date, start_time: slotTime(r.slot), end_date: r.date, _end: r.slot });
+  }
+  return out.map(({ _end, ...e }) => ({ ...e, end_time: slotTime(_end + 1) }));
+}
+const scheduleSource = (userId) => (isGroomer(userId) ? 'grooming' : 'pawpartner');
+
 const scheduleRows = (person, from, to) => db.prepare(`SELECT uid, person, kind, job, note, start_date, start_time, end_date, end_time
   FROM pp_events WHERE person = ? AND end_date >= ? AND start_date <= ? ORDER BY start_date, start_time`).all(person, from, to);
 function scheduleFor(userId, from, to) {
+  if (isGroomer(userId)) return groomingRows(userId, from, to);
   const person = personFor(userId);
   return person ? scheduleRows(person, from, to) : [];
 }
@@ -855,7 +894,8 @@ app.get('/api/schedule', requireUser, h((req, res) => {
   const from = optDate(req.query.from) || addDays(today(), -7);
   const to = optDate(req.query.to) || addDays(from, 70);
   if (to > addDays(from, 400)) throw httpErr(400, 'That range is too long');
-  res.json({ person: personFor(req.user.id), events: scheduleFor(req.user.id, from, to), sync: syncInfo() });
+  const source = scheduleSource(req.user.id);
+  res.json({ source, person: source === 'grooming' ? 'grooming' : personFor(req.user.id), events: scheduleFor(req.user.id, from, to), sync: syncInfo() });
 }));
 
 // Everyone's week (admins): each login with their PawPartner shifts.
@@ -866,8 +906,9 @@ app.get('/api/admin/schedule', requireAdmin, h((req, res) => {
   const matched = new Set();
   const rows = staffList().map((s) => {
     const person = personFor(s.id);
-    if (person) matched.add(person);
-    return { id: s.id, name: s.name, color: s.color, person, events: person ? scheduleRows(person, from, to) : [] };
+    if (person) matched.add(person); // a groomer's PawPartner shifts are left out, not listed as someone else
+    if (isGroomer(s.id)) return { id: s.id, name: s.name, color: s.color, person: 'grooming', source: 'grooming', events: groomingRows(s.id, from, to) };
+    return { id: s.id, name: s.name, color: s.color, person, source: 'pawpartner', events: person ? scheduleRows(person, from, to) : [] };
   });
   // PawPartner people with no login here still show, so nobody's shifts go missing.
   for (const p of ppPeople()) if (!matched.has(p)) rows.push({ id: null, name: p, color: '#9a94a6', person: p, events: scheduleRows(p, from, to) });
