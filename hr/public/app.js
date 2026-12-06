@@ -198,19 +198,64 @@ function scheduleList(events, { empty = 'Nothing scheduled.', weeks = true, note
 }
 const syncLine = (s) => `<span class="meta">${s.synced_at ? `From PawPartner · updated ${fmtTs(s.synced_at)}` : 'Not loaded from PawPartner yet'}${s.error ? ` · <span class="unsigned">last try failed: ${esc(s.error)}</span>` : ''}</span>`;
 
-let schedWeek = null, schedMode = null;
+let schedWeek = null, schedMode = null, calMonth = null;
+// My schedule as a list or a month calendar; each person's choice is remembered on that device.
+const schedLayout = () => { try { return localStorage.getItem('hr_sched_layout') === 'calendar' ? 'calendar' : 'list'; } catch { return 'list'; } };
+const nextMonth = (ym, n) => { const [y, m] = ym.split('-').map(Number); const t = y * 12 + (m - 1) + n; return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, '0')}`; };
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+function monthCalendar(events, from, to) {
+  const [y, m] = calMonth.split('-').map(Number);
+  const head = `<div class="row cal-nav"><button class="btn sm" id="calPrev" aria-label="Previous month">‹</button><h3 class="wk" style="margin:0">${MONTH_NAMES[m - 1]} ${y}</h3><button class="btn sm" id="calNext" aria-label="Next month">›</button>
+    ${calMonth !== me.today.slice(0, 7) ? '<button class="btn sm" id="calToday">This month</button>' : ''}</div>`;
+  const t = (x) => fmtT(x).replace(' AM', 'a').replace(' PM', 'p');
+  const chip = (e) => e.kind === 'groom' ? `<div class="chip" title="${esc(`${e.job || 'Grooming'}${e.note ? ' — ' + e.note : ''}`)}">✂ ${t(e.start_time)}</div>`
+    : e.kind === 'shift' ? `<div class="chip" title="${esc(e.job || 'Shift')}">${t(e.start_time)}–${t(e.end_time)}</div>`
+    : '<div class="chip off">Unavail.</div>';
+  let rows = '';
+  for (let wk = from; wk <= to; wk = addDays(wk, 7)) {
+    rows += '<tr>' + [...Array(7)].map((_, i) => {
+      const d = addDays(wk, i), list = events.filter((e) => e.start_date <= d && e.end_date >= d);
+      const cls = [d.slice(0, 7) !== calMonth ? 'other' : '', d === me.today ? 'today' : '', list.length ? 'has' : ''].join(' ');
+      // Phones show a count of grooming appointments instead of each time (too narrow).
+      const g = list.filter((e) => e.kind === 'groom').length;
+      return `<td class="${cls}" data-day="${d}"><div class="dn">${Number(d.slice(8))}</div><div class="full">${list.slice(0, 4).map(chip).join('')}${list.length > 4 ? `<div class="more">+${list.length - 4} more</div>` : ''}</div>
+        <div class="compact">${list.filter((e) => e.kind !== 'groom').map(chip).join('')}${g ? `<div class="chip">✂ ${g}</div>` : ''}</div></td>`;
+    }).join('') + '</tr>';
+  }
+  const total = events.filter((e) => e.start_date.slice(0, 7) === calMonth).reduce((n, e) => n + shiftHours(e), 0);
+  const appts = events.filter((e) => e.kind === 'groom' && e.start_date.slice(0, 7) === calMonth).length;
+  return `${head}<div class="scroll"><table class="mcal"><tr>${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((n) => `<th>${n}</th>`).join('')}</tr>${rows}</table></div>
+    <p class="meta">${[total ? `${hrs(total)} this month` : '', appts ? `${appts} grooming appointment${appts === 1 ? '' : 's'} this month` : ''].filter(Boolean).join(' · ') || 'Nothing scheduled this month'}. Tap a day for details.</p>`;
+}
 VIEWS.schedule = { async render(v) {
   if (!schedMode) schedMode = me.is_admin ? 'everyone' : 'mine';
   const toggle = me.is_admin ? `<select id="schedMode" style="width:auto"><option value="everyone" ${schedMode === 'everyone' ? 'selected' : ''}>Everyone (week)</option><option value="mine" ${schedMode === 'mine' ? 'selected' : ''}>My schedule</option></select>
     <button class="btn small" id="schedRefresh">Refresh from PawPartner</button>` : '';
   if (schedMode === 'mine') {
-    const r = await api(`/api/schedule?from=${addDays(me.today, -7)}&to=${addDays(me.today, 84)}`);
-    v.innerHTML = `<div class="card"><div class="row"><h2>My schedule</h2><span class="spacer"></span>${toggle}</div>
+    const cal = schedLayout() === 'calendar';
+    if (!calMonth) calMonth = me.today.slice(0, 7);
+    const first = `${calMonth}-01`, gridFrom = mondayOf(first);
+    const lastDay = addDays(`${nextMonth(calMonth, 1)}-01`, -1), gridTo = addDays(mondayOf(lastDay), 6);
+    const r = await api(cal ? `/api/schedule?from=${gridFrom}&to=${gridTo}` : `/api/schedule?from=${addDays(me.today, -7)}&to=${addDays(me.today, 84)}`);
+    const layoutSeg = `<span class="seg"><button class="btn small ${cal ? '' : 'on'}" data-layout="list">List</button><button class="btn small ${cal ? 'on' : ''}" data-layout="calendar">Calendar</button></span>`;
+    v.innerHTML = `<div class="card"><div class="row"><h2>My schedule</h2><span class="spacer"></span>${layoutSeg}${toggle}</div>
       ${r.source === 'grooming' ? '<span class="meta">From the grooming schedule</span>' : syncLine(r.sync)}
-      ${r.source === 'grooming' ? scheduleList(r.events, { empty: 'No grooming shifts from last week through the next 12 weeks.' })
-        : r.person ? scheduleList(r.events, { empty: 'Nothing in PawPartner for you from last week through the next 12 weeks.' })
-        : '<p class="empty">Your login isn’t matched to anyone in PawPartner yet. Let Tammie know.</p>'}
+      ${!r.person && r.source !== 'grooming' ? '<p class="empty">Your login isn’t matched to anyone in PawPartner yet. Let Tammie know.</p>'
+        : cal ? monthCalendar(r.events, gridFrom, gridTo)
+        : r.source === 'grooming' ? scheduleList(r.events, { empty: 'No grooming shifts from last week through the next 12 weeks.' })
+        : scheduleList(r.events, { empty: 'Nothing in PawPartner for you from last week through the next 12 weeks.' })}
       <p class="help">${r.source === 'grooming' ? 'Grooming shifts are set on the grooming schedule.' : 'Shifts are set in PawPartner.'} Ask Tammie about changes.</p></div>`;
+    for (const b of v.querySelectorAll('[data-layout]')) b.onclick = () => { try { localStorage.setItem('hr_sched_layout', b.dataset.layout); } catch {} reload(); };
+    if (cal) {
+      $('calPrev').onclick = () => { calMonth = nextMonth(calMonth, -1); reload(); };
+      $('calNext').onclick = () => { calMonth = nextMonth(calMonth, 1); reload(); };
+      if ($('calToday')) $('calToday').onclick = () => { calMonth = me.today.slice(0, 7); reload(); };
+      for (const td of v.querySelectorAll('td[data-day]')) td.onclick = () => {
+        const day = td.dataset.day, list = r.events.filter((e) => e.start_date <= day && e.end_date >= day);
+        if (!list.length) return;
+        dialog({ title: fmtD(day), html: scheduleList(list, { weeks: false }), ok: 'Close', cancel: null });
+      };
+    }
   } else {
     if (!schedWeek) schedWeek = mondayOf(me.today);
     const r = await api(`/api/admin/schedule?from=${schedWeek}&to=${addDays(schedWeek, 6)}`);
