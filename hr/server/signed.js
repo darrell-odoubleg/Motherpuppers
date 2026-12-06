@@ -116,7 +116,7 @@ module.exports = function signedCopies({ fileDir, logoPath, tz }) {
   // doc: { title, category }, ver: { version, file, orig_name, sha256 },
   // ack: { typed_name, at, ip, initials, admin_typed, admin_at, admin_ip }, signer / admin: display names,
   // initialed: [{ page, at }] when the document asked for every page to be initialed.
-  async function build({ doc, ver, ack, signer, admin, initialed = [] }) {
+  async function build({ doc, ver, ack, signer, admin, initialed = [], adminInitialed = [] }) {
     const original = fs.readFileSync(path.join(fileDir, ver.file));
     const sha = ver.sha256 || crypto.createHash('sha256').update(original).digest('hex');
     const out = await PDFDocument.create();
@@ -130,6 +130,7 @@ module.exports = function signedCopies({ fileDir, logoPath, tz }) {
     const countersigned = !!(doc.admin_sign && ack.admin_at);
     const stampText = safe(`Signed by ${ack.typed_name} on ${when(ack.at)}${countersigned ? ` and by ${ack.admin_typed} for Mother Puppers` : ''} - ${doc.title}, version ${ver.version}`);
     const initialAt = new Map(initialed.map((r) => [r.page, r.at]));
+    const adminAt = new Map(adminInitialed.map((r) => [r.page, r.at]));
     const short = (ms) => new Date(ms).toLocaleDateString('en-US', { timeZone: tz, month: 'numeric', day: 'numeric', year: '2-digit' });
 
     // 1. The document itself, stamped on every page (and initialed, if asked).
@@ -148,15 +149,19 @@ module.exports = function signedCopies({ fileDir, logoPath, tz }) {
           const w = font.widthOfTextAtSize(line, size);
           p.drawRectangle({ x: (width - w) / 2 - 4, y: 6, width: w + 8, height: size + 5, color: rgb(1, 1, 1), opacity: 0.85 });
           p.drawText(line, { x: (width - w) / 2, y: 9, size, font, color: grey });
-          const at = initialAt.get(i + 1);
-          if (ack.initials && at) {
-            const bw = 78, bh = 30, bx = width - bw - 18, by = 22;
+          // Initials boxes, bottom right: the employee's, and Mother Puppers' to its left.
+          const box = (bx, label, initials, at) => {
+            const bw = 78, bh = 30, by = 22;
             p.drawRectangle({ x: bx, y: by, width: bw, height: bh, color: rgb(1, 1, 1), opacity: 0.92, borderColor: purple, borderWidth: 0.8 });
-            p.drawText('Initials', { x: bx + 4, y: by + bh - 8, size: 5.5, font, color: grey });
-            p.drawText(safe(ack.initials), { x: bx + 8, y: by + 9, size: 15, font: script, color: ink });
+            p.drawText(label, { x: bx + 4, y: by + bh - 8, size: 5.5, font, color: grey });
+            p.drawText(safe(initials), { x: bx + 8, y: by + 9, size: 15, font: script, color: ink });
             const d = short(at);
             p.drawText(d, { x: bx + bw - 4 - font.widthOfTextAtSize(d, 5.5), y: by + 3, size: 5.5, font, color: grey });
-          }
+          };
+          const at = initialAt.get(i + 1);
+          if (ack.initials && at) box(width - 96, 'Employee initials', ack.initials, at);
+          const aat = adminAt.get(i + 1);
+          if (countersigned && ack.admin_initials && aat) box(width - 180, 'Mother Puppers initials', ack.admin_initials, aat);
         });
         included = pages.length > 0;
       }
@@ -176,6 +181,12 @@ module.exports = function signedCopies({ fileDir, logoPath, tz }) {
     y -= 10;
     page.drawLine({ start: { x: L, y }, end: { x: L + W, y }, thickness: 1, color: rgb(0.85, 0.82, 0.9) });
     y -= 22;
+
+    // The document's own wording for its signature page, on top.
+    if (doc.sign_statement) {
+      for (const ln of wrap(doc.sign_statement, bold, 11.5, W)) { page.drawText(ln, { x: L, y, size: 11.5, font: bold }); y -= 16; }
+      y -= 10;
+    }
 
     const statement = `By typing their name below, ${signer} confirmed that they have read "${doc.title}", understand it, and agree to it.`
       + (ack.initials && initialed.length ? ` They initialed each of its ${initialed.length} page${initialed.length === 1 ? '' : 's'}.` : '');
@@ -205,6 +216,10 @@ module.exports = function signedCopies({ fileDir, logoPath, tz }) {
       const times = initialed.map((r) => r.at);
       rows.push(['Pages initialed', `${initialed.length} of ${initialed.length} as "${ack.initials}", ${when(Math.min(...times))} to ${when(Math.max(...times))}`]);
     }
+    if (countersigned && ack.admin_initials && adminInitialed.length) {
+      const times = adminInitialed.map((r) => r.at);
+      rows.push(['Mother Puppers initialed', `${adminInitialed.length} of ${adminInitialed.length} as "${ack.admin_initials}", ${when(Math.min(...times))} to ${when(Math.max(...times))}`]);
+    }
     if (doc.admin_sign) {
       rows.push(['Mother Puppers signed', countersigned ? `${ack.admin_typed} (${admin}), ${when(ack.admin_at)} from IP ${ack.admin_ip || 'not recorded'}` : 'Not yet - this copy is waiting for a Mother Puppers signature']);
     }
@@ -216,7 +231,7 @@ module.exports = function signedCopies({ fileDir, logoPath, tz }) {
     }
     y -= 6;
     const note = included
-      ? `The pages before this one are the document as it was when it was signed. Every page carries a "Signed by" line${ack.initials && initialed.length ? ' and the employee\'s initials' : ''}.`
+      ? `The pages before this one are the document as it was when it was signed. Every page carries a "Signed by" line${ack.initials && initialed.length ? (countersigned && ack.admin_initials ? ' and both parties\' initials' : ' and the employee\'s initials') : ''}.`
       : 'The signed file could not be shown as pages here; it is attached inside this PDF (open the attachments panel in your PDF reader).';
     for (const ln of wrap(`${note} The original file is also attached inside this PDF, and its fingerprint above matches the file that was signed.`, font, 9, W)) {
       page.drawText(ln, { x: L, y, size: 9, font, color: grey }); y -= 12;

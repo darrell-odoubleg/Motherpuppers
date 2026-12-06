@@ -125,7 +125,6 @@ async function updateBadges() {
 VIEWS.home = { async render(v) {
   const h = await api('/api/home');
   const alerts = [];
-  if (h.profile_missing) alerts.push(`<div class="alert">Please add your phone number and an emergency contact on <a href="#myinfo">My info</a>.</div>`);
   for (const d of h.to_sign) alerts.push(`<div class="alert warn">Please read and sign <a href="#policies">${esc(d.title)}</a>.</div>`);
   for (const f of h.my_expiring) alerts.push(`<div class="alert warn">Your <b>${esc(f.title)}</b> ${f.expires < me.today ? 'expired' : 'expires'} ${fmtD(f.expires)}. Upload the new one on <a href="#myinfo">My info</a>.</div>`);
   if (h.admin) {
@@ -154,7 +153,7 @@ VIEWS.home = { async render(v) {
     </div>`;
   if (me.is_admin) {
     $('newAnn').onclick = () => editAnnouncement(null);
-    wireCountersign(v, (b) => { const a = h.admin.countersign.find((x) => `${x.doc_id}:${x.user_id}` === b.dataset.csign); return { docId: a.doc_id, userId: a.user_id, title: a.title, name: a.name }; });
+    wireCountersign(v, (b) => { const a = h.admin.countersign.find((x) => `${x.doc_id}:${x.user_id}` === b.dataset.csign); return { docId: a.doc_id, userId: a.user_id, title: a.title, name: a.name, initialPages: a.initial_pages, statement: a.sign_statement }; });
     for (const a of v.querySelectorAll('[data-edit]')) a.onclick = (e) => { e.preventDefault(); editAnnouncement(h.announcements.find((x) => x.id === Number(a.dataset.edit))); };
   }
 } };
@@ -264,9 +263,9 @@ VIEWS.policies = { async render(v) {
         </div>
         <div class="row">
           <a class="btn sm" href="/api/documents/${d.id}/file" target="_blank" rel="noopener">Open</a>
-          ${d.my_ack ? `<a class="btn sm" href="${signedUrl(d.id, null, d.my_ack.version)}" title="Download your signed copy (PDF)">⬇ My signed copy${d.my_ack.current ? '' : ` (v${d.my_ack.version})`}</a>` : ''}
+          ${d.my_ack && (!d.admin_sign || d.my_ack.admin_at) ? `<a class="btn sm" href="${signedUrl(d.id, null, d.my_ack.version)}" title="Download your signed copy (PDF)">⬇ Download signed copy${d.my_ack.current ? '' : ` (v${d.my_ack.version})`}</a>` : ''}
           ${d.requires_ack && d.for_me && !(d.my_ack && d.my_ack.current) && !d.archived ? `<button class="btn sm primary" data-sign="${d.id}">Sign</button>` : ''}
-          ${me.is_admin ? `${d.requires_ack ? `<button class="btn sm" data-who="${d.id}">Who signed</button>` : ''}<button class="btn sm" data-editdoc="${d.id}">Edit</button>` : ''}
+          ${me.is_admin ? `${adminDocButton(d)}<button class="btn sm" data-editdoc="${d.id}">Edit</button>` : ''}
         </div></li>`).join('')}</ul></div>`).join('') : `<div class="card"><p class="empty">No documents yet.${me.is_admin ? ' Add the employee handbook and any policies staff should read.' : ''}</p></div>`}`;
 
   for (const b of v.querySelectorAll('[data-sign]')) b.onclick = () => signDoc(docs.find((d) => d.id === Number(b.dataset.sign)));
@@ -280,52 +279,63 @@ VIEWS.policies = { async render(v) {
 // Signed copy PDF: own (user = null) or, for admins, anyone's.
 const signedUrl = (docId, userId, version) => `/api/documents/${docId}/signed?dl=1${userId ? `&user=${userId}` : ''}${version ? `&v=${version}` : ''}`;
 
+// Admin button on a document: Who signed; for documents Mother Puppers signs too, Admin signature,
+// which becomes Download signed copy once both sides have signed (one-person documents).
+function adminDocButton(d) {
+  if (!d.requires_ack) return '';
+  if (!d.admin_sign) return `<button class="btn sm" data-who="${d.id}">Who signed</button>`;
+  const st = d.sign_status || {};
+  if (st.done_user) return `<a class="btn sm primary" href="${signedUrl(d.id, st.done_user, d.version)}">⬇ Download signed copy</a><button class="btn sm" data-who="${d.id}">Signatures</button>`;
+  return `<button class="btn sm ${st.waiting ? 'primary' : ''}" data-who="${d.id}">Admin signature${st.waiting ? ` (${st.waiting})` : ''}</button>`;
+}
+const statementHtml = (text) => (text ? `<p class="statement">${esc(text)}</p>` : '');
+
 function signDoc(d) {
   if (d.initial_pages) return initialAndSign(d);
   const isPdf = d.orig_name.toLowerCase().endsWith('.pdf');
   dialog({
     title: `Sign: ${d.title}`,
     html: `${isPdf ? `<iframe class="frame" src="/api/documents/${d.id}/file"></iframe>` : `<p><a class="btn" href="/api/documents/${d.id}/file" target="_blank" rel="noopener">Open the document</a></p>`}
+      ${statementHtml(d.sign_statement)}
       <p>By typing my name below I confirm that I have read <b>${esc(d.title)}</b>, understand it, and agree to follow it.</p>
       <div class="f"><label>Type your full name</label><input type="text" name="typed" maxlength="120" required autocomplete="off"></div>`,
     ok: 'I have read this — sign',
     async onOk(form) {
       await send('POST', `/api/documents/${d.id}/ack`, { typed_name: val(form, 'typed') });
-      toast('Signed — thank you. Use “My signed copy” to download it.'); reload();
+      toast('Signed — thank you.'); reload();
     },
   });
 }
 
 // Initial every page: one page at a time, initials on each, then the full-name signature.
-async function initialAndSign(d) {
-  let info;
-  try { info = await api(`/api/documents/${d.id}/pages`); } catch (err) { return fail(err); }
+// Used by the employee (signing) and by an admin (signing for Mother Puppers on an employee's copy).
+async function pageFlow({ title, info, img, initial, sign, intro, statement }) {
   const N = info.pages;
   let done = new Map(info.initialed.map((r) => [r.page, r]));
   let n = Math.min(N, [...Array(N).keys()].map((i) => i + 1).find((i) => !done.has(i)) || 1);
   const f = dialog({
-    title: `Sign: ${d.title}`,
-    html: `<p class="help">Read each page and initial it. When every page is initialed, sign at the bottom.</p>
+    title,
+    html: `${intro || ''}<p class="help">Read each page and initial it. When every page is initialed, sign at the bottom.</p>
       <div class="f inl"><label>Your initials</label><input type="text" name="initials" maxlength="6" autocomplete="off" style="width:110px" value="${esc(info.initialed[0] ? info.initialed[0].initials : '')}"></div>
       <div class="pager"><button type="button" class="btn sm" id="pgPrev">‹ Prev</button><b id="pgLabel"></b><button type="button" class="btn sm" id="pgNext">Next ›</button></div>
       <div class="pageview"><img id="pgImg" alt="Page"></div>
       <div class="row pgact"><span id="pgState" class="meta"></span><span class="spacer"></span><button type="button" class="btn primary" id="pgInit">Initial this page</button></div>
       <div class="chips" id="pgChips"></div>
       <div id="pgSign" class="hidden">
-        <p>By typing my name below I confirm that I have read <b>${esc(d.title)}</b>, understand it, and agree to it.</p>
+        ${statementHtml(statement.text)}
+        <p>${statement.line}</p>
         <div class="f"><label>Type your full name</label><input type="text" name="typed" maxlength="120" autocomplete="off"></div>
       </div>`,
     ok: 'Sign',
     async onOk(form) {
       if (done.size < N) throw new Error(`Please initial every page first (${done.size} of ${N} done).`);
       if (val(form, 'typed').trim().length < 2) throw new Error('Type your full name to sign');
-      await send('POST', `/api/documents/${d.id}/ack`, { typed_name: val(form, 'typed'), initials: val(form, 'initials') });
-      toast('Signed — thank you. Use “My signed copy” to download it.'); reload();
+      await sign(val(form, 'typed'), val(form, 'initials'));
     },
   });
   wide(true);
   const show = () => {
-    $('pgImg').src = `/api/documents/${d.id}/pages/${n}?v=${info.version}`;
+    $('pgImg').src = img(n);
     $('pgLabel').textContent = `Page ${n} of ${N}`;
     $('pgPrev').disabled = n <= 1; $('pgNext').disabled = n >= N;
     const r = done.get(n);
@@ -343,7 +353,7 @@ async function initialAndSign(d) {
     const ini = val(f, 'initials').trim();
     if (!ini) { $('dlgErr').textContent = 'Type your initials first'; f.elements.initials.focus(); return; }
     try {
-      const r = await send('POST', `/api/documents/${d.id}/initial`, { page: n, initials: ini });
+      const r = await initial(n, ini);
       done = new Map(r.initialed.map((x) => [x.page, x]));
       if ([...done.values()].some((x) => x.initials !== ini.replace(/\s+/g, ''))) $('dlgErr').textContent = 'Some pages have different initials — initial them again so they all match.';
       const next = [...Array(N).keys()].map((i) => i + 1).find((i) => !done.has(i));
@@ -353,29 +363,57 @@ async function initialAndSign(d) {
   };
   show();
 }
+
+async function initialAndSign(d) {
+  let info;
+  try { info = await api(`/api/documents/${d.id}/pages`); } catch (err) { return fail(err); }
+  pageFlow({
+    title: `Sign: ${d.title}`, info,
+    img: (n) => `/api/documents/${d.id}/pages/${n}?v=${info.version}`,
+    initial: (page, initials) => send('POST', `/api/documents/${d.id}/initial`, { page, initials }),
+    statement: { text: d.sign_statement, line: `By typing my name below I confirm that I have read <b>${esc(d.title)}</b>, understand it, and agree to it.` },
+    async sign(typed, initials) {
+      await send('POST', `/api/documents/${d.id}/ack`, { typed_name: typed, initials });
+      toast('Signed — thank you.'); reload();
+    },
+  });
+}
 const wide = (on) => $('dlg').classList.toggle('wide', on);
 $('dlg').addEventListener('close', () => wide(false));
 
-// The Mother Puppers signature on an employee's signed document.
-function countersign({ docId, userId, title, name }) {
+// The Mother Puppers signature on an employee's signed document (initialing every page first when asked).
+async function countersign({ docId, userId, title, name, initialPages, statement }) {
+  const intro = `<p><b>${esc(name)}</b> has signed <b>${esc(title)}</b>. <a href="/api/documents/${docId}/signed?user=${userId}" target="_blank" rel="noopener">View their signed copy</a></p>`;
+  const line = 'By typing my name below I sign this document on behalf of Mother Puppers.';
+  const done = async (typed, initials) => {
+    await send('POST', `/api/admin/documents/${docId}/countersign`, { user_id: userId, typed_name: typed, initials });
+    toast('Signed for Mother Puppers'); reload();
+  };
+  if (initialPages) {
+    let info;
+    try { info = await api(`/api/admin/documents/${docId}/sign-pages?user=${userId}`); } catch (err) { return fail(err); }
+    return pageFlow({
+      title: `Sign for Mother Puppers: ${title}`, info, intro, statement: { text: statement, line },
+      img: (n) => `/api/admin/documents/${docId}/sign-pages/${n}?user=${userId}&v=${info.version}`,
+      initial: (page, initials) => send('POST', `/api/admin/documents/${docId}/admin-initial`, { user_id: userId, page, initials }),
+      sign: done,
+    });
+  }
   dialog({
-    title: `Sign for Mother Puppers`,
-    html: `<p><b>${esc(name)}</b> has signed <b>${esc(title)}</b>.</p>
-      <p><a class="btn sm" href="/api/documents/${docId}/signed?user=${userId}" target="_blank" rel="noopener">View their signed copy</a></p>
-      <p>By typing my name below I sign this document on behalf of Mother Puppers.</p>
+    title: 'Sign for Mother Puppers',
+    html: `${intro}${statementHtml(statement)}<p>${line}</p>
       <div class="f"><label>Type your full name</label><input type="text" name="typed" maxlength="120" required autocomplete="off"></div>`,
     ok: 'Sign for Mother Puppers',
-    async onOk(form) {
-      await send('POST', `/api/admin/documents/${docId}/countersign`, { user_id: userId, typed_name: val(form, 'typed') });
-      toast('Signed for Mother Puppers'); reload();
-    },
+    onOk: (form) => done(val(form, 'typed')),
   });
 }
 const wireCountersign = (root, info) => { for (const b of root.querySelectorAll('[data-csign]')) b.onclick = () => countersign(info(b)); };
 
+const CONTRACT_STATEMENT = 'By signing below, both parties acknowledge that they have read, understood, and agree to all terms of this complete Grooming Services Contract, including Sections 1 through 10. Each party confirms they are signing the complete, unaltered Contract as presented and have initialed each page.';
+
 async function editDoc(d) {
   let people;
-  try { people = await api('/api/directory'); } catch (err) { return fail(err); }
+  try { people = await api('/api/admin/people'); } catch (err) { return fail(err); }
   const chosen = new Set(d && d.assignees ? d.assignees.map((a) => a.id) : []);
   const some = !!(d && d.assignees);
   const f = dialog({
@@ -395,12 +433,15 @@ async function editDoc(d) {
       <label class="check"><input type="checkbox" name="requires_ack" ${d && d.requires_ack ? 'checked' : ''}> They must read and sign this</label>
       <label class="check"><input type="checkbox" name="initial_pages" ${d && d.initial_pages ? 'checked' : ''}> They must initial every page</label>
       <label class="check"><input type="checkbox" name="admin_sign" ${d && d.admin_sign ? 'checked' : ''}> Mother Puppers signs too (an admin signs after the employee)</label>
-      ${d ? `<label class="check"><input type="checkbox" name="archived" ${d.archived ? 'checked' : ''}> Archived (hidden from staff)</label>` : ''}
+      <label>Signature page wording <span class="meta">(optional — printed at the top of the signature page and shown when signing)</span></label>
+      <textarea name="sign_statement" class="short" maxlength="3000">${esc(d ? d.sign_statement || '' : '')}</textarea>
+      ${d ? `<label class="check"><input type="checkbox" name="archived" ${d.archived ? 'checked' : ''}> Archived (hidden from staff)</label>
+        <p class="help" style="margin-top:12px"><button type="button" class="btn sm danger" id="delDoc">Delete this document</button> — also deletes every signature on it. Archive instead to keep the records.</p>` : ''}
       </div>`,
     ok: d ? 'Save' : 'Add',
     async onOk(form) {
       const fd = new FormData();
-      for (const k of ['title', 'category', 'description']) fd.append(k, val(form, k));
+      for (const k of ['title', 'category', 'description', 'sign_statement']) fd.append(k, val(form, k));
       fd.append('requires_ack', form.elements.requires_ack.checked ? '1' : '0');
       fd.append('initial_pages', form.elements.initial_pages.checked ? '1' : '0');
       fd.append('admin_sign', form.elements.admin_sign.checked ? '1' : '0');
@@ -413,6 +454,16 @@ async function editDoc(d) {
       toast('Saved'); reload();
     },
   });
+  // Contracts start with the standard two-party wording (editable).
+  const fillStatement = () => {
+    if (/^contracts?$/i.test(val(f, 'category').trim()) && !f.elements.sign_statement.value.trim()) f.elements.sign_statement.value = CONTRACT_STATEMENT;
+  };
+  f.elements.category.addEventListener('change', fillStatement);
+  f.elements.category.addEventListener('input', fillStatement);
+  if ($('delDoc')) $('delDoc').onclick = async () => {
+    if (!confirm(`Delete “${d.title}” and every signature on it? This can’t be undone.`)) return;
+    try { await send('DELETE', `/api/admin/documents/${d.id}`); $('dlg').close(); toast('Deleted'); reload(); } catch (err) { $('dlgErr').textContent = err.message; }
+  };
   // Initials or an admin signature mean the employee signs too.
   for (const k of ['initial_pages', 'admin_sign']) f.elements[k].addEventListener('change', () => { if (f.elements[k].checked) f.elements.requires_ack.checked = true; });
   f.elements.requires_ack.addEventListener('change', () => { if (!f.elements.requires_ack.checked) { f.elements.initial_pages.checked = false; f.elements.admin_sign.checked = false; } });
@@ -423,7 +474,7 @@ async function whoSigned(id) {
   try {
     const r = await api(`/api/admin/documents/${id}/acks`);
     dialog({
-      title: `${r.title} (v${r.version})`,
+      title: `${r.admin_sign ? 'Admin signature: ' : ''}${r.title} (v${r.version})`,
       html: `<p class="help">${r.assign_all ? 'For everyone.' : 'For certain employees only.'}${r.initial_pages ? ' Every page initialed.' : ''}</p>
         <div class="scroll"><table class="t"><tr><th>Staff</th><th>Signed</th>${r.admin_sign ? '<th>Mother Puppers</th>' : ''}<th></th></tr>${r.staff.map((s) => {
           const a = s.signed || s.earlier;
@@ -437,33 +488,11 @@ async function whoSigned(id) {
       ok: null, cancel: 'Close',
     });
     wide(!!r.admin_sign);
-    wireCountersign($('dlgForm'), (b) => ({ docId: r.id, userId: Number(b.dataset.csign), title: r.title, name: r.staff.find((x) => x.id === Number(b.dataset.csign)).name }));
+    wireCountersign($('dlgForm'), (b) => ({ docId: r.id, userId: Number(b.dataset.csign), title: r.title, name: r.staff.find((x) => x.id === Number(b.dataset.csign)).name, initialPages: r.initial_pages, statement: r.sign_statement }));
   } catch (err) { fail(err); }
 }
 
-// ================= My info =================
-const PROFILE_FORM = (p) => `
-  <div class="two">
-    <div><label>Legal name</label><input type="text" name="legal_name" maxlength="120" value="${esc(p.legal_name)}"></div>
-    <div><label>Birthday</label><input type="date" name="birthday" value="${esc(p.birthday)}"></div>
-    <div><label>Phone</label><input type="tel" name="phone" maxlength="40" value="${esc(p.phone)}"></div>
-    <div><label>Email</label><input type="email" name="email" maxlength="160" value="${esc(p.email)}"></div>
-  </div>
-  <label>Mailing address</label><textarea name="address" class="short" maxlength="400">${esc(p.address)}</textarea>
-  <h3>Emergency contact</h3>
-  <div class="two">
-    <div><label>Name</label><input type="text" name="emergency_name" maxlength="120" value="${esc(p.emergency_name)}"></div>
-    <div><label>Relationship</label><input type="text" name="emergency_relation" maxlength="60" value="${esc(p.emergency_relation)}"></div>
-    <div><label>Phone</label><input type="tel" name="emergency_phone" maxlength="40" value="${esc(p.emergency_phone)}"></div>
-    <div><label>Shirt size</label><select name="shirt_size">${['', 'XS', 'S', 'M', 'L', 'XL', '2XL', '3XL'].map((s) => `<option ${p.shirt_size === s ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
-  </div>
-  <label class="check"><input type="checkbox" name="share_contact" ${p.share_contact !== 0 ? 'checked' : ''}> Show my phone and email in the staff directory</label>`;
-const profileBody = (f) => {
-  const o = {};
-  for (const k of ['legal_name', 'birthday', 'phone', 'email', 'address', 'emergency_name', 'emergency_relation', 'emergency_phone', 'shirt_size']) o[k] = val(f, k);
-  o.share_contact = f.elements.share_contact.checked;
-  return o;
-};
+// ================= My files =================
 const fileList = (files, { admin = false, canDelete } = {}) => files.length ? `<ul class="list">${files.map((f) => `<li class="doc">
     <span class="ic">📎</span><div class="grow"><b>${esc(f.title)}</b>${admin && !f.staff_visible ? ' <span class="pill">Admin only</span>' : ''}
     <div class="meta">${esc(f.orig_name)} · ${kb(f.size)} · added ${fmtTs(f.created_at)} by ${esc(f.uploaded_by_name)}</div>
@@ -496,41 +525,12 @@ function uploadDialog(url, { admin = false } = {}) {
 }
 
 VIEWS.myinfo = { async render(v) {
-  const [{ profile: p, employment: e }, files] = await Promise.all([api('/api/profile'), api('/api/files')]);
-  v.innerHTML = `
-    <div class="grid">
-      <form class="card f" id="profForm"><h2>My info</h2>${PROFILE_FORM(p)}
-        <div class="err" id="profErr"></div><button class="btn primary big" type="submit">Save</button>
-        <p class="privacy">Only you and the owners can see your address, birthday year and emergency contact. Please don't put Social Security, bank or tax details here — those go through payroll.</p>
-      </form>
-      <div>
-        <div class="card"><h2>My job</h2>
-          <table class="t"><tr><td class="meta">Position</td><td>${esc(e.position || '—')}</td></tr>
-          <tr><td class="meta">Start date</td><td>${e.hire_date ? fmtD(e.hire_date) : '—'}</td></tr>
-          <tr><td class="meta">Type</td><td>${esc(e.emp_type || '—')}</td></tr></table>
-          <p class="help">Something wrong here? Let Tammie know.</p></div>
-        <div class="card"><div class="row"><h2>My certificates &amp; files</h2><span class="spacer"></span><button class="btn small" id="upFile">+ Upload</button></div>
-          ${fileList(files, { canDelete: (f) => f.mine })}</div>
-      </div>
-    </div>`;
-  $('profForm').onsubmit = async (ev) => {
-    ev.preventDefault(); $('profErr').textContent = '';
-    try { await send('PUT', '/api/profile', profileBody($('profForm'))); toast('Saved'); } catch (err) { if (err.message !== 'Not signed in') $('profErr').textContent = err.message; }
-  };
+  const files = await api('/api/files');
+  v.innerHTML = `<div class="card"><div class="row"><h2>My certificates &amp; files</h2><span class="spacer"></span><button class="btn small" id="upFile">+ Upload</button></div>
+    <p class="help" style="margin-top:-6px">Pet CPR, grooming certificates and the like. Contact and pay details are kept in payroll, not here.</p>
+    ${fileList(files, { canDelete: (f) => f.mine })}</div>`;
   $('upFile').onclick = () => uploadDialog('/api/files');
   wireDeletes(v);
-} };
-
-// ================= Directory =================
-VIEWS.directory = { async render(v) {
-  const list = await api('/api/directory');
-  v.innerHTML = `<div class="card"><h2>Staff directory</h2><div class="scroll"><table class="t">
-    <tr><th>Name</th><th>Position</th><th>Phone</th><th>Email</th><th>Birthday</th></tr>
-    ${list.map((s) => `<tr><td><span class="dot" style="background:${esc(s.color)}"></span><b>${esc(s.name)}</b></td><td>${esc(s.position || '')}</td>
-      <td>${s.phone ? `<a href="tel:${esc(s.phone.replace(/[^\d+]/g, ''))}">${esc(s.phone)}</a>` : ''}</td>
-      <td>${s.email ? `<a href="mailto:${esc(s.email)}">${esc(s.email)}</a>` : ''}</td>
-      <td>${s.birthday ? `${MON[Number(s.birthday.slice(0, 2)) - 1]} ${Number(s.birthday.slice(3))}` : ''}</td></tr>`).join('')}
-    </table></div></div>`;
 } };
 
 // ================= Admin: staff =================
@@ -539,16 +539,15 @@ VIEWS.staff = { admin: true, async render(v, arg) {
   const list = await api('/api/admin/staff');
   const on = list.filter((s) => s.active), off = list.filter((s) => !s.active);
   const row = (s) => {
-    const needs = s.hr ? [!s.has_emergency && 'emergency contact', s.unsigned && `${s.unsigned} to sign`, s.expiring && `${s.expiring} expiring`].filter(Boolean) : [];
+    const needs = s.hr ? [s.unsigned && `${s.unsigned} to sign`, s.expiring && `${s.expiring} expiring`].filter(Boolean) : [];
     return `<tr class="click" data-id="${s.id}"><td><span class="dot" style="background:${esc(s.color)}"></span><b>${esc(s.name)}</b>${s.is_admin ? ' <span class="pill">Admin</span>' : ''}</td>
       <td>${accessChips(s)}</td>
-      <td>${esc(s.position || '')}</td><td>${s.hire_date ? fmtD(s.hire_date) : ''}</td>
       <td>${s.next_shift ? `${fmtD(s.next_shift.start_date, false)} ${fmtT(s.next_shift.start_time)}–${fmtT(s.next_shift.end_time)}` : s.pawpartner ? '<span class="meta">none scheduled</span>' : '<span class="meta">not in PawPartner</span>'}</td>
       <td class="${needs.length ? 'unsigned' : 'signed'}">${!s.active ? '' : needs.length ? esc(needs.join(', ')) : s.hr ? '✓' : ''}</td></tr>`;
   };
-  const table = (rows) => `<div class="scroll"><table class="t"><tr><th>Name</th><th>Can use</th><th>Position</th><th>Started</th><th>Next shift</th><th>Needs</th></tr>${rows.map(row).join('')}</table></div>`;
+  const table = (rows) => `<div class="scroll"><table class="t"><tr><th>Name</th><th>Can use</th><th>Next shift</th><th>Needs</th></tr>${rows.map(row).join('')}</table></div>`;
   v.innerHTML = `<div class="card"><div class="row"><h2>Staff</h2><span class="spacer"></span><button class="btn small primary" id="addLogin">+ Add staff</button></div>
-    <p class="help" style="margin-top:-6px">Everyone with a Mother Puppers login. Click a name to change their login, password, what they can use, and their HR record.</p>
+    <p class="help" style="margin-top:-6px">Everyone with a Mother Puppers login. Click a name to change their login, password and what they can use, or to see their documents, notes and schedule.</p>
     ${table(on)}</div>
     ${off.length ? `<details class="card"><summary><b>Turned off (${off.length})</b> <span class="meta">— former staff; they can't sign in</span></summary>${table(off)}</details>` : ''}`;
   for (const tr of v.querySelectorAll('tr[data-id]')) tr.onclick = () => { location.hash = `staff/${tr.dataset.id}`; };
@@ -594,37 +593,16 @@ function loginDialog(u) {
   wireAdminBox(f);
 }
 
-const EMP_TYPES = ['', 'Full-time', 'Part-time', 'Seasonal', 'Contractor'];
-const EMP_STATUS = ['Active', 'On leave', 'Former'];
 const NOTE_KINDS = ['Note', 'Praise', 'Review', 'Coaching', 'Write-up'];
 
 async function staffDetail(v, id) {
   const r = await api(`/api/admin/staff/${id}`);
-  const e = r.employment, p = r.profile;
   v.innerHTML = `<a class="back" href="#staff">‹ All staff</a>
     <h2><span class="dot" style="background:${esc(r.user.color)}"></span>${esc(r.user.name)} <span class="meta">(${esc(r.user.username)})</span>${r.user.active ? '' : ' <span class="pill">Turned off</span>'}</h2>
     <div class="card loginsum"><div class="row"><div><b>Login &amp; access</b><div class="meta">Username <b>${esc(r.user.username)}</b> · can use ${accessChips(r.user)}</div></div>
       <span class="spacer"></span><button class="btn small" id="editLogin">Change login / access</button></div>
       ${r.user.apps.includes('hr') || r.user.is_admin ? '' : '<p class="help" style="margin:6px 0 0">No HR portal access: they won’t see documents or their schedule here.</p>'}</div>
     ${r.unsigned.length ? `<div class="alert warn">Not signed: ${r.unsigned.map((d) => esc(d.title)).join(', ')}</div>` : ''}
-    <div class="grid">
-      <form class="card f" id="empForm"><h2>Employment <span class="meta">(admins only)</span></h2>
-        <div class="two">
-          <div><label>Position</label><input type="text" name="position" maxlength="80" value="${esc(e.position)}" placeholder="Kennel tech, Groomer…"></div>
-          <div><label>Type</label><select name="emp_type">${EMP_TYPES.map((t) => `<option ${e.emp_type === t ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
-          <div><label>Start date</label><input type="date" name="hire_date" value="${esc(e.hire_date)}"></div>
-          <div><label>Status</label><select name="status">${EMP_STATUS.map((t) => `<option ${(e.status || 'Active') === t ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
-          <div><label>Pay rate ($)</label><input type="text" inputmode="decimal" name="pay_rate" value="${e.pay_rate_cents != null ? (e.pay_rate_cents / 100).toFixed(2) : ''}"></div>
-          <div><label>Per</label><select name="pay_unit">${['hour', 'week', 'year'].map((t) => `<option ${(e.pay_unit || 'hour') === t ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
-          <div><label>End date</label><input type="date" name="end_date" value="${esc(e.end_date)}"></div>
-          <div><label>PawPartner name</label><select name="pawpartner_name"><option value="">${e.pawpartner_name ? 'Match by first name' : r.pawpartner ? `Auto: ${esc(r.pawpartner)}` : 'Auto: no match'}</option>
-            ${r.pawpartner_names.map((n) => `<option ${e.pawpartner_name === n ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div>
-        </div>
-        <button class="btn primary big" type="submit">Save employment</button>
-        <p class="help">Staff see their position, start date and type on My info — not pay or notes.</p>
-      </form>
-      <form class="card f" id="aprofForm"><h2>Contact info</h2>${PROFILE_FORM(p)}<button class="btn primary big" type="submit">Save contact info</button></form>
-    </div>
     <div class="grid" style="margin-top:16px">
       <div class="card"><h2>Notes <span class="meta">(admins only)</span></h2>
         <form class="f" id="noteForm"><div class="row"><select name="kind" style="width:auto">${NOTE_KINDS.map((k) => `<option>${k}</option>`).join('')}</select></div>
@@ -642,18 +620,13 @@ async function staffDetail(v, id) {
       ${r.signed.length ? `<ul class="list">${r.signed.map((a) => `<li class="doc"><span class="ic">✍️</span><div class="grow"><b>${esc(a.title)}</b>${a.archived ? ' <span class="pill">Archived</span>' : ''}
         <div class="meta">Version ${a.version}${a.version !== a.current_version ? ` (now version ${a.current_version})` : ''} · signed ${fmtTs(a.at)} as “${esc(a.typed_name)}”${a.initials ? ` · every page initialed “${esc(a.initials)}”` : ''}</div>
         ${a.admin_sign ? (a.admin_at ? `<div class="signed">✓ Signed for Mother Puppers ${fmtTs(a.admin_at)}</div>` : '<div class="unsigned">Waiting for a Mother Puppers signature</div>') : ''}</div>
-        <div class="row">${a.admin_sign && !a.admin_at && id !== me.id ? `<button class="btn sm primary" data-csign="${a.doc_id}">Sign</button>` : ''}<a class="btn sm" href="${signedUrl(a.doc_id, id, a.version)}">⬇ Signed copy</a></div></li>`).join('')}</ul>` : '<p class="empty">Nothing signed yet.</p>'}</div>
+        <div class="row">${a.admin_sign && !a.admin_at && id !== me.id ? `<button class="btn sm primary" data-csign="${a.doc_id}">Sign</button>` : ''}<a class="btn sm" href="${signedUrl(a.doc_id, id, a.version)}">⬇ ${a.admin_sign && !a.admin_at ? 'Employee-signed copy' : 'Download signed copy'}</a></div></li>`).join('')}</ul>` : '<p class="empty">Nothing signed yet.</p>'}</div>
     <div class="card"><h2>Schedule <span class="meta">(PawPartner${r.pawpartner ? ': ' + esc(r.pawpartner) : ''})</span></h2>
-      ${r.pawpartner ? scheduleList(r.schedule, { empty: 'Nothing in PawPartner from 2 weeks ago to 10 weeks ahead.', notes: true }) : '<p class="empty">No PawPartner name matches this login. Pick one under Employment → PawPartner name.</p>'}</div>`;
-  $('empForm').onsubmit = async (ev) => {
-    ev.preventDefault();
-    const f = $('empForm'), o = {};
-    for (const k of ['position', 'emp_type', 'hire_date', 'status', 'pay_rate', 'pay_unit', 'end_date', 'pawpartner_name']) o[k] = val(f, k);
-    try { await send('PUT', `/api/admin/staff/${id}/employment`, o); toast('Saved'); } catch (err) { fail(err); }
-  };
-  $('aprofForm').onsubmit = async (ev) => {
-    ev.preventDefault();
-    try { await send('PUT', `/api/admin/staff/${id}/profile`, profileBody($('aprofForm'))); toast('Saved'); } catch (err) { fail(err); }
+      <div class="row pp"><label class="meta" for="ppName">PawPartner name</label><select id="ppName"><option value="">${r.pawpartner_name ? 'Match by first name' : r.pawpartner ? `Automatic: ${esc(r.pawpartner)}` : 'Automatic: no match'}</option>
+        ${r.pawpartner_names.map((n) => `<option ${r.pawpartner_name === n ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div>
+      ${r.pawpartner ? scheduleList(r.schedule, { empty: 'Nothing in PawPartner from 2 weeks ago to 10 weeks ahead.', notes: true }) : '<p class="empty">No PawPartner name matches this login. Pick one above.</p>'}</div>`;
+  $('ppName').onchange = async () => {
+    try { await send('PUT', `/api/admin/staff/${id}/pawpartner`, { pawpartner_name: $('ppName').value }); toast('Saved'); reload(); } catch (err) { fail(err); }
   };
   $('noteForm').onsubmit = async (ev) => {
     ev.preventDefault();
@@ -665,7 +638,7 @@ async function staffDetail(v, id) {
   };
   $('editLogin').onclick = () => loginDialog(r.user);
   $('aUp').onclick = () => uploadDialog(`/api/admin/staff/${id}/files`, { admin: true });
-  wireCountersign(v, (b) => ({ docId: Number(b.dataset.csign), userId: id, title: r.signed.find((a) => a.doc_id === Number(b.dataset.csign)).title, name: r.user.name }));
+  wireCountersign(v, (b) => { const a = r.signed.find((x) => x.doc_id === Number(b.dataset.csign)); return { docId: a.doc_id, userId: id, title: a.title, name: r.user.name, initialPages: a.initial_pages, statement: a.sign_statement }; });
   wireDeletes(v);
 }
 

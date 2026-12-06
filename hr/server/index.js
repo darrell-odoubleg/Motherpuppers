@@ -133,6 +133,13 @@ addCol('acks', 'admin_id', 'INTEGER');
 addCol('acks', 'admin_typed', 'TEXT');
 addCol('acks', 'admin_at', 'INTEGER');
 addCol('acks', 'admin_ip', 'TEXT');
+addCol('acks', 'admin_initials', 'TEXT');
+addCol('documents', 'sign_statement', 'TEXT');   // printed at the top of the signature page
+db.exec(`CREATE TABLE IF NOT EXISTS admin_initials (   -- the Mother Puppers initials on each page of one employee's copy
+  doc_id INTEGER NOT NULL, user_id INTEGER NOT NULL, version INTEGER NOT NULL, page INTEGER NOT NULL,
+  admin_id INTEGER NOT NULL, initials TEXT NOT NULL, ip TEXT, at INTEGER NOT NULL,
+  PRIMARY KEY (doc_id, user_id, version, page)
+)`);
 db.exec(`CREATE TABLE IF NOT EXISTS page_initials (   -- one row per page initialed, before the final signature
   doc_id INTEGER NOT NULL, user_id INTEGER NOT NULL, version INTEGER NOT NULL, page INTEGER NOT NULL,
   initials TEXT NOT NULL, ip TEXT, at INTEGER NOT NULL,
@@ -288,7 +295,6 @@ app.get('/api/home', requireUser, (req, res) => {
     to_sign: docsToSign(req.user.id),
     my_expiring: db.prepare('SELECT id, title, expires FROM staff_files WHERE user_id = ? AND staff_visible = 1 AND expires IS NOT NULL AND expires <= ? ORDER BY expires').all(req.user.id, addDays(t, 30)),
     my_shifts: scheduleFor(req.user.id, t, addDays(t, 13)),
-    profile_missing: !db.prepare("SELECT 1 FROM profiles WHERE user_id = ? AND COALESCE(phone,'') <> '' AND COALESCE(emergency_name,'') <> '' AND COALESCE(emergency_phone,'') <> ''").get(req.user.id),
   };
   if (req.user.is_admin) {
     out.admin = {
@@ -299,7 +305,7 @@ app.get('/api/home', requireUser, (req, res) => {
         const missing = staffFor(d).filter((s) => !signed.has(s.id)).map((s) => s.name);
         return { id: d.id, title: d.title, version: d.version, missing };
       }).filter((d) => d.missing.length),
-      countersign: db.prepare(`SELECT a.doc_id, a.user_id, a.version, a.at, d.title FROM acks a JOIN documents d ON d.id = a.doc_id
+      countersign: db.prepare(`SELECT a.doc_id, a.user_id, a.version, a.at, d.title, d.initial_pages, d.sign_statement FROM acks a JOIN documents d ON d.id = a.doc_id
         WHERE d.admin_sign = 1 AND d.archived = 0 AND a.admin_at IS NULL AND a.version = d.version ORDER BY a.at`).all()
         .map((a) => ({ ...a, name: userName(a.user_id), mine: a.user_id === req.user.id })),
     };
@@ -307,51 +313,9 @@ app.get('/api/home', requireUser, (req, res) => {
   res.json(out);
 });
 
-// ---- my info ---------------------------------------------------------------------
-const PROFILE_FIELDS = { legal_name: 120, phone: 40, email: 160, address: 400, birthday: 10, emergency_name: 120, emergency_phone: 40, emergency_relation: 60, shirt_size: 20 };
-function readProfile(id) {
-  return db.prepare('SELECT * FROM profiles WHERE user_id = ?').get(id) || { user_id: id, share_contact: 1 };
-}
-function writeProfile(id, body) {
-  const v = {};
-  for (const [k, max] of Object.entries(PROFILE_FIELDS)) v[k] = str(body[k], max) || null;
-  if (v.birthday && !isDate(v.birthday)) throw httpErr(400, 'Birthday must be a date');
-  if (v.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v.email)) throw httpErr(400, 'That email address doesn’t look right');
-  v.share_contact = body.share_contact === false || body.share_contact === 0 ? 0 : 1;
-  db.prepare(`INSERT INTO profiles (user_id, ${Object.keys(v).join(', ')}, updated_at)
-    VALUES (@user_id, ${Object.keys(v).map((k) => '@' + k).join(', ')}, @updated_at)
-    ON CONFLICT(user_id) DO UPDATE SET ${Object.keys(v).map((k) => `${k} = excluded.${k}`).join(', ')}, updated_at = excluded.updated_at`)
-    .run({ ...v, user_id: id, updated_at: Date.now() });
-}
-// What a staff member may see of their own employment record (not pay, not notes).
-const publicEmployment = (id) => {
-  const e = db.prepare('SELECT position, hire_date, emp_type, status FROM employment WHERE user_id = ?').get(id);
-  return e || {};
-};
-
-app.get('/api/profile', requireUser, (req, res) => {
-  res.json({ profile: readProfile(req.user.id), employment: publicEmployment(req.user.id) });
-});
-app.put('/api/profile', requireUser, h((req, res) => {
-  writeProfile(req.user.id, req.body || {});
-  log(req.user.id, 'profile', 'Updated my info');
-  res.json({ ok: true });
-}));
-
-// ---- directory ---------------------------------------------------------------------
-app.get('/api/directory', requireUser, (req, res) => {
-  res.json(staffList().map((s) => {
-    const p = readProfile(s.id);
-    const share = p.share_contact || req.user.is_admin;
-    return {
-      id: s.id, name: s.name, color: s.color,
-      position: publicEmployment(s.id).position || null,
-      phone: share ? p.phone || null : null,
-      email: share ? p.email || null : null,
-      birthday: p.birthday ? p.birthday.slice(5) : null,   // month-day only
-    };
-  }));
-});
+// Contact, emergency and employment details (pay, position, hire date) were removed
+// 2026-12-06: they are kept in the payroll system. The old profiles/employment tables stay
+// (employment.pawpartner_name is still used to match logins to PawPartner).
 
 // ---- announcements ----------------------------------------------------------------------
 app.post('/api/admin/announcements', requireAdmin, h((req, res) => {
@@ -381,14 +345,23 @@ app.delete('/api/admin/announcements/:id', requireAdmin, h((req, res) => {
 // ---- handbook + policies -------------------------------------------------------------------
 app.get('/api/documents', requireUser, (req, res) => {
   const all = req.user.is_admin && req.query.all === '1';
-  const docs = db.prepare(`SELECT id, title, description, category, orig_name, size, requires_ack, initial_pages, admin_sign, version, archived, assign_all, created_at, updated_at
+  const docs = db.prepare(`SELECT id, title, description, category, orig_name, size, requires_ack, initial_pages, admin_sign, sign_statement, version, archived, assign_all, created_at, updated_at
     FROM documents d WHERE ${all ? '1' : `d.archived = 0 AND ${req.user.is_admin ? '1' : FOR_USER}`}
     ORDER BY category COLLATE NOCASE, title COLLATE NOCASE`).all(...(all || req.user.is_admin ? [] : [req.user.id]));
   const mine = db.prepare('SELECT doc_id, version, at, typed_name, admin_at FROM acks WHERE user_id = ?').all(req.user.id);
   res.json(docs.map((d) => {
     const a = mine.filter((x) => x.doc_id === d.id).sort((x, y) => y.version - x.version)[0];
     const out = { ...d, for_me: docFor(d, req.user.id), my_ack: a ? { version: a.version, at: a.at, current: a.version === d.version, admin_at: a.admin_at || null } : null };
-    if (req.user.is_admin) out.assignees = d.assign_all ? null : assigneeIds(d.id).map((id) => ({ id, name: userName(id) }));
+    if (req.user.is_admin) {
+      out.assignees = d.assign_all ? null : assigneeIds(d.id).map((id) => ({ id, name: userName(id) }));
+      if (d.admin_sign) {
+        // Where this document stands for the current version: who still needs the Mother Puppers signature.
+        const people = staffFor(d).map((s) => s.id);
+        const acks = db.prepare('SELECT user_id, admin_at FROM acks WHERE doc_id = ? AND version = ?').all(d.id, d.version);
+        const done = acks.filter((a) => a.admin_at && people.includes(a.user_id)).map((a) => a.user_id);
+        out.sign_status = { people: people.length, waiting: acks.filter((a) => !a.admin_at).length, done: done.length, done_user: people.length === 1 && done.length === 1 ? done[0] : null };
+      }
+    }
     return out;
   }));
 });
@@ -461,8 +434,54 @@ app.post('/api/documents/:id/ack', requireUser, h(async (req, res) => {
   res.json({ ok: true });
 }));
 
+// The Mother Puppers initials, page by page, on one employee's signed copy (when the
+// document asks for every page to be initialed). ?user= is the employee.
+const adminInitials = (docId, uid, version) => db.prepare('SELECT page, initials, admin_id, at FROM admin_initials WHERE doc_id = ? AND user_id = ? AND version = ? ORDER BY page')
+  .all(docId, uid, version);
+function counterTarget(req, uid) {
+  const d = db.prepare('SELECT * FROM documents WHERE id = ?').get(Number(req.params.id));
+  if (!d || !d.admin_sign) throw httpErr(404, 'This document doesn’t need an admin signature');
+  if (uid === req.user.id) throw httpErr(400, 'Someone else needs to sign for Mother Puppers on your own paperwork.');
+  const ack = db.prepare('SELECT * FROM acks WHERE doc_id = ? AND user_id = ? ORDER BY version DESC LIMIT 1').get(d.id, uid);
+  if (!ack) throw httpErr(400, 'The employee hasn’t signed yet');
+  const ver = db.prepare('SELECT * FROM doc_versions WHERE doc_id = ? AND version = ?').get(d.id, ack.version);
+  if (!ver) throw httpErr(404, 'The signed file is missing');
+  return { d, ack, ver };
+}
+app.get('/api/admin/documents/:id/sign-pages', requireAdmin, h(async (req, res) => {
+  const uid = Number(req.query.user);
+  const { ack, ver } = counterTarget(req, uid);
+  const pages = await signer.pageCount(ver.file);
+  if (!pages) throw httpErr(400, 'This file can’t be shown page by page.');
+  res.json({ pages, version: ack.version, initialed: adminInitials(Number(req.params.id), uid, ack.version) });
+}));
+app.get('/api/admin/documents/:id/sign-pages/:n', requireAdmin, h(async (req, res) => {
+  const { ver } = counterTarget(req, Number(req.query.user));
+  const n = Number(req.params.n);
+  if (!Number.isInteger(n) || n < 1 || n > 2000) throw httpErr(404, 'Not found');
+  const img = await signer.pageImage(ver.file, n);
+  if (!img) throw httpErr(404, 'No such page');
+  res.set('Content-Type', 'image/png');
+  res.set('Cache-Control', 'private, max-age=3600');
+  fs.createReadStream(img).pipe(res);
+}));
+app.post('/api/admin/documents/:id/admin-initial', requireAdmin, h(async (req, res) => {
+  const uid = Number(req.body.user_id);
+  const { d, ack, ver } = counterTarget(req, uid);
+  if (!d.initial_pages) throw httpErr(400, 'This document doesn’t need initials');
+  if (ack.admin_at) throw httpErr(400, 'Already signed for Mother Puppers');
+  const page = Number(req.body.page);
+  const pages = await signer.pageCount(ver.file);
+  if (!Number.isInteger(page) || page < 1 || page > pages) throw httpErr(400, 'No such page');
+  const initials = cleanInitials(req.body.initials);
+  db.prepare(`INSERT INTO admin_initials (doc_id, user_id, version, page, admin_id, initials, ip, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(doc_id, user_id, version, page) DO UPDATE SET admin_id = excluded.admin_id, initials = excluded.initials, ip = excluded.ip, at = excluded.at`)
+    .run(d.id, uid, ack.version, page, req.user.id, initials, req.ip, Date.now());
+  res.json({ ok: true, initialed: adminInitials(d.id, uid, ack.version) });
+}));
+
 // The Mother Puppers signature, after the employee has signed. Not on your own signature.
-app.post('/api/admin/documents/:id/countersign', requireAdmin, h((req, res) => {
+app.post('/api/admin/documents/:id/countersign', requireAdmin, h(async (req, res) => {
   const d = db.prepare('SELECT * FROM documents WHERE id = ?').get(Number(req.params.id));
   if (!d || !d.admin_sign) throw httpErr(404, 'This document doesn’t need an admin signature');
   const uid = Number(req.body.user_id);
@@ -472,8 +491,17 @@ app.post('/api/admin/documents/:id/countersign', requireAdmin, h((req, res) => {
   if (ack.admin_at) throw httpErr(400, 'Already signed for Mother Puppers');
   const typed = str(req.body.typed_name, 120);
   if (typed.length < 2) throw httpErr(400, 'Type your full name to sign');
-  db.prepare('UPDATE acks SET admin_id = ?, admin_typed = ?, admin_at = ?, admin_ip = ? WHERE doc_id = ? AND user_id = ? AND version = ?')
-    .run(req.user.id, typed, Date.now(), req.ip, d.id, uid, ack.version);
+  let initials = null;
+  if (d.initial_pages) {
+    initials = cleanInitials(req.body.initials);
+    const ver = db.prepare('SELECT * FROM doc_versions WHERE doc_id = ? AND version = ?').get(d.id, ack.version);
+    const pages = ver ? await signer.pageCount(ver.file) : 0;
+    const done = adminInitials(d.id, uid, ack.version);
+    if (!pages || done.length < pages) throw httpErr(400, `Please initial every page first (${done.length} of ${pages} done).`);
+    if (done.some((r) => r.initials !== initials || r.admin_id !== req.user.id)) throw httpErr(400, 'Initial every page yourself, with the same initials, before signing.');
+  }
+  db.prepare('UPDATE acks SET admin_id = ?, admin_typed = ?, admin_initials = ?, admin_at = ?, admin_ip = ? WHERE doc_id = ? AND user_id = ? AND version = ?')
+    .run(req.user.id, typed, initials, Date.now(), req.ip, d.id, uid, ack.version);
   log(req.user.id, 'signed', `Signed “${d.title}” v${ack.version} for Mother Puppers (${userName(uid)}’s copy) as “${typed}”`);
   res.json({ ok: true });
 }));
@@ -490,11 +518,11 @@ app.get('/api/documents/:id/signed', requireUser, h(async (req, res) => {
   const ver = db.prepare('SELECT * FROM doc_versions WHERE doc_id = ? AND version = ?').get(d.id, ack.version);
   if (!ver || !fs.existsSync(path.join(FILE_DIR, ver.file))) throw httpErr(404, 'The signed file is missing');
   const who = userName(uid);
-  const legal = readProfile(uid).legal_name;
   const pdf = await signer.build({
-    doc: d, ver, ack, signer: legal && legal !== who ? `${legal} (${who})` : who,
+    doc: d, ver, ack, signer: who,
     admin: ack.admin_id ? userName(ack.admin_id) : null,
     initialed: ack.initials ? myInitials(d, uid, ack.version) : [],
+    adminInitialed: ack.admin_initials ? adminInitials(d.id, uid, ack.version) : [],
   });
   const name = `${d.title} - signed by ${who} (v${ack.version}).pdf`.replace(/[\\/:*?"<>|]+/g, '-');
   res.set('Content-Type', 'application/pdf');
@@ -502,6 +530,25 @@ app.get('/api/documents/:id/signed', requireUser, h(async (req, res) => {
   res.set('Content-Security-Policy', "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox");
   res.set('Cache-Control', 'private, no-store');
   res.send(pdf);
+}));
+
+// Delete a document with everything signed on it (for mistakes and tests). Archive it instead to keep the records.
+app.delete('/api/admin/documents/:id', requireAdmin, h((req, res) => {
+  const d = db.prepare('SELECT * FROM documents WHERE id = ?').get(Number(req.params.id));
+  if (!d) throw httpErr(404, 'Not found');
+  const files = db.prepare('SELECT file FROM doc_versions WHERE doc_id = ?').all(d.id).map((r) => r.file);
+  if (!files.includes(d.file)) files.push(d.file);
+  const signedCount = db.prepare('SELECT COUNT(*) n FROM acks WHERE doc_id = ?').get(d.id).n;
+  db.transaction(() => {
+    for (const t of ['acks', 'page_initials', 'admin_initials', 'doc_assignees', 'doc_versions']) db.prepare(`DELETE FROM ${t} WHERE doc_id = ?`).run(d.id);
+    db.prepare('DELETE FROM documents WHERE id = ?').run(d.id);
+  })();
+  for (const f of files) {
+    removeStored(f);
+    for (const c of fs.readdirSync(path.join(FILE_DIR, 'pdf')).filter((n) => n.startsWith(f))) removeStored(path.join('pdf', c));
+  }
+  log(req.user.id, 'document', `Deleted “${d.title}”${signedCount ? ` and its ${signedCount} signature${signedCount === 1 ? '' : 's'}` : ''}`);
+  res.json({ ok: true });
 }));
 
 app.post('/api/admin/documents', requireAdmin, takeFile, h((req, res) => {
@@ -516,6 +563,7 @@ app.post('/api/admin/documents', requireAdmin, takeFile, h((req, res) => {
       f.file, f.orig_name, f.size, fl.requires_ack, fl.initial_pages, fl.admin_sign, req.user.id, Date.now()).lastInsertRowid;
     addVersion(id, 1, f);
     writeAssign(id, assign);
+    db.prepare('UPDATE documents SET sign_statement = ? WHERE id = ?').run(str(req.body.sign_statement, 3000) || null, id);
     return id;
   })();
   log(req.user.id, 'document', `Added “${title}” for ${assignText(assign)}`);
@@ -540,6 +588,7 @@ app.put('/api/admin/documents/:id', requireAdmin, takeFile, h((req, res) => {
     // The old file is kept (doc_versions): signatures on earlier versions still point at what was signed.
     if (version !== d.version) addVersion(d.id, version, file);
     writeAssign(d.id, assign);
+    db.prepare('UPDATE documents SET sign_statement = ? WHERE id = ?').run(str(req.body.sign_statement, 3000) || null, d.id);
   })();
   const after = assignText(assign);
   log(req.user.id, 'document', `Updated “${title}”${version !== d.version ? ` (new file, v${version})` : ''}${after !== before ? ` — now for ${after}` : ''}`);
@@ -547,14 +596,14 @@ app.put('/api/admin/documents/:id', requireAdmin, takeFile, h((req, res) => {
 }));
 
 app.get('/api/admin/documents/:id/acks', requireAdmin, (req, res) => {
-  const d = db.prepare('SELECT id, title, version, assign_all, admin_sign, initial_pages FROM documents WHERE id = ?').get(Number(req.params.id));
+  const d = db.prepare('SELECT id, title, version, assign_all, admin_sign, initial_pages, sign_statement FROM documents WHERE id = ?').get(Number(req.params.id));
   if (!d) return res.status(404).json({ error: 'Not found' });
-  const acks = db.prepare('SELECT user_id, version, typed_name, initials, at, admin_id, admin_typed, admin_at FROM acks WHERE doc_id = ? ORDER BY version DESC').all(d.id)
+  const acks = db.prepare('SELECT user_id, version, typed_name, initials, at, admin_id, admin_typed, admin_initials, admin_at FROM acks WHERE doc_id = ? ORDER BY version DESC').all(d.id)
     .map((a) => ({ ...a, admin_name: a.admin_id ? userName(a.admin_id) : null }));
   // The people it's for, plus anyone who signed before it was narrowed down.
   const signedIds = new Set(acks.map((a) => a.user_id));
   const forIds = new Set(staffFor(d).map((s) => s.id));
-  res.json({ id: d.id, title: d.title, version: d.version, assign_all: d.assign_all, admin_sign: d.admin_sign, initial_pages: d.initial_pages, staff: staffList().filter((s) => forIds.has(s.id) || signedIds.has(s.id)).map((s) => {
+  res.json({ id: d.id, title: d.title, version: d.version, assign_all: d.assign_all, admin_sign: d.admin_sign, initial_pages: d.initial_pages, sign_statement: d.sign_statement, staff: staffList().filter((s) => forIds.has(s.id) || signedIds.has(s.id)).map((s) => {
     const cur = acks.find((a) => a.user_id === s.id && a.version === d.version);
     const old = acks.find((a) => a.user_id === s.id && a.version !== d.version);
     return { id: s.id, name: s.name, assigned: forIds.has(s.id), signed: cur || null, earlier: old || null };
@@ -595,11 +644,8 @@ app.delete('/api/files/:id', requireUser, h((req, res) => {
 app.get('/api/admin/staff', requireAdmin, (req, res) => {
   const t = today();
   res.json(allLogins().map((s) => {
-    const e = db.prepare('SELECT * FROM employment WHERE user_id = ?').get(s.id) || {};
-    const p = readProfile(s.id);
     return {
-      ...s, hr: s.apps.includes('hr'), position: e.position || null, hire_date: e.hire_date || null, emp_type: e.emp_type || null, status: e.status || null,
-      phone: p.phone || null, has_emergency: !!(p.emergency_name && p.emergency_phone),
+      ...s, hr: s.apps.includes('hr'),
       unsigned: docsToSign(s.id).length,
       pawpartner: personFor(s.id),
       next_shift: (() => { const p = personFor(s.id); return p ? db.prepare("SELECT start_date, start_time, end_time, job FROM pp_events WHERE person = ? AND kind = 'shift' AND start_date >= ? ORDER BY start_date, start_time LIMIT 1").get(p, t) || null : null; })(),
@@ -613,13 +659,12 @@ app.get('/api/admin/staff/:id', requireAdmin, (req, res) => {
   const s = allLogins().find((u) => u.id === id);
   res.json({
     user: s,
-    profile: readProfile(id),
-    employment: db.prepare('SELECT * FROM employment WHERE user_id = ?').get(id) || {},
+    pawpartner_name: (db.prepare('SELECT pawpartner_name FROM employment WHERE user_id = ?').get(id) || {}).pawpartner_name || null,
     notes: db.prepare('SELECT * FROM notes WHERE user_id = ? ORDER BY created_at DESC').all(id).map((n) => ({ ...n, by: userName(n.created_by) })),
     files: db.prepare('SELECT id, title, orig_name, size, expires, staff_visible, uploaded_by, created_at FROM staff_files WHERE user_id = ? ORDER BY created_at DESC').all(id)
       .map((f) => ({ ...f, uploaded_by_name: userName(f.uploaded_by) })),
     unsigned: docsToSign(id),
-    signed: db.prepare(`SELECT a.doc_id, a.version, a.typed_name, a.initials, a.at, a.admin_at, a.admin_typed, d.admin_sign, d.title, d.version AS current_version, d.archived
+    signed: db.prepare(`SELECT a.doc_id, a.version, a.typed_name, a.initials, a.at, a.admin_at, a.admin_typed, d.admin_sign, d.initial_pages, d.sign_statement, d.title, d.version AS current_version, d.archived
       FROM acks a JOIN documents d ON d.id = a.doc_id WHERE a.user_id = ? ORDER BY a.at DESC`).all(id),
     pawpartner: personFor(id),
     pawpartner_names: ppPeople(),
@@ -683,33 +728,16 @@ app.put('/api/admin/logins/:id', requireAdmin, h((req, res) => {
   res.json({ ok: true });
 }));
 
-app.put('/api/admin/staff/:id/profile', requireAdmin, h((req, res) => {
-  const id = staffId(req, res); if (id == null) return;
-  writeProfile(id, req.body || {});
-  log(req.user.id, 'profile', `Updated contact info for ${userName(id)}`);
-  res.json({ ok: true });
-}));
+// Everyone with HR access, for picking who a document is for.
+app.get('/api/admin/people', requireAdmin, (req, res) => res.json(staffList().map(({ id, name, color }) => ({ id, name, color }))));
 
-app.put('/api/admin/staff/:id/employment', requireAdmin, h((req, res) => {
+// Which PawPartner person a login is, when the first name doesn't match (blank = automatic).
+app.put('/api/admin/staff/:id/pawpartner', requireAdmin, h((req, res) => {
   const id = staffId(req, res); if (id == null) return;
-  const b = req.body || {};
-  let pay = null;
-  if (b.pay_rate !== '' && b.pay_rate != null) {
-    pay = Math.round(Number(String(b.pay_rate).replace(/[$,]/g, '')) * 100);
-    if (!Number.isFinite(pay) || pay < 0) throw httpErr(400, 'Pay rate must be a number');
-  }
-  const v = {
-    position: str(b.position, 80) || null, hire_date: optDate(b.hire_date), end_date: optDate(b.end_date),
-    emp_type: str(b.emp_type, 40) || null, status: str(b.status, 40) || null,
-    pay_rate_cents: pay, pay_unit: ['hour', 'year', 'week'].includes(b.pay_unit) ? b.pay_unit : 'hour',
-    pawpartner_name: str(b.pawpartner_name, 120) || null,
-  };
-  db.prepare(`INSERT INTO employment (user_id, position, hire_date, end_date, emp_type, status, pay_rate_cents, pay_unit, pawpartner_name, updated_at)
-    VALUES (@user_id, @position, @hire_date, @end_date, @emp_type, @status, @pay_rate_cents, @pay_unit, @pawpartner_name, @updated_at)
-    ON CONFLICT(user_id) DO UPDATE SET position = excluded.position, hire_date = excluded.hire_date, end_date = excluded.end_date,
-      emp_type = excluded.emp_type, status = excluded.status, pay_rate_cents = excluded.pay_rate_cents, pay_unit = excluded.pay_unit, pawpartner_name = excluded.pawpartner_name, updated_at = excluded.updated_at`)
-    .run({ ...v, user_id: id, updated_at: Date.now() });
-  log(req.user.id, 'employment', `Updated employment record for ${userName(id)}`);
+  const name = str(req.body.pawpartner_name, 120) || null;
+  db.prepare(`INSERT INTO employment (user_id, pawpartner_name, updated_at) VALUES (?, ?, ?)
+    ON CONFLICT(user_id) DO UPDATE SET pawpartner_name = excluded.pawpartner_name, updated_at = excluded.updated_at`).run(id, name, Date.now());
+  log(req.user.id, 'schedule', `PawPartner name for ${userName(id)}: ${name || 'automatic'}`);
   res.json({ ok: true });
 }));
 

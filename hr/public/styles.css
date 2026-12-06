@@ -237,3 +237,8 @@ input[type="color"] { width: 64px; height: 38px; padding: 2px; }
 .loginsum .pill { margin-right: 2px; }
 details.card > summary { cursor: pointer; }
 details.card[open] > summary { margin-bottom: 10px; }
+
+/* signature page wording, PawPartner picker */
+.statement { background: var(--box); border-left: 3px solid var(--accent); padding: 8px 12px; border-radius: 6px; font-weight: 600; }
+.row.pp { gap: 10px; margin: -4px 0 10px; flex-wrap: wrap; }
+.row.pp select { width: auto; }
