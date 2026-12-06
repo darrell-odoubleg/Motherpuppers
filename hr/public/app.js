@@ -136,48 +136,15 @@ VIEWS.home = { async render(v) {
   v.innerHTML = `
     <h2>Hi ${esc(me.name)} 🐾</h2>
     ${alerts.join('') || ''}
-    <div class="grid">
-      <div class="card">
-        <div class="row"><h2>Announcements</h2><span class="spacer"></span>${me.is_admin ? '<button class="btn small" id="newAnn">+ New</button>' : ''}</div>
-        ${h.announcements.length ? `<ul class="list">${h.announcements.map((a) => `
-          <li class="ann"><h3>${a.pinned ? '<span class="pin" title="Pinned">📌</span> ' : ''}${esc(a.title)}</h3>
-            <div class="meta">${esc(a.author)} · ${fmtTs(a.created_at)}${a.updated_at ? ' (edited)' : ''}
-            ${me.is_admin ? ` · <a href="#" data-edit="${a.id}">Edit</a>` : ''}</div>
-            <div class="body">${esc(a.body)}</div></li>`).join('')}</ul>` : '<p class="empty">Nothing posted yet.</p>'}
-      </div>
-      ${h.my_source === 'none' ? '' : `<div class="card">
+    ${h.my_source === 'none' ? '' : `<div class="grid"><div class="card">
         <div class="row"><h2>My shifts</h2><span class="spacer"></span><a class="btn small" href="#schedule">Full schedule</a></div>
         <p class="help" style="margin-top:-6px">Next 2 weeks, from PawPartner</p>
         ${scheduleList(h.my_shifts, { empty: 'No shifts in PawPartner for the next 2 weeks.', weeks: false })}
-      </div>`}
-    </div>`;
+      </div></div>`}`;
   if (me.is_admin) {
-    $('newAnn').onclick = () => editAnnouncement(null);
     wireCountersign(v, (b) => { const a = h.admin.countersign.find((x) => `${x.doc_id}:${x.user_id}` === b.dataset.csign); return { docId: a.doc_id, userId: a.user_id, title: a.title, name: a.name, initialPages: a.initial_pages, statement: a.sign_statement }; });
-    for (const a of v.querySelectorAll('[data-edit]')) a.onclick = (e) => { e.preventDefault(); editAnnouncement(h.announcements.find((x) => x.id === Number(a.dataset.edit))); };
   }
 } };
-
-function editAnnouncement(a) {
-  const f = dialog({
-    title: a ? 'Edit announcement' : 'New announcement',
-    html: `<div class="f"><label>Title</label><input type="text" name="title" maxlength="150" required value="${esc(a ? a.title : '')}">
-      <label>Message</label><textarea name="body" maxlength="5000" required>${esc(a ? a.body : '')}</textarea>
-      <label class="check"><input type="checkbox" name="pinned" ${a && a.pinned ? 'checked' : ''}> Pin to the top</label>
-      ${a ? '<p><button type="button" class="btn small danger" id="annDel">Delete this announcement</button></p>' : ''}</div>`,
-    ok: a ? 'Save' : 'Post',
-    async onOk(form) {
-      const body = { title: val(form, 'title'), body: val(form, 'body'), pinned: form.elements.pinned.checked };
-      await send(a ? 'PUT' : 'POST', a ? `/api/admin/announcements/${a.id}` : '/api/admin/announcements', body);
-      toast(a ? 'Saved' : 'Posted'); reload();
-    },
-  });
-  f.classList.add('f');
-  if (a) $('annDel').onclick = async () => {
-    if (!confirm('Delete this announcement?')) return;
-    try { await send('DELETE', `/api/admin/announcements/${a.id}`); $('dlg').close(); toast('Deleted'); reload(); } catch (err) { fail(err); }
-  };
-}
 
 // ================= Schedule (from PawPartner) =================
 // A list of shifts and unavailable times, grouped by week with each week's hours.

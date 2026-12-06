@@ -119,9 +119,6 @@ main h3 { margin: 18px 0 8px; font-size: 16px; }
 .list { list-style: none; margin: 0; padding: 0; }
 .list > li { padding: 10px 0; border-top: 1px solid var(--line); }
 .list > li:first-child { border-top: 0; }
-.ann h3 { margin: 0 0 2px; }
-.ann .body { white-space: pre-wrap; margin-top: 6px; }
-.pin { color: var(--brand-tan); }
 .meta { color: var(--muted); font-size: 13px; }
 
 .pill { display: inline-block; font-size: 12px; font-weight: 700; padding: 1px 8px; border-radius: 10px; background: var(--box); border: 1px solid var(--line); }

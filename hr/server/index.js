@@ -2,9 +2,9 @@
 // app's logins (shared/mpauth.js); any active login can use it. Cleaning admins
 // (is_admin) are HR admins.
 //
-// Staff: announcements, handbook/policies with sign-off, their own
+// Staff: handbook/policies with sign-off, their own
 // contact + emergency info, their certificates, and a staff directory.
-// Admins also: post announcements, upload policies and see who
+// Admins also: upload policies and see who
 // has signed, and keep employee records (position, hire date, pay, private notes, files).
 //
 // On purpose this keeps no SSNs, bank details or tax forms: those stay with payroll.
@@ -294,8 +294,6 @@ const docsToSign = (uid) => db.prepare(`
 app.get('/api/home', requireUser, (req, res) => {
   const t = today();
   const out = {
-    announcements: db.prepare('SELECT id, title, body, pinned, created_by, created_at, updated_at FROM announcements ORDER BY pinned DESC, created_at DESC LIMIT 20').all()
-      .map((a) => ({ ...a, author: userName(a.created_by) })),
     to_sign: docsToSign(req.user.id),
     my_expiring: db.prepare('SELECT id, title, expires FROM staff_files WHERE user_id = ? AND staff_visible = 1 AND expires IS NOT NULL AND expires <= ? ORDER BY expires').all(req.user.id, addDays(t, 30)),
     my_shifts: scheduleFor(req.user.id, t, addDays(t, 13)),
@@ -321,31 +319,6 @@ app.get('/api/home', requireUser, (req, res) => {
 // Contact, emergency and employment details (pay, position, hire date) were removed
 // 2026-12-06: they are kept in the payroll system. The old profiles/employment tables stay
 // (employment.pawpartner_name is still used to match logins to PawPartner).
-
-// ---- announcements ----------------------------------------------------------------------
-app.post('/api/admin/announcements', requireAdmin, h((req, res) => {
-  const title = str(req.body.title, 150), body = str(req.body.body, 5000);
-  if (!title || !body) throw httpErr(400, 'Add a title and a message');
-  const id = db.prepare('INSERT INTO announcements (title, body, pinned, created_by, created_at) VALUES (?, ?, ?, ?, ?)')
-    .run(title, body, req.body.pinned ? 1 : 0, req.user.id, Date.now()).lastInsertRowid;
-  log(req.user.id, 'announcement', `Posted “${title}”`);
-  res.json({ ok: true, id });
-}));
-app.put('/api/admin/announcements/:id', requireAdmin, h((req, res) => {
-  const title = str(req.body.title, 150), body = str(req.body.body, 5000);
-  if (!title || !body) throw httpErr(400, 'Add a title and a message');
-  const r = db.prepare('UPDATE announcements SET title = ?, body = ?, pinned = ?, updated_at = ? WHERE id = ?').run(title, body, req.body.pinned ? 1 : 0, Date.now(), Number(req.params.id));
-  if (!r.changes) throw httpErr(404, 'Not found');
-  log(req.user.id, 'announcement', `Edited “${title}”`);
-  res.json({ ok: true });
-}));
-app.delete('/api/admin/announcements/:id', requireAdmin, h((req, res) => {
-  const a = db.prepare('SELECT title FROM announcements WHERE id = ?').get(Number(req.params.id));
-  if (!a) throw httpErr(404, 'Not found');
-  db.prepare('DELETE FROM announcements WHERE id = ?').run(Number(req.params.id));
-  log(req.user.id, 'announcement', `Deleted “${a.title}”`);
-  res.json({ ok: true });
-}));
 
 // ---- handbook + policies -------------------------------------------------------------------
 app.get('/api/documents', requireUser, (req, res) => {
