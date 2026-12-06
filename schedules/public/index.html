@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Mother Puppers Schedule</title>
-<link rel="stylesheet" href="/styles.css?v=g1">
+<link rel="stylesheet" href="/styles.css?v=3">
 <link rel="icon" type="image/png" href="/favicon.png">
 <link rel="apple-touch-icon" href="/icon.png">
 <meta name="theme-color" content="#7357a4">
@@ -33,7 +33,6 @@
     </div>
     <nav class="tabs" id="tabs">
       <a href="#week" data-view="week">Schedule</a>
-      <a href="#grooming" data-view="grooming">Grooming</a>
       <a href="#mine" data-view="mine">My shifts</a>
       <a href="#template" data-view="template">Permanent schedule</a>
       <a href="#activity" data-view="activity">Changes</a>
@@ -57,10 +56,6 @@
         <button class="btn" id="printBtn">Print</button>
       </div>
       <div class="toolbar hidden" id="templateBar">
-        <div class="seg" id="boardSeg">
-          <button class="btn" data-board="staff">Staff</button>
-          <button class="btn" data-board="grooming">Grooming</button>
-        </div>
         <div class="seg" id="tmplSeg">
           <button class="btn" data-week="A">Week A</button>
           <button class="btn" data-week="B">Week B</button>
@@ -92,7 +87,7 @@
     <section id="view-people" class="view hidden">
       <div class="card">
         <h2>People on the schedule</h2>
-        <p class="muted">Linking someone to their cleaning-list login uses that login's color and lets them see "My shifts". Logins are managed on the HR portal (Staff), and who is on the grooming schedule is picked on the HR portal's Schedule tab.</p>
+        <p class="muted">Linking someone to their cleaning-list login uses that login's color and lets them see "My shifts". Logins themselves are managed on cleaning.motherpuppers.net/admin.</p>
         <table class="people" id="peopleTable"></table>
         <form id="addPerson" class="add-person">
           <input type="text" id="newName" placeholder="Name" required>
@@ -141,6 +136,6 @@
 </section>
 
 <script src="/mp-idle.js?v=1"></script>
-<script src="/app.js?v=g1"></script>
+<script src="/app.js?v=8"></script>
 </body>
 </html>

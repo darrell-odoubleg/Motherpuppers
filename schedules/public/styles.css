@@ -202,7 +202,3 @@ body:has(#app.hidden) .chat-fab, body:has(#app.hidden) .chat-panel { display: no
   .print-title { display: block !important; font-weight: 700; font-size: 16px; margin-bottom: 6px; }
 }
 .print-title { display: none; }
-
-/* grooming schedule */
-.tag { font-size: 11px; background: #f1ebfb; color: #5b4390; border-radius: 8px; padding: 1px 7px; margin-right: 4px; }
-#view-grid.grooming .week-title::after { content: ' · Grooming'; color: #7357a4; }

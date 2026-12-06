@@ -301,18 +301,18 @@ function wireMonth(box, events, redraw) {
   };
 }
 
-// Admin: who appears on the grooming schedule (schedules.motherpuppers.net → Grooming).
+// Admin: who is a groomer (left off the staff schedule; no schedule in the HR portal).
 async function groomingCard() {
   const box = $('groomCard');
   let list;
   try { list = await api('/api/admin/grooming'); } catch (err) { box.remove(); return fail(err); }
-  box.innerHTML = `<div class="row"><h2>Grooming schedule</h2><span class="spacer"></span><a class="btn small" href="https://schedules.motherpuppers.net/#grooming" target="_blank" rel="noopener">Open grooming schedule</a></div>
-    <p class="help" style="margin-top:-6px">Tick who appears on the Grooming schedule at schedules.motherpuppers.net. They can then be put on grooming shifts there. Anyone ticked here is a groomer: they’re left off the staff schedule above and have no schedule in the HR portal.</p>
-    <div class="picklist groom">${list.map((u) => `<label class="check"><input type="checkbox" value="${u.id}" ${u.grooming ? 'checked' : ''}><span class="dot" style="background:${esc(u.color)}"></span>${esc(u.name)}${u.can_view ? '' : ' <span class="meta" title="Give them Schedule access on Staff → Change login / access to let them see it">(can’t open Schedule)</span>'}</label>`).join('')}</div>`;
+  box.innerHTML = `<div class="row"><h2>Groomers</h2></div>
+    <p class="help" style="margin-top:-6px">Tick the groomers. They’re left off the staff schedule above and have no schedule in the HR portal.</p>
+    <div class="picklist groom">${list.map((u) => `<label class="check"><input type="checkbox" value="${u.id}" ${u.grooming ? 'checked' : ''}><span class="dot" style="background:${esc(u.color)}"></span>${esc(u.name)}</label>`).join('')}</div>`;
   for (const c of box.querySelectorAll('input[type=checkbox]')) c.onchange = async () => {
     try {
       await send('PUT', '/api/admin/grooming', { ids: [...box.querySelectorAll('input:checked')].map((x) => Number(x.value)) });
-      toast('Grooming schedule updated');
+      toast('Groomers updated');
     } catch (err) { fail(err); c.checked = !c.checked; }
   };
 }
