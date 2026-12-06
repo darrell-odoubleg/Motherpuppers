@@ -229,22 +229,34 @@ function monthCalendar(events, from, to) {
 }
 VIEWS.schedule = { async render(v) {
   if (!schedMode) schedMode = me.is_admin ? 'everyone' : 'mine';
-  const toggle = me.is_admin ? `<select id="schedMode" style="width:auto"><option value="everyone" ${schedMode === 'everyone' ? 'selected' : ''}>Everyone (week)</option><option value="mine" ${schedMode === 'mine' ? 'selected' : ''}>My schedule</option></select>
+  // Admins: Everyone (week), My schedule, or any one person's schedule (list or calendar).
+  let people = [];
+  if (me.is_admin) {
+    try { people = (await api(`/api/admin/schedule?from=${me.today}&to=${me.today}`)).rows; } catch (err) { if (err.message === 'Not signed in') return; }
+  }
+  // Someone picked earlier who is no longer listed: back to the week.
+  if (me.is_admin && /^(user|pp):/.test(schedMode) && !people.some((p) => (p.id ? `user:${p.id}` : `pp:${p.name}`) === schedMode) && schedMode !== `user:${me.id}`) schedMode = 'everyone';
+  const opt = (value, label) => `<option value="${esc(value)}" ${schedMode === value ? 'selected' : ''}>${esc(label)}</option>`;
+  const others = people.filter((p) => p.id !== me.id).map((p) => opt(p.id ? `user:${p.id}` : `pp:${p.name}`, p.id ? p.name : `${p.name} (no login)`));
+  const toggle = me.is_admin ? `<select id="schedMode" style="width:auto">${opt('everyone', 'Everyone (week)')}${opt('mine', 'My schedule')}
+      ${others.length ? `<optgroup label="One person">${others.join('')}</optgroup>` : ''}</select>
     <button class="btn small" id="schedRefresh">Refresh from PawPartner</button>` : '';
-  if (schedMode === 'mine') {
+  if (schedMode !== 'everyone') {
+    const who = schedMode.startsWith('user:') ? `&user=${encodeURIComponent(schedMode.slice(5))}` : schedMode.startsWith('pp:') ? `&pp=${encodeURIComponent(schedMode.slice(3))}` : '';
+    const mine = !who;
     const cal = schedLayout() === 'calendar';
     if (!calMonth) calMonth = me.today.slice(0, 7);
     const first = `${calMonth}-01`, gridFrom = mondayOf(first);
     const lastDay = addDays(`${nextMonth(calMonth, 1)}-01`, -1), gridTo = addDays(mondayOf(lastDay), 6);
-    const r = await api(cal ? `/api/schedule?from=${gridFrom}&to=${gridTo}` : `/api/schedule?from=${addDays(me.today, -7)}&to=${addDays(me.today, 84)}`);
+    const r = await api((cal ? `/api/schedule?from=${gridFrom}&to=${gridTo}` : `/api/schedule?from=${addDays(me.today, -7)}&to=${addDays(me.today, 84)}`) + who);
     const layoutSeg = `<span class="seg"><button class="btn small ${cal ? '' : 'on'}" data-layout="list">List</button><button class="btn small ${cal ? 'on' : ''}" data-layout="calendar">Calendar</button></span>`;
-    v.innerHTML = `<div class="card"><div class="row"><h2>My schedule</h2><span class="spacer"></span>${layoutSeg}${toggle}</div>
+    v.innerHTML = `<div class="card"><div class="row"><h2>${mine ? 'My schedule' : `${esc(r.name)}’s schedule`}</h2><span class="spacer"></span>${layoutSeg}${toggle}</div>
       ${r.source === 'grooming' ? '<span class="meta">From the grooming schedule</span>' : syncLine(r.sync)}
-      ${!r.person && r.source !== 'grooming' ? '<p class="empty">Your login isn’t matched to anyone in PawPartner yet. Let Tammie know.</p>'
+      ${!r.person && r.source !== 'grooming' ? `<p class="empty">${mine ? 'Your login isn’t matched to anyone in PawPartner yet. Let Tammie know.' : `${esc(r.name)}’s login isn’t matched to anyone in PawPartner. Pick their PawPartner name on <a href="#staff/${esc(schedMode.slice(5))}">their staff page</a>.`}</p>`
         : cal ? monthCalendar(r.events, gridFrom, gridTo)
         : r.source === 'grooming' ? scheduleList(r.events, { empty: 'No grooming shifts from last week through the next 12 weeks.' })
-        : scheduleList(r.events, { empty: 'Nothing in PawPartner for you from last week through the next 12 weeks.' })}
-      <p class="help">${r.source === 'grooming' ? 'Grooming shifts are set on the grooming schedule.' : 'Shifts are set in PawPartner.'} Ask Tammie about changes.</p></div>`;
+        : scheduleList(r.events, { empty: `Nothing in PawPartner for ${mine ? 'you' : esc(r.name)} from last week through the next 12 weeks.` })}
+      <p class="help">${r.source === 'grooming' ? 'Grooming shifts are set on the grooming schedule.' : 'Shifts are set in PawPartner.'}${mine ? ' Ask Tammie about changes.' : ''}</p></div>`;
     for (const b of v.querySelectorAll('[data-layout]')) b.onclick = () => { try { localStorage.setItem('hr_sched_layout', b.dataset.layout); } catch {} reload(); };
     if (cal) {
       $('calPrev').onclick = () => { calMonth = nextMonth(calMonth, -1); reload(); };

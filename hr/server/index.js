@@ -914,8 +914,19 @@ app.get('/api/schedule', requireUser, h((req, res) => {
   const from = optDate(req.query.from) || addDays(today(), -7);
   const to = optDate(req.query.to) || addDays(from, 70);
   if (to > addDays(from, 400)) throw httpErr(400, 'That range is too long');
-  const source = scheduleSource(req.user.id);
-  res.json({ source, person: source === 'grooming' ? 'grooming' : personFor(req.user.id), events: scheduleFor(req.user.id, from, to), sync: syncInfo() });
+  // Admins can look at anyone's: ?user=<login id>, or ?pp=<PawPartner name> for someone with no login.
+  if (req.user.is_admin && req.query.pp) {
+    const name = String(req.query.pp);
+    if (!new Set([...ppPeople(), ...ppGroomers()]).has(name)) throw httpErr(404, 'Not in PawPartner');
+    return res.json({ source: 'pawpartner', person: name, name, events: scheduleRows(name, from, to), sync: syncInfo() });
+  }
+  let uid = req.user.id;
+  if (req.user.is_admin && req.query.user) {
+    uid = Number(req.query.user);
+    if (!users.prepare('SELECT 1 FROM users WHERE id = ?').get(uid)) throw httpErr(404, 'Not found');
+  }
+  const source = scheduleSource(uid);
+  res.json({ source, person: source === 'grooming' ? 'grooming' : personFor(uid), name: userName(uid), events: scheduleFor(uid, from, to), sync: syncInfo() });
 }));
 
 // Everyone's week (admins): each login with their PawPartner shifts.
