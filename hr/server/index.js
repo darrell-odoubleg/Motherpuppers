@@ -676,7 +676,7 @@ app.get('/api/admin/staff/:id', requireAdmin, (req, res) => {
     pawpartner_names: ppPeople(),
     grooming: isGroomer(id),
     source: scheduleSource(id),
-    groomer_names: groomerNames(),
+    groomer_names: ppGroomers(),
     schedule: scheduleFor(id, addDays(today(), -14), addDays(today(), 70)),
   });
 });
@@ -803,6 +803,9 @@ app.get('/api/admin/activity', requireAdmin, (req, res) => {
 // ---- PawPartner schedule ---------------------------------------------------------------------------
 // The PawPartner names seen in the feed.
 const ppPeople = () => db.prepare('SELECT DISTINCT person FROM pp_events ORDER BY person COLLATE NOCASE').all().map((r) => r.person);
+// PawPartner's groomers (staff whose Jobs is "Groomer" on the PawPartner staff page). They aren't in
+// the schedule feed, so the list is kept in settings (pp_groomers, a JSON array of names).
+const ppGroomers = () => { try { return JSON.parse(getSetting('pp_groomers') || '[]').filter((n) => typeof n === 'string'); } catch { return []; } };
 
 // The PawPartner name for a login: the one set on their record, else the only feed name
 // whose first name matches the login's name ("Megan" → "Megan Munson").
@@ -813,7 +816,7 @@ function personFor(userId) {
   if (!u) return null;
   const first = u.name.trim().split(/\s+/)[0].toLowerCase();
   const full = u.name.trim().toLowerCase();
-  const people = ppPeople();
+  const people = [...new Set([...ppPeople(), ...ppGroomers()])];
   const exact = people.filter((p) => p.toLowerCase() === full);
   if (exact.length === 1) return exact[0];
   const hits = people.filter((p) => p.split(/\s+/)[0].toLowerCase() === first);
@@ -857,8 +860,6 @@ function groomingRows(userId, from, to) {
 // until then from the grooming schedule. Everyone else: PawPartner.
 const inFeed = (person) => !!(person && db.prepare('SELECT 1 FROM pp_events WHERE person = ? LIMIT 1').get(person));
 const scheduleSource = (userId) => (isGroomer(userId) && !inFeed(personFor(userId)) ? 'grooming' : 'pawpartner');
-// Groomer logins, offered in the PawPartner name dropdown.
-const groomerNames = () => users.prepare('SELECT name FROM users WHERE grooming = 1 AND active = 1 ORDER BY name COLLATE NOCASE').all().map((u) => u.name);
 
 const scheduleRows = (person, from, to) => db.prepare(`SELECT uid, person, kind, job, note, start_date, start_time, end_date, end_time
   FROM pp_events WHERE person = ? AND end_date >= ? AND start_date <= ? ORDER BY start_date, start_time`).all(person, from, to);

@@ -255,7 +255,7 @@ function ppScheduleCard(r) {
       ${r.grooming ? '<a class="btn small" href="https://schedules.motherpuppers.net/#grooming" target="_blank" rel="noopener">Open grooming schedule</a>' : ''}</div>
     <div class="row pp"><label class="meta" for="ppName">PawPartner name</label><select id="ppName"><option value="">${r.pawpartner_name ? 'Match by first name' : r.pawpartner ? `Automatic: ${esc(r.pawpartner)}` : 'Automatic: no match'}</option>
       ${feed.length ? `<optgroup label="In the PawPartner schedule">${feed.map(opt).join('')}</optgroup>` : ''}
-      ${groomers.length ? `<optgroup label="Groomers">${groomers.map(opt).join('')}</optgroup>` : ''}
+      ${groomers.length ? `<optgroup label="Groomers in PawPartner">${groomers.map(opt).join('')}</optgroup>` : ''}
       ${r.pawpartner_name && !known.includes(r.pawpartner_name) ? `<optgroup label="Set by hand">${opt(r.pawpartner_name)}</optgroup>` : ''}
       <option value="__other">Other name…</option></select></div>
     ${fromGroom ? scheduleList(r.schedule, { empty: 'No grooming shifts from 2 weeks ago to 10 weeks ahead.', notes: true })
