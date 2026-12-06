@@ -61,43 +61,6 @@ function parse(ics) {
   return out;
 }
 
-// A groomer's "Link Calendar" feed (Groomers dashboard → Calendar → Link): one event per
-// grooming appointment, "Service - Pet Name", with "Status: …" in the description.
-// Stored with the staff schedule as kind 'groom': job = the service, note = the pet (+ status
-// unless Confirmed). Cancelled appointments are left out. Pet/customer names: the portal only
-// shows these to that groomer and to admins, like the staff schedule's notes.
-function parseGrooming(ics, person) {
-  const out = [];
-  for (const block of unfold(ics).split('BEGIN:VEVENT').slice(1)) {
-    const body = block.split('END:VEVENT')[0];
-    const prop = (name) => {
-      const m = new RegExp(`^${name}((?:;[^:\\n]*)?):(.*)$`, 'm').exec(body);
-      return m ? { params: m[1], value: m[2] } : null;
-    };
-    const uid = prop('UID'), s = prop('DTSTART'), e = prop('DTEND'), sum = prop('SUMMARY'), desc = prop('DESCRIPTION');
-    if (!uid || !s || !sum) continue;
-    const start = when(s.params, s.value), end = e ? when(e.params, e.value) : start;
-    if (!start) continue;
-    const summary = cutRunOn(unescape(sum.value));
-    const st = /Status:\s*(.*)/i.exec(desc ? cutRunOn(unescape(desc.value)) : '');
-    const status = st ? st[1].trim() : '';
-    if (/cancel/i.test(status)) continue;
-    const i = summary.lastIndexOf(' - ');
-    const service = i > 0 ? summary.slice(0, i).trim() : summary;
-    const pet = i > 0 ? summary.slice(i + 3).trim() : '';
-    // Appointments end a minute early (12:00–12:29); show the half hour.
-    const endTime = end && end.time && /:(29|59)$/.test(end.time)
-      ? (() => { const [h, m] = end.time.split(':').map(Number); const t = h * 60 + m + 1; return `${String(Math.floor(t / 60) % 24).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`; })()
-      : (end || start).time;
-    out.push({
-      uid: `groom:${person}:${uid.value.trim()}`, person, kind: 'groom', job: service,
-      note: [pet, status && !/^confirmed$/i.test(status) ? status : ''].filter(Boolean).join(' · ') || null,
-      start_date: start.date, start_time: start.time, end_date: (end || start).date, end_time: endTime,
-    });
-  }
-  return out;
-}
-
 async function fetchIcs(url) {
   const res = await fetch(url, { signal: AbortSignal.timeout(30000), headers: { 'User-Agent': 'MotherPuppersHR/1.0' } });
   if (!res.ok) throw new Error(`PawPartner calendar answered ${res.status}`);
@@ -105,7 +68,6 @@ async function fetchIcs(url) {
   if (!text.includes('BEGIN:VCALENDAR')) throw new Error('PawPartner calendar feed looks wrong');
   return text;
 }
-const fetchGrooming = async (person, url) => parseGrooming(await fetchIcs(url), person);
 
 async function fetchSchedule() {
   const url = process.env.PAWPARTNER_ICS_URL;
@@ -117,4 +79,4 @@ async function fetchSchedule() {
   return parse(text);
 }
 
-module.exports = { parse, fetchSchedule, parseGrooming, fetchGrooming };
+module.exports = { parse, fetchSchedule };

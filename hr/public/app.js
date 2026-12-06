@@ -294,12 +294,11 @@ VIEWS.schedule = { async render(v) {
   }
 } };
 
-// Staff page Schedule card: the PawPartner name dropdown (feed names, then the groomers),
+// Staff page Schedule card: the PawPartner name dropdown (names in the feed),
 // and the shifts. A groomer not yet in the PawPartner feed shows the grooming schedule.
 function ppScheduleCard(r) {
   const feed = r.pawpartner_names;
-  const groomers = r.groomer_names.filter((n) => !feed.includes(n));
-  const known = [...feed, ...groomers];
+  const known = feed;
   const opt = (n) => `<option ${r.pawpartner_name === n ? 'selected' : ''}>${esc(n)}</option>`;
   const fromGroom = r.source === 'grooming';
   const cal = schedLayout() === 'calendar' && (fromGroom || r.pawpartner);
@@ -308,12 +307,11 @@ function ppScheduleCard(r) {
       ${r.grooming ? '<a class="btn small" href="https://schedules.motherpuppers.net/#grooming" target="_blank" rel="noopener">Open grooming schedule</a>' : ''}</div>
     <div class="row pp"><label class="meta" for="ppName">PawPartner name</label><select id="ppName"><option value="">${r.pawpartner_name ? 'Match by first name' : r.pawpartner ? `Automatic: ${esc(r.pawpartner)}` : 'Automatic: no match'}</option>
       ${feed.length ? `<optgroup label="In the PawPartner schedule">${feed.map(opt).join('')}</optgroup>` : ''}
-      ${groomers.length ? `<optgroup label="Groomers in PawPartner">${groomers.map(opt).join('')}</optgroup>` : ''}
       ${r.pawpartner_name && !known.includes(r.pawpartner_name) ? `<optgroup label="Set by hand">${opt(r.pawpartner_name)}</optgroup>` : ''}
       <option value="__other">Other name…</option></select></div>
     <div id="ppSched" ${cal ? 'data-cal="1"' : ''}>${cal ? '<p class="meta">Loading…</p>' : fromGroom ? scheduleList(r.schedule, { empty: 'No grooming shifts from 2 weeks ago to 10 weeks ahead.', notes: true })
       : r.pawpartner ? scheduleList(r.schedule, { empty: 'Nothing in PawPartner from 2 weeks ago to 10 weeks ahead.', notes: true }) : '<p class="empty">No PawPartner name matches this login. Pick one above.</p>'}</div>
-    ${r.grooming ? `<p class="help">${fromGroom ? `Groomer: ${r.pawpartner ? `“${esc(r.pawpartner)}” isn’t in the PawPartner schedule yet, so` : 'no PawPartner name yet, so'} these shifts come from the grooming schedule. They switch to PawPartner automatically once that name shows up in PawPartner.` : 'Groomer: grooming appointments come from their PawPartner grooming calendar.'}</p>` : ''}</div>`;
+    ${r.grooming ? `<p class="help">${fromGroom ? `Groomer: ${r.pawpartner ? `“${esc(r.pawpartner)}” isn’t in the PawPartner schedule yet, so` : 'no PawPartner name yet, so'} these shifts come from the grooming schedule. They switch to PawPartner automatically once that name shows up in PawPartner.` : 'Groomer: these shifts come from their name in the PawPartner schedule.'}</p>` : ''}</div>`;
 }
 
 // Staff page: the person's month calendar inside the Schedule card (#ppSched); the
