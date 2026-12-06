@@ -114,9 +114,14 @@ module.exports = function mountChat(app, h) {
       if (addDays(start_date, MAX_DAYS - 1) < end) end = addDays(start_date, MAX_DAYS - 1);
       const people = new Map(listPeople({ includeInactive: true }).map(p => [p.id, p]));
       const rows = db.prepare('SELECT date, slot, lane, person_id, note FROM cells WHERE date BETWEEN ? AND ?').all(start_date, end);
+      const groom = db.prepare('SELECT date, slot, lane, person_id, note FROM grooming_cells WHERE date BETWEEN ? AND ?').all(start_date, end);
       const days = [];
       for (let d = start_date; d <= end; d = addDays(d, 1)) {
-        days.push({ date: d, day: dayName(d), ...describeDay(rows.filter(r => r.date === d), people) });
+        const g = groom.filter(r => r.date === d);
+        const day = { date: d, day: dayName(d), ...describeDay(rows.filter(r => r.date === d), people) };
+        // The separate grooming schedule, only when anything is on it that day.
+        if (g.length) { const gd = describeDay(g, people); day.grooming = { shifts: gd.shifts, open_shifts: gd.open_shifts }; }
+        days.push(day);
       }
       const weeks = [];
       for (let m = mondayOf(start_date); m <= end; m = addDays(m, 7)) {
@@ -147,7 +152,7 @@ module.exports = function mountChat(app, h) {
 
 You can only read the schedule, through your tools. You cannot change anything. When someone wants a change, suggest exactly what to change (who, day, times), and say a manager (Darrell or Tammie) makes it on the Schedule grid. Only answer questions about the schedule, staff availability and coverage; politely decline anything else.
 
-How the schedule works: half-hour slots from ${slotLabel(0)} to ${slotLabel(SLOT_COUNT - 1, true)}, up to three people at once. "Open shift" means a slot that still needs someone and isn't counted as anyone's hours. The permanent schedule alternates Week A and Week B and is used to fill real weeks.
+How the schedule works: half-hour slots from ${slotLabel(0)} to ${slotLabel(SLOT_COUNT - 1, true)}, up to three people at once. "Open shift" means a slot that still needs someone and isn't counted as anyone's hours. The permanent schedule alternates Week A and Week B and is used to fill real weeks. There is also a separate Grooming schedule (the "grooming" part of each day from get_schedule); keep it apart from the staff schedule when you answer, and don't treat empty grooming hours as gaps.
 
 People's notes hold time-off requests and childcare/kids constraints. Check them before suggesting who could cover a shift, and mention any conflict. Never reveal a note to someone the list_people tool didn't show it to.
 

@@ -2,7 +2,9 @@ require('dotenv').config({ path: require('path').join(__dirname, '..', '.env') }
 const path = require('path');
 const express = require('express');
 const mpauth = require('../../shared/mpauth');
-const { db, users, getSettings, FIRST_SLOT_MIN, SLOT_COUNT, LANES } = require('./db');
+const { db, users, getSettings, FIRST_SLOT_MIN, SLOT_COUNT, LANES, BOARDS, syncGroomers } = require('./db');
+// Which schedule a request is about: the staff schedule (default) or grooming.
+const boardOf = (v) => (v === 'grooming' ? 'grooming' : 'staff');
 
 const PORT = process.env.PORT || 4300;
 const app = express();
@@ -62,11 +64,13 @@ function slotLabel(slot, end) {
 
 // ---------- people ----------
 function listPeople({ includeInactive = false } = {}) {
+  const groomers = syncGroomers();
   const rows = db.prepare(`SELECT * FROM people ${includeInactive ? '' : 'WHERE active = 1'} ORDER BY is_open, sort, name`).all();
   const userColor = users.prepare('SELECT name, username, color FROM users WHERE id = ?');
   return rows.map(p => {
     const u = p.user_id ? userColor.get(p.user_id) : null;
-    return { ...p, color: u ? u.color : p.color, login: u ? u.username : null };
+    // groomer: on the grooming schedule's paint list (picked on the HR portal). Open shift is on both.
+    return { ...p, color: u ? u.color : p.color, login: u ? u.username : null, groomer: !!(p.user_id && groomers.has(p.user_id)) };
   });
 }
 
@@ -99,9 +103,10 @@ app.put('/api/people/:id', requireAdmin, (req, res) => {
     user_id: b.user_id !== undefined ? (b.user_id || null) : p.user_id,
     active: b.active !== undefined ? (b.active ? 1 : 0) : p.active,
     sort: Number.isInteger(b.sort) ? b.sort : p.sort,
+    on_main: b.on_main !== undefined ? (b.on_main ? 1 : 0) : p.on_main,
     notes: b.notes !== undefined ? String(b.notes || '').trim().slice(0, 4000) : p.notes,
   };
-  db.prepare('UPDATE people SET name = @name, color = @color, user_id = @user_id, active = @active, sort = @sort, notes = @notes WHERE id = @id')
+  db.prepare('UPDATE people SET name = @name, color = @color, user_id = @user_id, active = @active, sort = @sort, notes = @notes, on_main = @on_main WHERE id = @id')
     .run({ ...next, id: p.id });
   if (b.notes !== undefined && next.notes !== p.notes) logChange(req.user, `Updated notes for ${next.name}`);
   res.json({ ok: true });
@@ -110,12 +115,13 @@ app.put('/api/people/:id', requireAdmin, (req, res) => {
 // ---------- grid ----------
 const peopleById = () => new Map(listPeople({ includeInactive: true }).map(p => [p.id, p]));
 
-function weekData(monday) {
+function weekData(monday, board) {
+  const T = BOARDS[board];
   const days = Array.from({ length: 7 }, (_, i) => ({ date: addDays(monday, i), name: DAY_NAMES[i] }));
-  const rows = db.prepare('SELECT date, slot, lane, person_id, note FROM cells WHERE date BETWEEN ? AND ?').all(days[0].date, days[6].date);
+  const rows = db.prepare(`SELECT date, slot, lane, person_id, note FROM ${T.cells} WHERE date BETWEEN ? AND ?`).all(days[0].date, days[6].date);
   const cells = {};
   for (const r of rows) putCell(cells, r.date, r);
-  return { start: monday, days, cells, totals: totals(rows), templateWeek: templateWeekFor(monday) };
+  return { board, start: monday, days, cells, totals: totals(rows), templateWeek: templateWeekFor(monday) };
 }
 
 // cells[key][slot][lane] = { p, n }
@@ -136,16 +142,17 @@ function totals(rows) {
 
 app.get('/api/week', requireUser, (req, res) => {
   const start = mondayOf(isDate(req.query.start) ? req.query.start : today());
-  res.json({ ...weekData(start), today: today(), slots: SLOT_COUNT, lanes: LANES, firstSlotMin: FIRST_SLOT_MIN });
+  res.json({ ...weekData(start, boardOf(req.query.board)), today: today(), slots: SLOT_COUNT, lanes: LANES, firstSlotMin: FIRST_SLOT_MIN });
 });
 
 app.get('/api/template', requireUser, (req, res) => {
   const week = req.query.week === 'B' ? 'B' : 'A';
-  const rows = db.prepare('SELECT dow, slot, lane, person_id, note FROM template_cells WHERE week = ?').all(week);
+  const board = boardOf(req.query.board);
+  const rows = db.prepare(`SELECT dow, slot, lane, person_id, note FROM ${BOARDS[board].tmpl} WHERE week = ?`).all(week);
   const cells = {};
   for (const r of rows) putCell(cells, `${week}:${r.dow}`, r);
   const days = DAY_NAMES.map((name, dow) => ({ date: `${week}:${dow}`, name }));
-  res.json({ week, days, cells, totals: totals(rows), slots: SLOT_COUNT, lanes: LANES, firstSlotMin: FIRST_SLOT_MIN });
+  res.json({ board, week, days, cells, totals: totals(rows), slots: SLOT_COUNT, lanes: LANES, firstSlotMin: FIRST_SLOT_MIN });
 });
 
 // Sets person and/or note on a batch of cells (one paint stroke). `key` is a
@@ -156,19 +163,21 @@ app.post('/api/cells', requireAdmin, (req, res) => {
   const items = Array.isArray(req.body && req.body.items) ? req.body.items : [];
   if (!items.length || items.length > 2000) return res.status(400).json({ error: 'Nothing to save' });
   const people = peopleById();
+  const board = boardOf(req.body.board);
+  const { cells: C, tmpl: TT } = BOARDS[board];
   const now = new Date().toISOString();
   const previous = [];
-  const getCell = db.prepare('SELECT person_id, note FROM cells WHERE date = ? AND slot = ? AND lane = ?');
-  const getT = db.prepare('SELECT person_id, note FROM template_cells WHERE week = ? AND dow = ? AND slot = ? AND lane = ?');
-  const upCell = db.prepare(`INSERT INTO cells (date, slot, lane, person_id, note, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+  const getCell = db.prepare(`SELECT person_id, note FROM ${C} WHERE date = ? AND slot = ? AND lane = ?`);
+  const getT = db.prepare(`SELECT person_id, note FROM ${TT} WHERE week = ? AND dow = ? AND slot = ? AND lane = ?`);
+  const upCell = db.prepare(`INSERT INTO ${C} (date, slot, lane, person_id, note, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(date, slot, lane) DO UPDATE SET person_id = excluded.person_id, note = excluded.note, updated_by = excluded.updated_by, updated_at = excluded.updated_at`);
-  const delCell = db.prepare('DELETE FROM cells WHERE date = ? AND slot = ? AND lane = ?');
-  const upT = db.prepare(`INSERT INTO template_cells (week, dow, slot, lane, person_id, note) VALUES (?, ?, ?, ?, ?, ?)
+  const delCell = db.prepare(`DELETE FROM ${C} WHERE date = ? AND slot = ? AND lane = ?`);
+  const upT = db.prepare(`INSERT INTO ${TT} (week, dow, slot, lane, person_id, note) VALUES (?, ?, ?, ?, ?, ?)
     ON CONFLICT(week, dow, slot, lane) DO UPDATE SET person_id = excluded.person_id, note = excluded.note`);
-  const delT = db.prepare('DELETE FROM template_cells WHERE week = ? AND dow = ? AND slot = ? AND lane = ?');
+  const delT = db.prepare(`DELETE FROM ${TT} WHERE week = ? AND dow = ? AND slot = ? AND lane = ?`);
   // Someone can't be in two lanes at the same half hour ("Open shift" can).
-  const dupCell = db.prepare('SELECT 1 FROM cells WHERE date = ? AND slot = ? AND lane != ? AND person_id = ?');
-  const dupT = db.prepare('SELECT 1 FROM template_cells WHERE week = ? AND dow = ? AND slot = ? AND lane != ? AND person_id = ?');
+  const dupCell = db.prepare(`SELECT 1 FROM ${C} WHERE date = ? AND slot = ? AND lane != ? AND person_id = ?`);
+  const dupT = db.prepare(`SELECT 1 FROM ${TT} WHERE week = ? AND dow = ? AND slot = ? AND lane != ? AND person_id = ?`);
 
   try {
     db.transaction(() => {
@@ -198,7 +207,7 @@ app.post('/api/cells', requireAdmin, (req, res) => {
   } catch (err) {
     return res.status(400).json({ error: err.message });
   }
-  if (req.body.log !== false) logChange(req.user, describeStroke(items, people));
+  if (req.body.log !== false) logChange(req.user, (board === 'grooming' ? 'Grooming — ' : '') + describeStroke(items, people));
   res.json({ ok: true, previous });
 });
 
@@ -231,10 +240,10 @@ function describeStroke(items, people) {
 
 // Puts a copied cell into an empty slot+lane, skipping anyone who is already
 // on at that half hour in another lane (fill-empty mode can collide).
-function fillCell(userName, now) {
-  const ins = db.prepare(`INSERT INTO cells (date, slot, lane, person_id, note, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+function fillCell(userName, now, C) {
+  const ins = db.prepare(`INSERT INTO ${C} (date, slot, lane, person_id, note, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(date, slot, lane) DO NOTHING`);
-  const dup = db.prepare('SELECT 1 FROM cells c JOIN people p ON p.id = c.person_id WHERE c.date = ? AND c.slot = ? AND c.person_id = ? AND p.is_open = 0');
+  const dup = db.prepare(`SELECT 1 FROM ${C} c JOIN people p ON p.id = c.person_id WHERE c.date = ? AND c.slot = ? AND c.person_id = ? AND p.is_open = 0`);
   return (date, r) => {
     if (r.person_id && dup.get(date, r.slot, r.person_id)) return;
     ins.run(date, r.slot, r.lane, r.person_id, r.note, userName, now);
@@ -247,15 +256,16 @@ app.post('/api/week/apply-template', requireAdmin, (req, res) => {
   const { start, week, mode } = req.body || {};
   if (!isDate(start) || !['A', 'B'].includes(week)) return res.status(400).json({ error: 'Pick a week and A or B' });
   const monday = mondayOf(start);
-  const rows = db.prepare('SELECT dow, slot, lane, person_id, note FROM template_cells WHERE week = ?').all(week);
+  const board = boardOf(req.body.board), T = BOARDS[board];
+  const rows = db.prepare(`SELECT dow, slot, lane, person_id, note FROM ${T.tmpl} WHERE week = ?`).all(week);
   const now = new Date().toISOString();
   db.transaction(() => {
-    if (mode === 'replace') db.prepare('DELETE FROM cells WHERE date BETWEEN ? AND ?').run(monday, addDays(monday, 6));
-    const fill = fillCell(req.user.name, now);
+    if (mode === 'replace') db.prepare(`DELETE FROM ${T.cells} WHERE date BETWEEN ? AND ?`).run(monday, addDays(monday, 6));
+    const fill = fillCell(req.user.name, now, T.cells);
     for (const r of rows) fill(addDays(monday, r.dow), r);
   })();
-  logChange(req.user, `${mode === 'replace' ? 'Replaced' : 'Filled empty slots in'} the week of ${monday} from permanent week ${week}`);
-  res.json(weekData(monday));
+  logChange(req.user, `${board === 'grooming' ? 'Grooming — ' : ''}${mode === 'replace' ? 'Replaced' : 'Filled empty slots in'} the week of ${monday} from permanent week ${week}`);
+  res.json(weekData(monday, board));
 });
 
 app.post('/api/week/copy', requireAdmin, (req, res) => {
@@ -263,16 +273,17 @@ app.post('/api/week/copy', requireAdmin, (req, res) => {
   if (!isDate(from) || !isDate(to)) return res.status(400).json({ error: 'Pick both weeks' });
   const src = mondayOf(from), dst = mondayOf(to);
   if (src === dst) return res.status(400).json({ error: 'That is the same week' });
-  const rows = db.prepare('SELECT date, slot, lane, person_id, note FROM cells WHERE date BETWEEN ? AND ?').all(src, addDays(src, 6));
+  const board = boardOf(req.body.board), T = BOARDS[board];
+  const rows = db.prepare(`SELECT date, slot, lane, person_id, note FROM ${T.cells} WHERE date BETWEEN ? AND ?`).all(src, addDays(src, 6));
   const now = new Date().toISOString();
   db.transaction(() => {
-    if (mode === 'replace') db.prepare('DELETE FROM cells WHERE date BETWEEN ? AND ?').run(dst, addDays(dst, 6));
-    const fill = fillCell(req.user.name, now);
+    if (mode === 'replace') db.prepare(`DELETE FROM ${T.cells} WHERE date BETWEEN ? AND ?`).run(dst, addDays(dst, 6));
+    const fill = fillCell(req.user.name, now, T.cells);
     const offset = Math.round((toUTC(dst) - toUTC(src)) / 86400000);
     for (const r of rows) fill(addDays(r.date, offset), r);
   })();
-  logChange(req.user, `Copied the week of ${src} to the week of ${dst}${mode === 'replace' ? ' (replaced)' : ' (empty slots only)'}`);
-  res.json(weekData(dst));
+  logChange(req.user, `${board === 'grooming' ? 'Grooming — ' : ''}Copied the week of ${src} to the week of ${dst}${mode === 'replace' ? ' (replaced)' : ' (empty slots only)'}`);
+  res.json(weekData(dst, board));
 });
 
 // A person's shifts as time ranges, for the "My shifts" view.
@@ -281,15 +292,18 @@ app.get('/api/shifts', requireUser, (req, res) => {
   if (!personId) return res.json({ shifts: [], note: 'Your login is not linked to anyone on the schedule yet.' });
   const from = isDate(req.query.from) ? req.query.from : today();
   const to = isDate(req.query.to) ? req.query.to : addDays(from, 20);
-  const rows = db.prepare(`SELECT date, slot, GROUP_CONCAT(NULLIF(note, ''), ', ') note FROM cells
-    WHERE person_id = ? AND date BETWEEN ? AND ? GROUP BY date, slot ORDER BY date, slot`).all(personId, from, to);
+  // Staff and grooming shifts together; each shift says which schedule it is on.
+  const rows = db.prepare(`SELECT board, date, slot, GROUP_CONCAT(NULLIF(note, ''), ', ') note FROM (
+      SELECT 'staff' board, date, slot, note FROM cells WHERE person_id = ? AND date BETWEEN ? AND ?
+      UNION ALL SELECT 'grooming', date, slot, note FROM grooming_cells WHERE person_id = ? AND date BETWEEN ? AND ?)
+    GROUP BY board, date, slot ORDER BY date, board DESC, slot`).all(personId, from, to, personId, from, to);
   const shifts = [];
   for (const r of rows) {
     const last = shifts[shifts.length - 1];
-    if (last && last.date === r.date && last.endSlot === r.slot - 1) {
+    if (last && last.board === r.board && last.date === r.date && last.endSlot === r.slot - 1) {
       last.endSlot = r.slot;
       if (r.note && !last.notes.includes(r.note)) last.notes.push(r.note);
-    } else shifts.push({ date: r.date, startSlot: r.slot, endSlot: r.slot, notes: r.note ? [r.note] : [] });
+    } else shifts.push({ board: r.board, date: r.date, startSlot: r.slot, endSlot: r.slot, notes: r.note ? [r.note] : [] });
   }
   res.json({
     person_id: personId, from, to,
@@ -320,7 +334,7 @@ app.put('/api/settings', requireAdmin, (req, res) => {
   res.json(getSettings());
 });
 
-require('./chat')(app, { requireUser, listPeople, today, addDays, mondayOf, templateWeekFor, slotLabel, DAY_NAMES, isDate, toUTC });
+require('./chat')(app, { BOARDS, requireUser, listPeople, today, addDays, mondayOf, templateWeekFor, slotLabel, DAY_NAMES, isDate, toUTC });
 
 app.use(express.static(path.join(__dirname, '..', 'public'), { setHeaders: (res, file) => { if (file.endsWith('.html')) res.set('Cache-Control', 'no-store'); } }));
 app.get('*', (req, res) => res.set('Cache-Control', 'no-store').sendFile(path.join(__dirname, '..', 'public', 'index.html')));

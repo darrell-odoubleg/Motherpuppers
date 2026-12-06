@@ -105,6 +105,10 @@ db.exec(`
 const users = new Database(process.env.CLEANING_DB || path.join(__dirname, '..', '..', 'db', 'cleaning.db'), {
   fileMustExist: true, timeout: 5000,
 });
+// Who is on the grooming schedule (schedules.motherpuppers.net → Grooming), picked on the Schedule tab here.
+if (!users.prepare("SELECT 1 FROM pragma_table_info('users') WHERE name = 'grooming'").get()) {
+  users.exec('ALTER TABLE users ADD COLUMN grooming INTEGER NOT NULL DEFAULT 0');
+}
 const hasHr = (u) => mpauth.parseApps(u.apps, u.is_admin).includes('hr');
 // Everyone who uses the HR portal: directory, "everyone" documents, schedules.
 const staffList = () => users.prepare('SELECT id, name, username, color, is_admin, apps FROM users WHERE active = 1 ORDER BY name COLLATE NOCASE').all()
@@ -725,6 +729,23 @@ app.put('/api/admin/logins/:id', requireAdmin, h((req, res) => {
   if (u.active !== active) changes.push(active ? 'turned back on' : 'turned off');
   if (v.password) changes.push('new password');
   log(req.user.id, 'login', `Updated login for ${v.name}${changes.length ? `: ${changes.join('; ')}` : ''}`);
+  res.json({ ok: true });
+}));
+
+// ---- grooming schedule: who appears on it ----
+app.get('/api/admin/grooming', requireAdmin, (req, res) => {
+  res.json(users.prepare('SELECT id, name, color, is_admin, apps, grooming FROM users WHERE active = 1 ORDER BY name COLLATE NOCASE').all()
+    .map((u) => ({ id: u.id, name: u.name, color: u.color, grooming: !!u.grooming, can_view: mpauth.parseApps(u.apps, u.is_admin).includes('schedule') })));
+});
+app.put('/api/admin/grooming', requireAdmin, h((req, res) => {
+  const ids = new Set((Array.isArray(req.body.ids) ? req.body.ids : []).map(Number));
+  const before = users.prepare('SELECT id, name, grooming FROM users WHERE active = 1').all();
+  users.transaction(() => {
+    for (const u of before) users.prepare('UPDATE users SET grooming = ? WHERE id = ?').run(ids.has(u.id) ? 1 : 0, u.id);
+  })();
+  const added = before.filter((u) => !u.grooming && ids.has(u.id)).map((u) => u.name);
+  const removed = before.filter((u) => u.grooming && !ids.has(u.id)).map((u) => u.name);
+  if (added.length || removed.length) log(req.user.id, 'schedule', `Grooming schedule: ${[added.length && `added ${added.join(', ')}`, removed.length && `removed ${removed.join(', ')}`].filter(Boolean).join('; ')}`);
   res.json({ ok: true });
 }));
 

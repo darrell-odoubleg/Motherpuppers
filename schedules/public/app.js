@@ -7,6 +7,7 @@
   let people = [];
   let byId = new Map();
   let view = 'week';
+  let board = 'staff';    // 'staff' | 'grooming' (the Grooming tab, and the permanent schedule's toggle)
   let weekStart = null;   // Monday YYYY-MM-DD
   let tmplWeek = 'A';
   let data = null;        // current grid: { days, cells, totals, ... }; cells[key][slot][lane] = { p, n }
@@ -90,14 +91,20 @@
     byId = new Map(people.map(p => [p.id, p]));
   }
 
+  // Who can be painted on the current schedule: groomers (picked on the HR portal) on
+  // Grooming, everyone on the staff list otherwise; Open shift on both.
+  const boardPeople = () => people.filter(p => p.is_open || (board === 'grooming' ? p.groomer : p.on_main));
+
   function renderPalette() {
     if (!me.is_admin) return;
-    const editable = view === 'week' || view === 'template';
+    const editable = view === 'week' || view === 'grooming' || view === 'template';
     $('#palette').classList.toggle('hidden', !editable);
-    const chips = people.map(p => `<button class="chip${tool && tool.type === 'person' && tool.id === p.id ? ' on' : ''}" data-person="${p.id}" type="button">
+    const chips = boardPeople().map(p => `<button class="chip${tool && tool.type === 'person' && tool.id === p.id ? ' on' : ''}" data-person="${p.id}" type="button">
         <span class="sw" style="background:${esc(p.color)}"></span>${esc(p.name)}</button>`).join('');
     const isTool = t => tool && tool.type === t ? ' on' : '';
-    $('#palette').innerHTML = `<span class="lbl">Paint:</span>${chips}
+    const none = board === 'grooming' && !people.some(p => p.groomer)
+      ? '<span class="muted">No groomers yet: pick who is on the grooming schedule on the HR portal (hr.motherpuppers.net → Schedule).</span>' : '';
+    $('#palette').innerHTML = `<span class="lbl">Paint:</span>${chips}${none}
       <button class="chip tool${isTool('erase')}" data-tool="erase" type="button"><span class="sw" style="background:transparent"></span>Erase</button>
       <button class="chip tool${isTool('note')}" data-tool="note" type="button">✎ Note</button>
       <button class="btn" id="undoBtn" type="button"${undoStack.length ? '' : ' disabled'}>Undo</button>`;
@@ -141,7 +148,7 @@
   function cellHtml(key, slot, lane, c, isToday) {
     const p = c && c.p ? byId.get(c.p) : null;
     const style = p ? `background:${p.color};color:${textColor(p.color)}` : '';
-    const dim = $('#onlyMe').checked && view === 'week' && me.person_id && (!p || p.id !== me.person_id);
+    const dim = $('#onlyMe').checked && view !== 'template' && me.person_id && (!p || p.id !== me.person_id);
     const cls = ['c', `l${lane}`, lane === data.lanes - 1 ? 'last' : '', isToday ? 'today' : '', p && p.is_open ? 'open' : '', dim ? 'dim' : ''].join(' ');
     const label = c && c.n ? c.n : (p && p.is_open ? 'OPEN' : '');
     const title = `${p ? p.name : 'Nobody'} · ${slotLabel(slot, data.firstSlotMin)}–${slotLabel(slot, data.firstSlotMin, true)}${c && c.n ? ` · ${c.n}` : ''}`;
@@ -166,7 +173,10 @@
   function renderTotals() {
     const t = computeTotals();
     const label = view === 'template' ? `Week ${tmplWeek} hours:` : 'Hours this week:';
-    $('#totals').innerHTML = `<span class="muted" style="align-self:center">${label}</span>` + people.filter(p => !p.is_open).map(p =>
+    const who = boardPeople().filter(p => !p.is_open);
+    // Anyone painted here who isn't on the list any more still gets their hours shown.
+    for (const id of Object.keys(t)) if (!who.some(p => p.id === Number(id)) && byId.get(Number(id))) who.push(byId.get(Number(id)));
+    $('#totals').innerHTML = `<span class="muted" style="align-self:center">${label}</span>` + who.map(p =>
       `<span class="total"><span class="sw" style="background:${esc(p.color)}"></span>${esc(p.name)} <b>${t[p.id] || 0}</b></span>`).join('');
   }
 
@@ -226,7 +236,7 @@
     stroke = null;
     if (!s.items.length) return;
     try {
-      const r = await api('/api/cells', { method: 'POST', body: { items: s.items } });
+      const r = await api('/api/cells', { method: 'POST', body: { board, items: s.items } });
       undoStack.push(r.previous);
       if (undoStack.length > 50) undoStack.shift();
       renderPalette();
@@ -244,7 +254,7 @@
     const note = prompt('Note for this half hour (blank to remove):', cur);
     if (note === null) return;
     try {
-      const r = await api('/api/cells', { method: 'POST', body: { items: [{ key, slot, lane, note }] } });
+      const r = await api('/api/cells', { method: 'POST', body: { board, items: [{ key, slot, lane, note }] } });
       undoStack.push(r.previous);
       setLocal(key, slot, lane, undefined, note.trim().slice(0, 60));
       renderPalette();
@@ -256,8 +266,8 @@
     if (!prev) return;
     try {
       // Clear first, then restore, so swapping people between lanes can't trip the double-booking check.
-      await api('/api/cells', { method: 'POST', body: { items: prev.map(p => ({ key: p.key, slot: p.slot, lane: p.lane, person_id: null })), log: false } });
-      await api('/api/cells', { method: 'POST', body: { items: prev.map(p => ({ key: p.key, slot: p.slot, lane: p.lane, person_id: p.person_id, note: p.note })), log: false } });
+      await api('/api/cells', { method: 'POST', body: { board, items: prev.map(p => ({ key: p.key, slot: p.slot, lane: p.lane, person_id: null })), log: false } });
+      await api('/api/cells', { method: 'POST', body: { board, items: prev.map(p => ({ key: p.key, slot: p.slot, lane: p.lane, person_id: p.person_id, note: p.note })), log: false } });
       for (const p of prev) setLocal(p.key, p.slot, p.lane, p.person_id, p.note);
       renderTotals();
       renderPalette();
@@ -266,7 +276,7 @@
 
   // ---------- week view ----------
   async function loadWeek(startDate) {
-    const d = await api('/api/week' + (startDate ? `?start=${startDate}` : ''));
+    const d = await api(`/api/week?board=${board}` + (startDate ? `&start=${startDate}` : ''));
     weekStart = d.start;
     data = d;
     $('#weekTitle').textContent = `${longDate(d.days[0].date)} – ${longDate(d.days[6].date)}`;
@@ -295,7 +305,7 @@
     const mode = dlg.querySelector('input[name=fm]:checked').value;
     if (mode === 'replace' && !confirm('Replace everything on this week with permanent Week ' + week + '?')) return;
     try {
-      await api('/api/week/apply-template', { method: 'POST', body: { start: weekStart, week, mode } });
+      await api('/api/week/apply-template', { method: 'POST', body: { board, start: weekStart, week, mode } });
       undoStack.length = 0;
       await loadWeek(weekStart);
       renderPalette();
@@ -314,7 +324,7 @@
     const mode = dlg.querySelector('input[name=cm]:checked').value;
     if (mode === 'replace' && !confirm('Replace everything on this week with last week?')) return;
     try {
-      await api('/api/week/copy', { method: 'POST', body: { from: addDays(weekStart, -7), to: weekStart, mode } });
+      await api('/api/week/copy', { method: 'POST', body: { board, from: addDays(weekStart, -7), to: weekStart, mode } });
       undoStack.length = 0;
       await loadWeek(weekStart);
       renderPalette();
@@ -325,13 +335,21 @@
   // ---------- permanent template ----------
   async function loadTemplate(week) {
     tmplWeek = week;
-    const d = await api('/api/template?week=' + week);
+    const d = await api(`/api/template?board=${board}&week=${week}`);
     data = { ...d, today: null };
     $$('#tmplSeg .btn').forEach(b => b.classList.toggle('on', b.dataset.week === week));
+    $$('#boardSeg .btn').forEach(b => b.classList.toggle('on', b.dataset.board === board));
     $('#tmplHint').textContent = me.is_admin ? 'Changes here don’t touch real weeks until you use “Fill from permanent” on a week.' : '';
     render();
   }
   $('#tmplSeg').addEventListener('click', e => { const b = e.target.closest('[data-week]'); if (b) loadTemplate(b.dataset.week); });
+  $('#boardSeg').addEventListener('click', e => {
+    const b = e.target.closest('[data-board]');
+    if (!b || b.dataset.board === board) return;
+    board = b.dataset.board; tool = null; undoStack.length = 0;
+    $('#view-grid').classList.toggle('grooming', board === 'grooming');
+    renderPalette(); loadTemplate(tmplWeek);
+  });
 
   // ---------- my shifts ----------
   async function loadMine() {
@@ -353,7 +371,7 @@
         <h3><span>Week of ${longDate(monday)}</span><span class="muted">${list.reduce((t, s) => t + s.hours, 0)} hrs</span></h3>
         ${list.map(s => `<div class="shift${s.date === today ? ' today' : ''}" style="border-left-color:${esc(p ? p.color : '')}">
           <span class="when">${esc(s.day.slice(0, 3))} ${md(s.date)}</span>
-          <span>${esc(s.start)} – ${esc(s.end)}${s.notes.length ? ` <span class="muted">· ${esc(s.notes.join(', '))}</span>` : ''}</span>
+          <span>${s.board === 'grooming' ? '<b class="tag">Grooming</b> ' : ''}${esc(s.start)} – ${esc(s.end)}${s.notes.length ? ` <span class="muted">· ${esc(s.notes.join(', '))}</span>` : ''}</span>
           <span class="hrs">${s.hours} hr${s.hours === 1 ? '' : 's'}</span></div>`).join('')}
       </div>`).join('');
   }
@@ -374,12 +392,14 @@
     logins = ls;
     const loginOpts = sel => `<option value="">No login</option>` + logins.map(l => `<option value="${l.id}"${l.id === sel ? ' selected' : ''}>${esc(l.name)} (${esc(l.username)})</option>`).join('');
     $('#newLogin').innerHTML = loginOpts(null);
-    $('#peopleTable').innerHTML = `<tr><th>Name</th><th>Color</th><th>Login</th><th>On schedule</th></tr>` + all.map(p => `<tr data-id="${p.id}">
+    $('#peopleTable').innerHTML = `<tr><th>Name</th><th>Color</th><th>Login</th><th>Active</th><th>Staff schedule</th><th>Grooming</th></tr>` + all.map(p => `<tr data-id="${p.id}">
         <td><input type="text" data-f="name" value="${esc(p.name)}"></td>
         <td>${p.user_id ? `<span class="sw" style="display:inline-block;width:22px;height:22px;border-radius:6px;background:${esc(p.color)};vertical-align:middle"></span> <span class="muted">from login</span>` : `<input type="color" data-f="color" value="${esc(p.color)}">`}</td>
         <td>${p.is_open ? '<span class="muted">—</span>' : `<select data-f="user_id">${loginOpts(p.user_id)}</select>`}</td>
-        <td><input type="checkbox" data-f="active"${p.active ? ' checked' : ''}></td></tr>${p.is_open ? '' : `
-      <tr data-id="${p.id}" class="notes-row"><td colspan="4"><textarea data-f="notes" rows="2" placeholder="Notes for ${esc(p.name)}: time-off requests, kids/childcare…">${esc(p.notes || '')}</textarea></td></tr>`}`).join('');
+        <td><input type="checkbox" data-f="active"${p.active ? ' checked' : ''}></td>
+        <td>${p.is_open ? '<span class="muted">both</span>' : `<input type="checkbox" data-f="on_main"${p.on_main ? ' checked' : ''}>`}</td>
+        <td>${p.is_open ? '<span class="muted">both</span>' : p.groomer ? '✓' : ''}</td></tr>${p.is_open ? '' : `
+      <tr data-id="${p.id}" class="notes-row"><td colspan="6"><textarea data-f="notes" rows="2" placeholder="Notes for ${esc(p.name)}: time-off requests, kids/childcare…">${esc(p.notes || '')}</textarea></td></tr>`}`).join('');
     $('#anchor').value = settings.week_a_anchor;
   }
 
@@ -387,7 +407,7 @@
     const tr = e.target.closest('tr[data-id]');
     if (!tr) return;
     const f = e.target.dataset.f;
-    const v = f === 'active' ? e.target.checked : f === 'user_id' ? (Number(e.target.value) || null) : e.target.value;
+    const v = f === 'active' || f === 'on_main' ? e.target.checked : f === 'user_id' ? (Number(e.target.value) || null) : e.target.value;
     try {
       await api('/api/people/' + tr.dataset.id, { method: 'PUT', body: { [f]: v } });
       await loadPeople();
@@ -415,13 +435,17 @@
 
   // ---------- routing ----------
   async function show(v) {
-    view = ['week', 'mine', 'template', 'activity', 'people'].includes(v) ? v : 'week';
+    view = ['week', 'grooming', 'mine', 'template', 'activity', 'people'].includes(v) ? v : 'week';
+    // The Grooming tab is the week grid on the grooming schedule; the permanent schedule keeps its own toggle.
+    if (view === 'week') board = 'staff';
+    if (view === 'grooming') board = 'grooming';
     if (view === 'people' && !me.is_admin) view = 'week';
     $$('#tabs a').forEach(a => a.classList.toggle('on', a.dataset.view === view));
     $$('.view').forEach(s => s.classList.add('hidden'));
-    const gridView = view === 'week' || view === 'template';
+    const gridView = view === 'week' || view === 'grooming' || view === 'template';
     $(gridView ? '#view-grid' : `#view-${view}`).classList.remove('hidden');
-    $('#weekBar').classList.toggle('hidden', view !== 'week');
+    $('#weekBar').classList.toggle('hidden', view !== 'week' && view !== 'grooming');
+    $('#view-grid').classList.toggle('grooming', board === 'grooming');
     $('#templateBar').classList.toggle('hidden', view !== 'template');
     tool = null;
     undoStack.length = 0;
@@ -429,7 +453,7 @@
     $('#grid').style.touchAction = '';
     renderPalette();
     try {
-      if (view === 'week') await loadWeek(weekStart);
+      if (view === 'week' || view === 'grooming') await loadWeek(weekStart);
       else if (view === 'template') await loadTemplate(tmplWeek);
       else if (view === 'mine') await loadMine();
       else if (view === 'activity') await loadActivity();

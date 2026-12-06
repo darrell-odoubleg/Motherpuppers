@@ -86,6 +86,51 @@ if (!db.prepare('PRAGMA table_info(people)').all().some(c => c.name === 'notes')
 }
 addLanes('template_cells', 'week, dow, slot');
 
+// Grooming schedule (2026-12-06): its own grid, same shape as the staff schedule.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS grooming_cells (
+    date TEXT NOT NULL, slot INTEGER NOT NULL, lane INTEGER NOT NULL DEFAULT 0,
+    person_id INTEGER REFERENCES people(id), note TEXT NOT NULL DEFAULT '',
+    updated_by TEXT, updated_at TEXT,
+    PRIMARY KEY (date, slot, lane)
+  );
+  CREATE TABLE IF NOT EXISTS grooming_template_cells (
+    week TEXT NOT NULL, dow INTEGER NOT NULL, slot INTEGER NOT NULL, lane INTEGER NOT NULL DEFAULT 0,
+    person_id INTEGER REFERENCES people(id), note TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (week, dow, slot, lane)
+  );
+`);
+// on_main: shown on the staff schedule's paint list. Groomers added for the grooming
+// schedule start off it (a manager can tick it on People).
+if (!db.prepare('PRAGMA table_info(people)').all().some(c => c.name === 'on_main')) {
+  db.exec('ALTER TABLE people ADD COLUMN on_main INTEGER NOT NULL DEFAULT 1');
+}
+// Each schedule's tables (fixed names, never from user input).
+const BOARDS = {
+  staff: { cells: 'cells', tmpl: 'template_cells', name: 'Staff schedule' },
+  grooming: { cells: 'grooming_cells', tmpl: 'grooming_template_cells', name: 'Grooming' },
+};
+
+// Who is on the grooming schedule is picked on the HR portal (users.grooming in cleaning.db).
+function groomerUserIds() {
+  if (!users.prepare("SELECT 1 FROM pragma_table_info('users') WHERE name = 'grooming'").get()) return new Set();
+  return new Set(users.prepare('SELECT id FROM users WHERE grooming = 1 AND active = 1').all().map(r => r.id));
+}
+// Every groomer needs a person row to be painted on the grid.
+function syncGroomers() {
+  const ids = groomerUserIds();
+  const find = db.prepare('SELECT id, active FROM people WHERE user_id = ? ORDER BY active DESC LIMIT 1');
+  const nameOf = users.prepare('SELECT name FROM users WHERE id = ?');
+  for (const uid of ids) {
+    const p = find.get(uid);
+    if (!p) {
+      const sort = db.prepare('SELECT COALESCE(MAX(sort), 0) + 1 s FROM people WHERE is_open = 0').get().s;
+      db.prepare('INSERT INTO people (name, color, user_id, on_main, sort) VALUES (?, ?, ?, 0, ?)').run(nameOf.get(uid).name, '#7357a4', uid, sort);
+    } else if (!p.active) db.prepare('UPDATE people SET active = 1 WHERE id = ?').run(p.id);
+  }
+  return ids;
+}
+
 const DEFAULT_SETTINGS = {
   timezone: 'America/Denver',
   // A Monday that is a "Week A" of the permanent schedule; weeks alternate from it.
@@ -134,4 +179,4 @@ function seed() {
 }
 seed();
 
-module.exports = { db, users, getSettings, FIRST_SLOT_MIN, SLOT_COUNT, LANES };
+module.exports = { db, users, getSettings, FIRST_SLOT_MIN, SLOT_COUNT, LANES, BOARDS, syncGroomers };
