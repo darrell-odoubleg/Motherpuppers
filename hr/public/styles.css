@@ -202,3 +202,16 @@ table.week td:first-child a { color: inherit; text-decoration: none; font-weight
 table.week .today { background: var(--ok-bg); }
 .chip { font-size: 11px; border-left: 4px solid var(--accent); background: var(--box); border-radius: 4px; padding: 2px 4px; margin: 2px 0; white-space: nowrap; }
 .chip.off { border-left-color: var(--line); color: var(--muted); font-style: italic; }
+
+/* who a document is for */
+.assign { gap: 18px; }
+.picklist { max-height: 220px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; background: var(--box); display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 2px 12px; margin-bottom: 8px; }
+.picklist label.check { margin: 3px 0; }
+.meta.for { font-style: italic; }
+/* phones: document buttons go under the text instead of squeezing it */
+.doc > .row { flex-wrap: wrap; justify-content: flex-end; }
+@media (max-width: 640px) {
+  .doc { flex-wrap: wrap; }
+  .doc .grow { flex: 1 1 0; }
+  .doc > .row { flex-basis: 100%; justify-content: flex-start; padding-left: 36px; }
+}

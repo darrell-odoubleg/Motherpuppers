@@ -17,6 +17,7 @@ const multer = require('multer');
 const Database = require('better-sqlite3');
 const mpauth = require('../../shared/mpauth');
 const pawpartner = require('./pawpartner');
+const signedCopies = require('./signed');
 
 const PORT = Number(process.env.PORT) || 5300;
 const TZ = process.env.TZ_NAME || 'America/Denver';
@@ -68,6 +69,16 @@ db.exec(`
     typed_name TEXT NOT NULL, ip TEXT, at INTEGER NOT NULL,
     UNIQUE (doc_id, user_id, version)
   );
+  CREATE TABLE IF NOT EXISTS doc_versions (    -- every file a document has had, so a signature points at what was signed
+    doc_id INTEGER NOT NULL REFERENCES documents(id), version INTEGER NOT NULL,
+    file TEXT NOT NULL, orig_name TEXT NOT NULL, size INTEGER NOT NULL, sha256 TEXT,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (doc_id, version)
+  );
+  CREATE TABLE IF NOT EXISTS doc_assignees (   -- documents meant for particular people (documents.assign_all = 0)
+    doc_id INTEGER NOT NULL REFERENCES documents(id), user_id INTEGER NOT NULL,
+    PRIMARY KEY (doc_id, user_id)
+  );
   CREATE TABLE IF NOT EXISTS staff_files (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL, title TEXT NOT NULL,
@@ -99,6 +110,12 @@ const userName = (id) => (users.prepare('SELECT name FROM users WHERE id = ?').g
 if (!db.prepare("SELECT 1 FROM pragma_table_info('employment') WHERE name = 'pawpartner_name'").get()) {
   db.exec('ALTER TABLE employment ADD COLUMN pawpartner_name TEXT');
 }
+// Older databases: documents meant for everyone vs. picked people, and a version row per file.
+if (!db.prepare("SELECT 1 FROM pragma_table_info('documents') WHERE name = 'assign_all'").get()) {
+  db.exec('ALTER TABLE documents ADD COLUMN assign_all INTEGER NOT NULL DEFAULT 1');
+}
+db.exec(`INSERT OR IGNORE INTO doc_versions (doc_id, version, file, orig_name, size, created_at)
+  SELECT id, version, file, orig_name, size, COALESCE(updated_at, created_at) FROM documents`);
 const getSetting = (k) => (db.prepare('SELECT value FROM settings WHERE key = ?').get(k) || {}).value || null;
 const setSetting = (k, v) => db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(k, v == null ? null : String(v));
 
@@ -172,7 +189,8 @@ function saveUpload(f) {
   if (!TYPES[ext]) throw httpErr(400, 'Use a PDF, picture, Word, Excel or text file.');
   const name = `${crypto.randomBytes(16).toString('hex')}${ext}`;
   fs.writeFileSync(path.join(FILE_DIR, name), f.buffer);
-  return { file: name, orig_name: path.basename(f.originalname).slice(0, 200), size: f.size };
+  return { file: name, orig_name: path.basename(f.originalname).slice(0, 200), size: f.size,
+    sha256: crypto.createHash('sha256').update(f.buffer).digest('hex') };
 }
 function sendStored(res, row, download) {
   const ext = path.extname(row.file).toLowerCase();
@@ -197,12 +215,39 @@ app.get('/api/me', requireUser, (req, res) => {
   res.json({ id: u.id, name: u.name, username: u.username, color: u.color, is_admin: !!u.is_admin, today: today() });
 });
 
+// ---- who a document is for ------------------------------------------------------------
+// assign_all = 1: everyone. Otherwise only the people in doc_assignees (admins still see it all).
+const FOR_USER = '(d.assign_all = 1 OR EXISTS (SELECT 1 FROM doc_assignees x WHERE x.doc_id = d.id AND x.user_id = ?))';
+const docFor = (d, uid) => !!(d.assign_all || db.prepare('SELECT 1 FROM doc_assignees WHERE doc_id = ? AND user_id = ?').get(d.id, uid));
+const assigneeIds = (docId) => db.prepare('SELECT user_id FROM doc_assignees WHERE doc_id = ?').all(docId).map((r) => r.user_id);
+const staffFor = (d) => { const ids = d.assign_all ? null : new Set(assigneeIds(d.id)); return staffList().filter((s) => !ids || ids.has(s.id)); };
+// From the add/edit form: assign = 'all' | 'some', assignees = JSON list of login ids.
+function readAssign(body) {
+  if (body.assign !== 'some') return { all: 1, ids: [] };
+  let ids = [];
+  try { ids = JSON.parse(body.assignees || '[]'); } catch { throw httpErr(400, 'Pick who this is for'); }
+  ids = [...new Set((Array.isArray(ids) ? ids : []).map(Number))].filter((id) => users.prepare('SELECT 1 FROM users WHERE id = ?').get(id));
+  if (!ids.length) throw httpErr(400, 'Pick at least one person, or choose Everyone');
+  return { all: 0, ids };
+}
+function writeAssign(docId, a) {
+  db.prepare('UPDATE documents SET assign_all = ? WHERE id = ?').run(a.all, docId);
+  db.prepare('DELETE FROM doc_assignees WHERE doc_id = ?').run(docId);
+  const ins = db.prepare('INSERT INTO doc_assignees (doc_id, user_id) VALUES (?, ?)');
+  for (const id of a.ids) ins.run(docId, id);
+}
+const assignText = (a) => (a.all ? 'everyone' : a.ids.map(userName).join(', '));
+const addVersion = (docId, version, f) => db.prepare(`INSERT OR REPLACE INTO doc_versions (doc_id, version, file, orig_name, size, sha256, created_at)
+  VALUES (?, ?, ?, ?, ?, ?, ?)`).run(docId, version, f.file, f.orig_name, f.size, f.sha256, Date.now());
+
+const signer = signedCopies({ fileDir: FILE_DIR, logoPath: path.join(__dirname, '..', 'public', 'logo.png'), tz: TZ });
+
 // ---- home: what needs attention ----------------------------------------------------
 const docsToSign = (uid) => db.prepare(`
   SELECT d.id, d.title, d.version FROM documents d
-  WHERE d.archived = 0 AND d.requires_ack = 1
+  WHERE d.archived = 0 AND d.requires_ack = 1 AND ${FOR_USER}
     AND NOT EXISTS (SELECT 1 FROM acks a WHERE a.doc_id = d.id AND a.user_id = ? AND a.version = d.version)
-  ORDER BY d.title COLLATE NOCASE`).all(uid);
+  ORDER BY d.title COLLATE NOCASE`).all(uid, uid);
 
 app.get('/api/home', requireUser, (req, res) => {
   const t = today();
@@ -218,10 +263,10 @@ app.get('/api/home', requireUser, (req, res) => {
     out.admin = {
       expiring: db.prepare('SELECT id, user_id, title, expires FROM staff_files WHERE expires IS NOT NULL AND expires <= ? ORDER BY expires').all(addDays(t, 30))
         .map((r) => ({ ...r, name: userName(r.user_id) })),
-      unsigned: db.prepare('SELECT id, title, version FROM documents WHERE archived = 0 AND requires_ack = 1').all().map((d) => {
+      unsigned: db.prepare('SELECT id, title, version, assign_all FROM documents WHERE archived = 0 AND requires_ack = 1').all().map((d) => {
         const signed = new Set(db.prepare('SELECT user_id FROM acks WHERE doc_id = ? AND version = ?').all(d.id, d.version).map((r) => r.user_id));
-        const missing = staffList().filter((s) => !signed.has(s.id)).map((s) => s.name);
-        return { ...d, missing };
+        const missing = staffFor(d).filter((s) => !signed.has(s.id)).map((s) => s.name);
+        return { id: d.id, title: d.title, version: d.version, missing };
       }).filter((d) => d.missing.length),
     };
   }
@@ -302,24 +347,27 @@ app.delete('/api/admin/announcements/:id', requireAdmin, h((req, res) => {
 // ---- handbook + policies -------------------------------------------------------------------
 app.get('/api/documents', requireUser, (req, res) => {
   const all = req.user.is_admin && req.query.all === '1';
-  const docs = db.prepare(`SELECT id, title, description, category, orig_name, size, requires_ack, version, archived, created_at, updated_at
-    FROM documents ${all ? '' : 'WHERE archived = 0'} ORDER BY category COLLATE NOCASE, title COLLATE NOCASE`).all();
+  const docs = db.prepare(`SELECT id, title, description, category, orig_name, size, requires_ack, version, archived, assign_all, created_at, updated_at
+    FROM documents d WHERE ${all ? '1' : `d.archived = 0 AND ${req.user.is_admin ? '1' : FOR_USER}`}
+    ORDER BY category COLLATE NOCASE, title COLLATE NOCASE`).all(...(all || req.user.is_admin ? [] : [req.user.id]));
   const mine = db.prepare('SELECT doc_id, version, at, typed_name FROM acks WHERE user_id = ?').all(req.user.id);
   res.json(docs.map((d) => {
     const a = mine.filter((x) => x.doc_id === d.id).sort((x, y) => y.version - x.version)[0];
-    return { ...d, my_ack: a ? { version: a.version, at: a.at, current: a.version === d.version } : null };
+    const out = { ...d, for_me: docFor(d, req.user.id), my_ack: a ? { version: a.version, at: a.at, current: a.version === d.version } : null };
+    if (req.user.is_admin) out.assignees = d.assign_all ? null : assigneeIds(d.id).map((id) => ({ id, name: userName(id) }));
+    return out;
   }));
 });
 
 app.get('/api/documents/:id/file', requireUser, (req, res) => {
   const d = db.prepare('SELECT * FROM documents WHERE id = ?').get(Number(req.params.id));
-  if (!d || (d.archived && !req.user.is_admin)) return res.status(404).json({ error: 'Not found' });
+  if (!d || (!req.user.is_admin && (d.archived || !docFor(d, req.user.id)))) return res.status(404).json({ error: 'Not found' });
   sendStored(res, d, req.query.dl === '1');
 });
 
 app.post('/api/documents/:id/ack', requireUser, h((req, res) => {
   const d = db.prepare('SELECT * FROM documents WHERE id = ? AND archived = 0').get(Number(req.params.id));
-  if (!d || !d.requires_ack) throw httpErr(404, 'Not found');
+  if (!d || !d.requires_ack || !docFor(d, req.user.id)) throw httpErr(404, 'Not found');
   const typed = str(req.body.typed_name, 120);
   if (typed.length < 2) throw httpErr(400, 'Type your full name to sign');
   db.prepare('INSERT OR IGNORE INTO acks (doc_id, user_id, version, typed_name, ip, at) VALUES (?, ?, ?, ?, ?, ?)')
@@ -328,14 +376,42 @@ app.post('/api/documents/:id/ack', requireUser, h((req, res) => {
   res.json({ ok: true });
 }));
 
+// A signed copy (PDF): staff get their own, admins anyone's. ?user= (admins), ?v= version (default: latest signed).
+app.get('/api/documents/:id/signed', requireUser, h(async (req, res) => {
+  const d = db.prepare('SELECT * FROM documents WHERE id = ?').get(Number(req.params.id));
+  const uid = req.query.user ? Number(req.query.user) : req.user.id;
+  if (!d || (uid !== req.user.id && !req.user.is_admin)) throw httpErr(404, 'Not found');
+  const ack = req.query.v
+    ? db.prepare('SELECT * FROM acks WHERE doc_id = ? AND user_id = ? AND version = ?').get(d.id, uid, Number(req.query.v))
+    : db.prepare('SELECT * FROM acks WHERE doc_id = ? AND user_id = ? ORDER BY version DESC LIMIT 1').get(d.id, uid);
+  if (!ack) throw httpErr(404, 'Not signed yet');
+  const ver = db.prepare('SELECT * FROM doc_versions WHERE doc_id = ? AND version = ?').get(d.id, ack.version);
+  if (!ver || !fs.existsSync(path.join(FILE_DIR, ver.file))) throw httpErr(404, 'The signed file is missing');
+  const who = userName(uid);
+  const legal = readProfile(uid).legal_name;
+  const pdf = await signer.build({ doc: d, ver, ack, signer: legal && legal !== who ? `${legal} (${who})` : who });
+  const name = `${d.title} - signed by ${who} (v${ack.version}).pdf`.replace(/[\\/:*?"<>|]+/g, '-');
+  res.set('Content-Type', 'application/pdf');
+  res.set('Content-Disposition', `${req.query.dl === '1' ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(name)}`);
+  res.set('Content-Security-Policy', "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox");
+  res.set('Cache-Control', 'private, no-store');
+  res.send(pdf);
+}));
+
 app.post('/api/admin/documents', requireAdmin, takeFile, h((req, res) => {
   const title = str(req.body.title, 150);
   if (!title) throw httpErr(400, 'Add a title');
+  const assign = readAssign(req.body);
   const f = saveUpload(req.file);
-  const id = db.prepare(`INSERT INTO documents (title, description, category, file, orig_name, size, requires_ack, created_by, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(title, str(req.body.description, 1000) || null, str(req.body.category, 60) || null,
-    f.file, f.orig_name, f.size, req.body.requires_ack === '1' ? 1 : 0, req.user.id, Date.now()).lastInsertRowid;
-  log(req.user.id, 'document', `Added “${title}”`);
+  const id = db.transaction(() => {
+    const id = db.prepare(`INSERT INTO documents (title, description, category, file, orig_name, size, requires_ack, created_by, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(title, str(req.body.description, 1000) || null, str(req.body.category, 60) || null,
+      f.file, f.orig_name, f.size, req.body.requires_ack === '1' ? 1 : 0, req.user.id, Date.now()).lastInsertRowid;
+    addVersion(id, 1, f);
+    writeAssign(id, assign);
+    return id;
+  })();
+  log(req.user.id, 'document', `Added “${title}” for ${assignText(assign)}`);
   res.json({ ok: true, id });
 }));
 
@@ -345,24 +421,34 @@ app.put('/api/admin/documents/:id', requireAdmin, takeFile, h((req, res) => {
   if (!d) throw httpErr(404, 'Not found');
   const title = str(req.body.title, 150);
   if (!title) throw httpErr(400, 'Add a title');
+  const assign = readAssign(req.body);
+  const before = d.assign_all ? 'everyone' : assignText({ all: 0, ids: assigneeIds(d.id) });
   let file = { file: d.file, orig_name: d.orig_name, size: d.size }, version = d.version;
   if (req.file) { file = saveUpload(req.file); version += 1; }
-  db.prepare(`UPDATE documents SET title = ?, description = ?, category = ?, requires_ack = ?, archived = ?, file = ?, orig_name = ?, size = ?, version = ?, updated_at = ? WHERE id = ?`)
-    .run(title, str(req.body.description, 1000) || null, str(req.body.category, 60) || null, req.body.requires_ack === '1' ? 1 : 0,
-      req.body.archived === '1' ? 1 : 0, file.file, file.orig_name, file.size, version, Date.now(), d.id);
-  // The old file is kept: signatures on earlier versions still point at what was signed.
-  log(req.user.id, 'document', `Updated “${title}”${version !== d.version ? ` (new file, v${version})` : ''}`);
+  db.transaction(() => {
+    db.prepare(`UPDATE documents SET title = ?, description = ?, category = ?, requires_ack = ?, archived = ?, file = ?, orig_name = ?, size = ?, version = ?, updated_at = ? WHERE id = ?`)
+      .run(title, str(req.body.description, 1000) || null, str(req.body.category, 60) || null, req.body.requires_ack === '1' ? 1 : 0,
+        req.body.archived === '1' ? 1 : 0, file.file, file.orig_name, file.size, version, Date.now(), d.id);
+    // The old file is kept (doc_versions): signatures on earlier versions still point at what was signed.
+    if (version !== d.version) addVersion(d.id, version, file);
+    writeAssign(d.id, assign);
+  })();
+  const after = assignText(assign);
+  log(req.user.id, 'document', `Updated “${title}”${version !== d.version ? ` (new file, v${version})` : ''}${after !== before ? ` — now for ${after}` : ''}`);
   res.json({ ok: true, version });
 }));
 
 app.get('/api/admin/documents/:id/acks', requireAdmin, (req, res) => {
-  const d = db.prepare('SELECT id, title, version FROM documents WHERE id = ?').get(Number(req.params.id));
+  const d = db.prepare('SELECT id, title, version, assign_all FROM documents WHERE id = ?').get(Number(req.params.id));
   if (!d) return res.status(404).json({ error: 'Not found' });
   const acks = db.prepare('SELECT user_id, version, typed_name, at FROM acks WHERE doc_id = ? ORDER BY version DESC').all(d.id);
-  res.json({ ...d, staff: staffList().map((s) => {
+  // The people it's for, plus anyone who signed before it was narrowed down.
+  const signedIds = new Set(acks.map((a) => a.user_id));
+  const forIds = new Set(staffFor(d).map((s) => s.id));
+  res.json({ id: d.id, title: d.title, version: d.version, assign_all: d.assign_all, staff: staffList().filter((s) => forIds.has(s.id) || signedIds.has(s.id)).map((s) => {
     const cur = acks.find((a) => a.user_id === s.id && a.version === d.version);
     const old = acks.find((a) => a.user_id === s.id && a.version !== d.version);
-    return { id: s.id, name: s.name, signed: cur || null, earlier: old || null };
+    return { id: s.id, name: s.name, assigned: forIds.has(s.id), signed: cur || null, earlier: old || null };
   }) });
 });
 
@@ -424,6 +510,8 @@ app.get('/api/admin/staff/:id', requireAdmin, (req, res) => {
     files: db.prepare('SELECT id, title, orig_name, size, expires, staff_visible, uploaded_by, created_at FROM staff_files WHERE user_id = ? ORDER BY created_at DESC').all(id)
       .map((f) => ({ ...f, uploaded_by_name: userName(f.uploaded_by) })),
     unsigned: docsToSign(id),
+    signed: db.prepare(`SELECT a.doc_id, a.version, a.typed_name, a.at, d.title, d.version AS current_version, d.archived
+      FROM acks a JOIN documents d ON d.id = a.doc_id WHERE a.user_id = ? ORDER BY a.at DESC`).all(id),
     pawpartner: personFor(id),
     pawpartner_names: ppPeople(),
     schedule: scheduleFor(id, addDays(today(), -14), addDays(today(), 70)),

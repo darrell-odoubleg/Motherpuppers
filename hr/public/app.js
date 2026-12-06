@@ -248,13 +248,16 @@ VIEWS.policies = { async render(v) {
           <div><b>${esc(d.title)}</b>${d.archived ? ' <span class="pill">Archived</span>' : ''}</div>
           ${d.description ? `<div class="meta">${esc(d.description)}</div>` : ''}
           <div class="meta">${esc(d.orig_name)} · ${kb(d.size)}${d.version > 1 ? ` · version ${d.version}` : ''}</div>
-          ${d.requires_ack ? (d.my_ack && d.my_ack.current
+          ${me.is_admin ? `<div class="meta for">For: ${d.assignees ? esc(d.assignees.map((a) => a.name).join(', ')) : 'everyone'}</div>`
+            : d.assign_all ? '' : '<div class="meta for">Just for you</div>'}
+          ${d.requires_ack && d.for_me ? (d.my_ack && d.my_ack.current
             ? `<div class="signed">✓ You signed this ${fmtTs(d.my_ack.at)}</div>`
             : `<div class="unsigned">${d.my_ack ? 'Updated since you signed — please read and sign again' : 'Please read and sign'}</div>`) : ''}
         </div>
         <div class="row">
           <a class="btn sm" href="/api/documents/${d.id}/file" target="_blank" rel="noopener">Open</a>
-          ${d.requires_ack && !(d.my_ack && d.my_ack.current) && !d.archived ? `<button class="btn sm primary" data-sign="${d.id}">Sign</button>` : ''}
+          ${d.my_ack ? `<a class="btn sm" href="${signedUrl(d.id, null, d.my_ack.version)}" title="Download your signed copy (PDF)">⬇ My signed copy${d.my_ack.current ? '' : ` (v${d.my_ack.version})`}</a>` : ''}
+          ${d.requires_ack && d.for_me && !(d.my_ack && d.my_ack.current) && !d.archived ? `<button class="btn sm primary" data-sign="${d.id}">Sign</button>` : ''}
           ${me.is_admin ? `${d.requires_ack ? `<button class="btn sm" data-who="${d.id}">Who signed</button>` : ''}<button class="btn sm" data-editdoc="${d.id}">Edit</button>` : ''}
         </div></li>`).join('')}</ul></div>`).join('') : `<div class="card"><p class="empty">No documents yet.${me.is_admin ? ' Add the employee handbook and any policies staff should read.' : ''}</p></div>`}`;
 
@@ -266,6 +269,9 @@ VIEWS.policies = { async render(v) {
   }
 } };
 
+// Signed copy PDF: own (user = null) or, for admins, anyone's.
+const signedUrl = (docId, userId, version) => `/api/documents/${docId}/signed?dl=1${userId ? `&user=${userId}` : ''}${version ? `&v=${version}` : ''}`;
+
 function signDoc(d) {
   const isPdf = d.orig_name.toLowerCase().endsWith('.pdf');
   dialog({
@@ -276,13 +282,17 @@ function signDoc(d) {
     ok: 'I have read this — sign',
     async onOk(form) {
       await send('POST', `/api/documents/${d.id}/ack`, { typed_name: val(form, 'typed') });
-      toast('Signed — thank you'); reload();
+      toast('Signed — thank you. Use “My signed copy” to download it.'); reload();
     },
   });
 }
 
-function editDoc(d) {
-  dialog({
+async function editDoc(d) {
+  let people;
+  try { people = await api('/api/directory'); } catch (err) { return fail(err); }
+  const chosen = new Set(d && d.assignees ? d.assignees.map((a) => a.id) : []);
+  const some = !!(d && d.assignees);
+  const f = dialog({
     title: d ? 'Edit document' : 'Add document',
     html: `<div class="f">
       <label>Title</label><input type="text" name="title" maxlength="150" required value="${esc(d ? d.title : '')}" placeholder="Employee Handbook">
@@ -290,7 +300,13 @@ function editDoc(d) {
       <datalist id="cats"><option>Handbook</option><option>Policies</option><option>Safety</option><option>Forms</option><option>Training</option></datalist>
       <label>Short description (optional)</label><input type="text" name="description" maxlength="1000" value="${esc(d ? d.description || '' : '')}">
       <label>${d ? 'Replace file (optional — staff will need to sign again)' : 'File'}</label><input type="file" name="file" ${d ? '' : 'required'} accept=".pdf,.doc,.docx,.xls,.xlsx,.txt,.jpg,.jpeg,.png">
-      <label class="check"><input type="checkbox" name="requires_ack" ${d && d.requires_ack ? 'checked' : ''}> Staff must read and sign this</label>
+      <label>Who is this for?</label>
+      <div class="row assign">
+        <label class="check"><input type="radio" name="assign" value="all" ${some ? '' : 'checked'}> Everyone</label>
+        <label class="check"><input type="radio" name="assign" value="some" ${some ? 'checked' : ''}> Only certain employees</label>
+      </div>
+      <div class="picklist ${some ? '' : 'hidden'}" id="pickList">${people.map((p) => `<label class="check"><input type="checkbox" name="who" value="${p.id}" ${chosen.has(p.id) ? 'checked' : ''}><span class="dot" style="background:${esc(p.color)}"></span>${esc(p.name)}</label>`).join('')}</div>
+      <label class="check"><input type="checkbox" name="requires_ack" ${d && d.requires_ack ? 'checked' : ''}> They must read and sign this</label>
       ${d ? `<label class="check"><input type="checkbox" name="archived" ${d.archived ? 'checked' : ''}> Archived (hidden from staff)</label>` : ''}
       </div>`,
     ok: d ? 'Save' : 'Add',
@@ -298,12 +314,16 @@ function editDoc(d) {
       const fd = new FormData();
       for (const k of ['title', 'category', 'description']) fd.append(k, val(form, k));
       fd.append('requires_ack', form.elements.requires_ack.checked ? '1' : '0');
+      const assign = form.querySelector('input[name="assign"]:checked').value;
+      fd.append('assign', assign);
+      fd.append('assignees', JSON.stringify([...form.querySelectorAll('input[name="who"]:checked')].map((c) => Number(c.value))));
       if (d) fd.append('archived', form.elements.archived.checked ? '1' : '0');
       if (form.elements.file.files[0]) fd.append('file', form.elements.file.files[0]);
       await send(d ? 'PUT' : 'POST', d ? `/api/admin/documents/${d.id}` : '/api/admin/documents', fd);
       toast('Saved'); reload();
     },
   });
+  for (const r of f.querySelectorAll('input[name="assign"]')) r.onchange = () => $('pickList').classList.toggle('hidden', r.value === 'all' && r.checked);
 }
 
 async function whoSigned(id) {
@@ -311,9 +331,11 @@ async function whoSigned(id) {
     const r = await api(`/api/admin/documents/${id}/acks`);
     dialog({
       title: `${r.title} (v${r.version})`,
-      html: `<table class="t"><tr><th>Staff</th><th>Signed</th></tr>${r.staff.map((s) => `<tr><td>${esc(s.name)}</td><td>${s.signed
+      html: `<p class="help">${r.assign_all ? 'For everyone.' : 'For certain employees only.'}</p>
+        <table class="t"><tr><th>Staff</th><th>Signed</th><th></th></tr>${r.staff.map((s) => `<tr><td>${esc(s.name)}${s.assigned ? '' : ' <span class="pill">No longer assigned</span>'}</td><td>${s.signed
         ? `<span class="signed">✓ ${fmtTs(s.signed.at)}</span><div class="meta">as “${esc(s.signed.typed_name)}”</div>`
-        : `<span class="unsigned">Not yet</span>${s.earlier ? `<div class="meta">signed v${s.earlier.version} ${fmtTs(s.earlier.at)}</div>` : ''}`}</td></tr>`).join('')}</table>`,
+        : `<span class="unsigned">Not yet</span>${s.earlier ? `<div class="meta">signed v${s.earlier.version} ${fmtTs(s.earlier.at)}</div>` : ''}`}</td>
+        <td>${s.signed || s.earlier ? `<a class="btn sm" href="${signedUrl(r.id, s.id, (s.signed || s.earlier).version)}">⬇ Signed copy</a>` : ''}</td></tr>`).join('')}</table>`,
       ok: null, cancel: 'Close',
     });
   } catch (err) { fail(err); }
@@ -467,6 +489,10 @@ async function staffDetail(v, id) {
           ${fileList(r.files, { admin: true, canDelete: () => true })}</div>
       </div>
     </div>
+    <div class="card"><h2>Signed documents</h2>
+      ${r.signed.length ? `<ul class="list">${r.signed.map((a) => `<li class="doc"><span class="ic">✍️</span><div class="grow"><b>${esc(a.title)}</b>${a.archived ? ' <span class="pill">Archived</span>' : ''}
+        <div class="meta">Version ${a.version}${a.version !== a.current_version ? ` (now version ${a.current_version})` : ''} · signed ${fmtTs(a.at)} as “${esc(a.typed_name)}”</div></div>
+        <div class="row"><a class="btn sm" href="${signedUrl(a.doc_id, id, a.version)}">⬇ Signed copy</a></div></li>`).join('')}</ul>` : '<p class="empty">Nothing signed yet.</p>'}</div>
     <div class="card"><h2>Schedule <span class="meta">(PawPartner${r.pawpartner ? ': ' + esc(r.pawpartner) : ''})</span></h2>
       ${r.pawpartner ? scheduleList(r.schedule, { empty: 'Nothing in PawPartner from 2 weeks ago to 10 weeks ahead.', notes: true }) : '<p class="empty">No PawPartner name matches this login. Pick one under Employment → PawPartner name.</p>'}</div>`;
   $('empForm').onsubmit = async (ev) => {
