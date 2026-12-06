@@ -99,11 +99,19 @@ db.exec(`
   );
 `);
 
-// Logins are the cleaning app's users, read-only (accounts are managed on cleaning /admin).
+// Logins live in the cleaning app's users table (shared by every Mother Puppers site).
+// Since 2026-12-06 they are managed here, on the Staff tab: who they are, their password,
+// and which sites they can open (users.apps; admins get all of them).
 const users = new Database(process.env.CLEANING_DB || path.join(__dirname, '..', '..', 'db', 'cleaning.db'), {
-  readonly: true, fileMustExist: true,
+  fileMustExist: true, timeout: 5000,
 });
-const staffList = () => users.prepare('SELECT id, name, username, color, is_admin FROM users WHERE active = 1 ORDER BY name COLLATE NOCASE').all();
+const hasHr = (u) => mpauth.parseApps(u.apps, u.is_admin).includes('hr');
+// Everyone who uses the HR portal: directory, "everyone" documents, schedules.
+const staffList = () => users.prepare('SELECT id, name, username, color, is_admin, apps FROM users WHERE active = 1 ORDER BY name COLLATE NOCASE').all()
+  .filter(hasHr).map(({ apps, ...u }) => u);
+// Every login, for the admin Staff tab (including people turned off or without HR access).
+const allLogins = () => users.prepare('SELECT id, name, username, color, is_admin, active, apps, created_at FROM users ORDER BY name COLLATE NOCASE').all()
+  .map((u) => ({ ...u, apps: mpauth.parseApps(u.apps, u.is_admin) }));
 const userName = (id) => (users.prepare('SELECT name FROM users WHERE id = ?').get(id) || {}).name || `#${id}`;
 
 // Older databases: the PawPartner name a login goes by, when the first name doesn't match.
@@ -144,7 +152,8 @@ app.use(express.json({ limit: '100kb' }));
 app.use((req, res, next) => {
   res.set('X-Content-Type-Options', 'nosniff');
   res.set('Referrer-Policy', 'same-origin');
-  res.set('X-Frame-Options', 'SAMEORIGIN');
+  // Shown as a tab inside the staff app (app.motherpuppers.net).
+  res.set('Content-Security-Policy', "frame-ancestors 'self' https://app.motherpuppers.net");
   next();
 });
 app.use('/api', (req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
@@ -152,6 +161,7 @@ app.use('/api', (req, res, next) => { res.set('Cache-Control', 'no-store'); next
 function requireUser(req, res, next) {
   const u = mpauth.userFrom(req, res, users);
   if (!u) return res.status(401).json({ error: 'Not signed in' });
+  if (!u.apps.includes('hr')) return res.status(401).json({ error: "You don't have access to the HR portal. Ask an admin.", no_access: true });
   req.user = u;
   next();
 }
@@ -222,7 +232,7 @@ function sendStored(res, row, download) {
 const removeStored = (file) => { try { fs.unlinkSync(path.join(FILE_DIR, file)); } catch {} };
 
 // ---- sign-in ---------------------------------------------------------------------
-app.post('/api/login', mpauth.loginRoute(users, null));
+app.post('/api/login', mpauth.loginRoute(users, 'hr'));
 app.post('/api/logout', mpauth.logoutRoute(users));
 app.all('/api/auth/ping', mpauth.pingRoute(users));
 
@@ -584,11 +594,11 @@ app.delete('/api/files/:id', requireUser, h((req, res) => {
 // ---- admin: employee records --------------------------------------------------------------------
 app.get('/api/admin/staff', requireAdmin, (req, res) => {
   const t = today();
-  res.json(staffList().map((s) => {
+  res.json(allLogins().map((s) => {
     const e = db.prepare('SELECT * FROM employment WHERE user_id = ?').get(s.id) || {};
     const p = readProfile(s.id);
     return {
-      ...s, position: e.position || null, hire_date: e.hire_date || null, emp_type: e.emp_type || null, status: e.status || null,
+      ...s, hr: s.apps.includes('hr'), position: e.position || null, hire_date: e.hire_date || null, emp_type: e.emp_type || null, status: e.status || null,
       phone: p.phone || null, has_emergency: !!(p.emergency_name && p.emergency_phone),
       unsigned: docsToSign(s.id).length,
       pawpartner: personFor(s.id),
@@ -600,7 +610,7 @@ app.get('/api/admin/staff', requireAdmin, (req, res) => {
 
 app.get('/api/admin/staff/:id', requireAdmin, (req, res) => {
   const id = staffId(req, res); if (id == null) return;
-  const s = users.prepare('SELECT id, name, username, color, is_admin, active FROM users WHERE id = ?').get(id);
+  const s = allLogins().find((u) => u.id === id);
   res.json({
     user: s,
     profile: readProfile(id),
@@ -616,6 +626,62 @@ app.get('/api/admin/staff/:id', requireAdmin, (req, res) => {
     schedule: scheduleFor(id, addDays(today(), -14), addDays(today(), 70)),
   });
 });
+
+// ---- logins + access (moved here from the cleaning admin page 2026-12-06) -------------------
+const HEX = /^#[0-9a-fA-F]{6}$/;
+const cleanApps = (v) => JSON.stringify(mpauth.APPS.filter((a) => Array.isArray(v) && v.includes(a)));
+function loginFields(b, { creating }) {
+  const v = {
+    name: str(b.name, 60), username: str(b.username, 40).toLowerCase(),
+    color: b.color || '#3b82f6', is_admin: b.is_admin ? 1 : 0, apps: cleanApps(b.apps),
+  };
+  if (!v.name) throw httpErr(400, 'Add a name');
+  if (!/^[a-z0-9._-]{2,40}$/.test(v.username)) throw httpErr(400, 'Usernames are 2–40 letters or numbers (no spaces)');
+  if (!HEX.test(v.color)) throw httpErr(400, 'Pick a color');
+  const pw = String(b.password || '');
+  if (creating && !pw) throw httpErr(400, 'Give them a password');
+  if (pw && pw.length < 6) throw httpErr(400, 'Passwords need at least 6 characters');
+  if (!v.is_admin && !JSON.parse(v.apps).length) throw httpErr(400, 'Tick at least one site they can use');
+  v.password = pw || null;
+  return v;
+}
+const appsText = (u) => (u.is_admin ? 'admin (everything)' : mpauth.parseApps(u.apps, 0).map((a) => mpauth.APP_NAMES[a].replace(/^the /, '')).join(', '));
+const uniqueErr = (e) => { if (/UNIQUE/.test(e.message)) throw httpErr(400, 'That username is taken'); throw e; };
+
+app.post('/api/admin/logins', requireAdmin, h((req, res) => {
+  const v = loginFields(req.body || {}, { creating: true });
+  let id;
+  try {
+    id = users.prepare('INSERT INTO users (name, username, pass_hash, color, is_admin, apps) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(v.name, v.username, mpauth.hashPassword(v.password), v.color, v.is_admin, v.apps).lastInsertRowid;
+  } catch (e) { uniqueErr(e); }
+  log(req.user.id, 'login', `Added login ${v.name} (${v.username}) — ${appsText(v)}`);
+  res.json({ ok: true, id: Number(id) });
+}));
+
+app.put('/api/admin/logins/:id', requireAdmin, h((req, res) => {
+  const id = staffId(req, res); if (id == null) return;
+  const u = users.prepare('SELECT * FROM users WHERE id = ?').get(id);
+  const b = req.body || {};
+  const v = loginFields(b, { creating: false });
+  const active = b.active === false ? 0 : 1;
+  if (id === req.user.id && (!v.is_admin || !active)) throw httpErr(400, 'You can’t take away your own admin access or turn yourself off');
+  try {
+    users.prepare('UPDATE users SET name = ?, username = ?, color = ?, is_admin = ?, active = ?, apps = ? WHERE id = ?')
+      .run(v.name, v.username, v.color, v.is_admin, active, v.apps, id);
+  } catch (e) { uniqueErr(e); }
+  // A new password signs them out everywhere (the sign-in cookie carries a password fingerprint).
+  if (v.password) users.prepare('UPDATE users SET pass_hash = ? WHERE id = ?').run(mpauth.hashPassword(v.password), id);
+  const changes = [];
+  if (u.name !== v.name) changes.push(`name ${u.name} → ${v.name}`);
+  if (u.username !== v.username) changes.push(`username ${u.username} → ${v.username}`);
+  if (u.color !== v.color) changes.push('color');
+  if (appsText(u) !== appsText(v)) changes.push(`access: ${appsText(v)}`);
+  if (u.active !== active) changes.push(active ? 'turned back on' : 'turned off');
+  if (v.password) changes.push('new password');
+  log(req.user.id, 'login', `Updated login for ${v.name}${changes.length ? `: ${changes.join('; ')}` : ''}`);
+  res.json({ ok: true });
+}));
 
 app.put('/api/admin/staff/:id/profile', requireAdmin, h((req, res) => {
   const id = staffId(req, res); if (id == null) return;

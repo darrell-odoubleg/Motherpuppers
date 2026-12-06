@@ -27,55 +27,7 @@ $('tabs').addEventListener('click', (e) => {
   for (const p of ['staff', 'tasks', 'settings']) $('pane-' + p).classList.toggle('hidden', p !== b.dataset.pane);
 });
 
-// ---------- staff ----------
-// The Mother Puppers apps a login can be given (matches shared/mpauth.js).
-const APPS = ['cleaning', 'schedule']; // dog walks paused
-async function loadUsers() {
-  const users = await api('/api/admin/users');
-  $('users').innerHTML = users.map((u) => `
-    <tr data-id="${u.id}">
-      <td><input type="color" data-f="color" value="${u.color}"></td>
-      <td><input type="text" data-f="name" value="${esc(u.name)}"></td>
-      <td><input type="text" data-f="username" value="${esc(u.username)}" autocapitalize="none"></td>
-      <td><input type="checkbox" data-f="is_admin" ${u.is_admin ? 'checked' : ''}></td>
-      <td><input type="checkbox" data-f="active" ${u.active ? 'checked' : ''}></td>
-      ${APPS.map((a) => `<td><input type="checkbox" data-app="${a}" ${u.apps.includes(a) ? 'checked' : ''} ${u.is_admin ? 'disabled title="Admins can always open every app"' : ''} aria-label="${a}"></td>`).join('')}
-      <td><input type="text" data-f="password" placeholder="leave blank" autocomplete="off"></td>
-      <td><button class="btn" data-save>Save</button></td>
-    </tr>`).join('');
-}
-
-$('users').addEventListener('click', async (e) => {
-  if (!e.target.matches('[data-save]')) return;
-  const tr = e.target.closest('tr');
-  const v = (f) => tr.querySelector(`[data-f=${f}]`);
-  const body = {
-    color: v('color').value, name: v('name').value, username: v('username').value,
-    is_admin: v('is_admin').checked, active: v('active').checked,
-    apps: [...tr.querySelectorAll('[data-app]:checked')].map((c) => c.dataset.app),
-  };
-  if (v('password').value) body.password = v('password').value;
-  try {
-    await send('PUT', `/api/admin/users/${tr.dataset.id}`, body);
-    toast('Saved');
-    loadUsers();
-  } catch (err) { toast(err.message); }
-});
-
-$('addUser').addEventListener('click', async () => {
-  $('addErr').textContent = '';
-  try {
-    await send('POST', '/api/admin/users', {
-      name: $('nName').value, username: $('nUser').value, password: $('nPass').value,
-      color: $('nColor').value, is_admin: $('nAdmin').checked,
-      apps: [...$('nApps').querySelectorAll('input:checked')].map((c) => c.value),
-    });
-    for (const id of ['nName', 'nUser', 'nPass']) $(id).value = '';
-    $('nAdmin').checked = false;
-    toast('Added');
-    loadUsers();
-  } catch (err) { $('addErr').textContent = err.message; }
-});
+// ---------- staff: managed on the HR portal (hr.motherpuppers.net/#staff) since 2026-12-06 ----------
 
 // ---------- tasks ----------
 let areas = [];
@@ -302,7 +254,6 @@ $('saveSettings').addEventListener('click', async () => {
   } catch (err) { toast(err.message); }
 });
 
-loadUsers();
 loadTasks();
 loadSettings();
 

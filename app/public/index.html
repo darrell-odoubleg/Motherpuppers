@@ -61,7 +61,7 @@
 <div class="login-wrap hidden" id="login">
   <form class="login" id="loginForm" autocomplete="off">
     <picture><source srcset="/logo-dark.png" media="(prefers-color-scheme: dark)"><img src="/logo.png" alt="Mother Puppers" width="640" height="334"></picture>
-    <p>Sign in once for cleaning and the schedule</p>
+    <p>Sign in once for cleaning, the schedule and HR</p>
     <label for="u">Username</label>
     <input type="text" id="u" autocomplete="off" autocorrect="off" spellcheck="false" autocapitalize="none" required>
     <label for="p">Password</label>
@@ -82,6 +82,10 @@
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4M7.5 14h3M13.5 14h3M7.5 17.5h3"/></svg>
     Schedule
   </button>
+  <button role="tab" data-tab="hr" aria-selected="false">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="15" rx="2"/><circle cx="9" cy="11" r="2.5"/><path d="M5.5 17c.6-1.8 2-2.8 3.5-2.8s2.9 1 3.5 2.8M15 10h3M15 13.5h3"/></svg>
+    HR
+  </button>
 </nav>
 
 <div class="tip hidden" id="tip"><p id="tipText"></p><button id="tipClose" aria-label="Dismiss">×</button></div>
@@ -93,6 +97,7 @@
 const SITES = {
   cleaning: 'https://cleaning.motherpuppers.net/',
   schedule: 'https://schedules.motherpuppers.net/',
+  hr: 'https://hr.motherpuppers.net/',
 };
 const store = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },

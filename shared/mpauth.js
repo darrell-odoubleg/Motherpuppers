@@ -12,8 +12,9 @@ const IDLE_MS = 15 * 60000;
 // The sites a login can be given; admins always get all of them.
 // Dog walks is paused (2026-11-17) until PawPartner has an API; add 'walks' back here,
 // in public/admin.js + admin.html, and the app shell tab to bring it back.
-const APPS = ['cleaning', 'schedule'];
-const APP_NAMES = { walks: 'Dog walks', cleaning: 'Cleaning', schedule: 'Schedule' };
+// Logins and their access are managed on the HR portal's Staff tab (hr.motherpuppers.net).
+const APPS = ['cleaning', 'schedule', 'hr'];
+const APP_NAMES = { walks: 'Dog walks', cleaning: 'Cleaning', schedule: 'Schedule', hr: 'the HR portal' };
 
 function secret() {
   const s = process.env.MP_AUTH_SECRET;
@@ -115,6 +116,10 @@ function requireApp(usersDb, app) {
 }
 
 // Same scheme as the cleaning app's db.js (salt:scrypt64).
+function hashPassword(pw) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  return `${salt}:${crypto.scryptSync(String(pw), salt, 64).toString('hex')}`;
+}
 function checkPassword(pw, stored) {
   const [salt, hash] = String(stored).split(':');
   if (!salt || !hash) return false;
@@ -171,4 +176,4 @@ function logoutRoute(usersDb) {
   };
 }
 
-module.exports = { APPS, APP_NAMES, IDLE_MS, issue, clear, userFrom, pingRoute, requireApp, parseApps, checkPassword, loginRoute, logoutRoute };
+module.exports = { APPS, APP_NAMES, IDLE_MS, issue, clear, userFrom, pingRoute, requireApp, parseApps, hashPassword, checkPassword, loginRoute, logoutRoute };

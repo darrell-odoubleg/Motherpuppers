@@ -1,7 +1,7 @@
 require('dotenv').config({ path: require('path').join(__dirname, '..', '.env') });
 const path = require('path');
 const express = require('express');
-const { db, getSettings, hashPassword } = require('./db');
+const { db, getSettings } = require('./db');
 const mpauth = require('../shared/mpauth');
 const { periodsAt, periodsForDate } = require('./periods');
 
@@ -93,7 +93,9 @@ app.get('/api/board', requireUser, (req, res) => {
     periods = periodsForDate(req.query.date);
     readOnly = true;
   }
-  const staff = db.prepare('SELECT id, name, color FROM users WHERE active = 1 ORDER BY name').all();
+  // The color key: people who use the cleaning lists (not, say, groomers with HR only).
+  const staff = db.prepare('SELECT id, name, color, is_admin, apps FROM users WHERE active = 1 ORDER BY name').all()
+    .filter((u) => mpauth.parseApps(u.apps, u.is_admin).includes('cleaning')).map(({ id, name, color }) => ({ id, name, color }));
   res.json({ me: req.user, periods, today: today.date, timezone: settings.timezone, readOnly, staff, areas: buildBoard(periods, settings) });
 });
 
@@ -113,51 +115,7 @@ app.post('/api/check', requireUser, (req, res) => {
 });
 
 // ---------- admin: staff ----------
-const HEX = /^#[0-9a-fA-F]{6}$/;
-// Which sites a login may open, stored as a JSON list (NULL = all of them).
-const cleanApps = (v) => JSON.stringify(mpauth.APPS.filter((a) => Array.isArray(v) && v.includes(a)));
-
-app.get('/api/admin/users', requireAdmin, (req, res) => {
-  res.json(db.prepare('SELECT id, name, username, color, is_admin, active, apps, created_at FROM users ORDER BY active DESC, name').all()
-    .map((u) => ({ ...u, apps: mpauth.parseApps(u.apps, u.is_admin) })));
-});
-
-app.post('/api/admin/users', requireAdmin, (req, res) => {
-  const { name, username, password, color, is_admin, apps } = req.body || {};
-  if (!name || !username || !password) return res.status(400).json({ error: 'Name, username and password are required' });
-  if (color && !HEX.test(color)) return res.status(400).json({ error: 'Bad color' });
-  try {
-    const r = db.prepare('INSERT INTO users (name, username, pass_hash, color, is_admin, apps) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(String(name).trim(), String(username).trim(), hashPassword(password), color || '#3b82f6', is_admin ? 1 : 0, apps ? cleanApps(apps) : null);
-    res.json({ id: r.lastInsertRowid });
-  } catch (e) {
-    res.status(400).json({ error: /UNIQUE/.test(e.message) ? 'That username is taken' : e.message });
-  }
-});
-
-app.put('/api/admin/users/:id', requireAdmin, (req, res) => {
-  const id = Number(req.params.id);
-  const u = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
-  if (!u) return res.status(404).json({ error: 'Not found' });
-  const b = req.body || {};
-  if (b.color && !HEX.test(b.color)) return res.status(400).json({ error: 'Bad color' });
-  if (id === req.user.id && (b.is_admin === false || b.active === false)) return res.status(400).json({ error: 'You can’t remove your own admin access' });
-  try {
-    db.prepare('UPDATE users SET name = ?, username = ?, color = ?, is_admin = ?, active = ?, apps = ? WHERE id = ?').run(
-      b.name != null ? String(b.name).trim() : u.name,
-      b.username != null ? String(b.username).trim() : u.username,
-      b.color || u.color,
-      b.is_admin != null ? (b.is_admin ? 1 : 0) : u.is_admin,
-      b.active != null ? (b.active ? 1 : 0) : u.active,
-      b.apps !== undefined ? cleanApps(b.apps) : u.apps,
-      id,
-    );
-    if (b.password) db.prepare('UPDATE users SET pass_hash = ? WHERE id = ?').run(hashPassword(b.password), id);
-    res.json({ ok: true });
-  } catch (e) {
-    res.status(400).json({ error: /UNIQUE/.test(e.message) ? 'That username is taken' : e.message });
-  }
-});
+// Logins and their access are managed on the HR portal (hr/server/index.js, /api/admin/logins) since 2026-12-06.
 
 // ---------- admin: settings ----------
 app.get('/api/admin/settings', requireAdmin, (req, res) => res.json(getSettings()));

@@ -230,3 +230,10 @@ dialog.wide { width: min(860px, calc(100% - 24px)); }
 .chipbtn.ok { background: #dff5e8; color: #1f6b43; border-color: #a6dcbc; }
 .chipbtn.on { outline: 2px solid var(--accent); }
 @media (prefers-color-scheme: dark) { .chipbtn.ok { background: #193a29; color: #8fe0b3; border-color: #275a3e; } }
+
+/* logins + access */
+.access { gap: 16px; flex-wrap: wrap; margin-bottom: 6px; }
+input[type="color"] { width: 64px; height: 38px; padding: 2px; }
+.loginsum .pill { margin-right: 2px; }
+details.card > summary { cursor: pointer; }
+details.card[open] > summary { margin-bottom: 10px; }

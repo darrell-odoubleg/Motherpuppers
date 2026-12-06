@@ -60,6 +60,8 @@ const val = (f, name) => (f.elements[name] ? f.elements[name].value : '');
 // ---- sign-in ----
 function showLogin(msg) {
   me = null;
+  // Inside the staff app: back to its one sign-in screen.
+  if (window.top !== window) window.parent.postMessage('mp-signed-out', 'https://app.motherpuppers.net');
   if ($('dlg').open) $('dlg').close();
   if (msg) $('loginErr').textContent = msg;
   if (!$('login').classList.contains('hidden')) return;
@@ -535,16 +537,62 @@ VIEWS.directory = { async render(v) {
 VIEWS.staff = { admin: true, async render(v, arg) {
   if (arg) return staffDetail(v, Number(arg));
   const list = await api('/api/admin/staff');
-  v.innerHTML = `<div class="card"><h2>Staff records</h2><p class="help" style="margin-top:-6px">Logins are added and turned off on the cleaning app's admin page; everyone active shows here.</p>
-    <div class="scroll"><table class="t"><tr><th>Name</th><th>Position</th><th>Started</th><th>Type</th><th>Next shift</th><th>Needs</th></tr>
-    ${list.map((s) => {
-      const needs = [!s.has_emergency && 'emergency contact', s.unsigned && `${s.unsigned} to sign`, s.expiring && `${s.expiring} expiring`].filter(Boolean);
-      return `<tr class="click" data-id="${s.id}"><td><span class="dot" style="background:${esc(s.color)}"></span><b>${esc(s.name)}</b>${s.is_admin ? ' <span class="pill">Admin</span>' : ''}</td>
-        <td>${esc(s.position || '')}</td><td>${s.hire_date ? fmtD(s.hire_date) : ''}</td><td>${esc(s.emp_type || '')}${s.status && s.status !== 'Active' ? ` · ${esc(s.status)}` : ''}</td>
-        <td>${s.next_shift ? `${fmtD(s.next_shift.start_date, false)} ${fmtT(s.next_shift.start_time)}–${fmtT(s.next_shift.end_time)}` : s.pawpartner ? '<span class="meta">none scheduled</span>' : '<span class="meta">not in PawPartner</span>'}</td><td class="${needs.length ? 'unsigned' : 'signed'}">${needs.length ? esc(needs.join(', ')) : '✓'}</td></tr>`;
-    }).join('')}</table></div></div>`;
+  const on = list.filter((s) => s.active), off = list.filter((s) => !s.active);
+  const row = (s) => {
+    const needs = s.hr ? [!s.has_emergency && 'emergency contact', s.unsigned && `${s.unsigned} to sign`, s.expiring && `${s.expiring} expiring`].filter(Boolean) : [];
+    return `<tr class="click" data-id="${s.id}"><td><span class="dot" style="background:${esc(s.color)}"></span><b>${esc(s.name)}</b>${s.is_admin ? ' <span class="pill">Admin</span>' : ''}</td>
+      <td>${accessChips(s)}</td>
+      <td>${esc(s.position || '')}</td><td>${s.hire_date ? fmtD(s.hire_date) : ''}</td>
+      <td>${s.next_shift ? `${fmtD(s.next_shift.start_date, false)} ${fmtT(s.next_shift.start_time)}–${fmtT(s.next_shift.end_time)}` : s.pawpartner ? '<span class="meta">none scheduled</span>' : '<span class="meta">not in PawPartner</span>'}</td>
+      <td class="${needs.length ? 'unsigned' : 'signed'}">${!s.active ? '' : needs.length ? esc(needs.join(', ')) : s.hr ? '✓' : ''}</td></tr>`;
+  };
+  const table = (rows) => `<div class="scroll"><table class="t"><tr><th>Name</th><th>Can use</th><th>Position</th><th>Started</th><th>Next shift</th><th>Needs</th></tr>${rows.map(row).join('')}</table></div>`;
+  v.innerHTML = `<div class="card"><div class="row"><h2>Staff</h2><span class="spacer"></span><button class="btn small primary" id="addLogin">+ Add staff</button></div>
+    <p class="help" style="margin-top:-6px">Everyone with a Mother Puppers login. Click a name to change their login, password, what they can use, and their HR record.</p>
+    ${table(on)}</div>
+    ${off.length ? `<details class="card"><summary><b>Turned off (${off.length})</b> <span class="meta">— former staff; they can't sign in</span></summary>${table(off)}</details>` : ''}`;
   for (const tr of v.querySelectorAll('tr[data-id]')) tr.onclick = () => { location.hash = `staff/${tr.dataset.id}`; };
+  $('addLogin').onclick = () => loginDialog(null);
 } };
+
+// ---- logins + what they can use ----
+const SITES = [['cleaning', 'Cleaning lists'], ['schedule', 'Schedule'], ['hr', 'HR portal']];
+const SITE_NAMES = Object.fromEntries(SITES);
+const accessChips = (s) => (s.is_admin ? '<span class="pill">Everything</span>' : s.apps.map((a) => `<span class="pill">${esc(SITE_NAMES[a] || a)}</span>`).join(' ') || '<span class="meta">nothing</span>');
+const COLORS = ['#3b82f6', '#ef4444', '#f59e0b', '#10b981', '#8b5cf6', '#ec4899', '#14b8a6', '#f97316', '#6366f1', '#84cc16'];
+const loginFields = (u) => `
+  <div class="two">
+    <div><label>Name</label><input type="text" name="name" maxlength="60" required value="${esc(u ? u.name : '')}" placeholder="First name"></div>
+    <div><label>Username</label><input type="text" name="username" maxlength="40" required autocapitalize="none" autocomplete="off" spellcheck="false" value="${esc(u ? u.username : '')}"></div>
+    <div><label>${u ? 'New password <span class="meta">(leave blank to keep)</span>' : 'Password'}</label><input type="text" name="password" maxlength="100" autocomplete="off" ${u ? '' : 'required'} placeholder="${u ? '' : 'At least 6 characters'}"></div>
+    <div><label>Color <span class="meta">(their check marks)</span></label><input type="color" name="color" value="${esc(u ? u.color : COLORS[Math.floor(Math.random() * COLORS.length)])}"></div>
+  </div>
+  <label>Can use</label>
+  <div class="row access">${SITES.map(([k, l]) => `<label class="check"><input type="checkbox" name="app" value="${k}" ${!u || u.apps.includes(k) ? 'checked' : ''}> ${l}</label>`).join('')}</div>
+  <label class="check"><input type="checkbox" name="is_admin" ${u && u.is_admin ? 'checked' : ''}> Admin — can use everything and manage staff, documents and the cleaning lists</label>
+  ${u ? `<label class="check"><input type="checkbox" name="active" ${u.active ? 'checked' : ''}> Active — untick when someone leaves (they can't sign in; their history stays)</label>` : ''}`;
+const loginBody = (f, u) => ({
+  name: val(f, 'name'), username: val(f, 'username'), password: val(f, 'password'), color: val(f, 'color'),
+  apps: [...f.querySelectorAll('input[name="app"]:checked')].map((c) => c.value),
+  is_admin: f.elements.is_admin.checked, ...(u ? { active: f.elements.active.checked } : {}),
+});
+const wireAdminBox = (f) => {
+  const sync = () => { for (const c of f.querySelectorAll('input[name="app"]')) { c.disabled = f.elements.is_admin.checked; if (c.disabled) c.checked = true; } };
+  f.elements.is_admin.addEventListener('change', sync); sync();
+};
+function loginDialog(u) {
+  const f = dialog({
+    title: u ? `Login: ${u.name}` : 'Add staff',
+    html: `<div class="f">${loginFields(u)}</div>${u ? '' : '<p class="help">Groomers who only need HR: tick just <b>HR portal</b>. They sign in at hr.motherpuppers.net or in the Mother Puppers app.</p>'}`,
+    ok: u ? 'Save' : 'Add',
+    async onOk(form) {
+      const r = await send(u ? 'PUT' : 'POST', u ? `/api/admin/logins/${u.id}` : '/api/admin/logins', loginBody(form, u));
+      toast(u ? 'Saved' : 'Added');
+      if (!u && r.id) location.hash = `staff/${r.id}`; else reload();
+    },
+  });
+  wireAdminBox(f);
+}
 
 const EMP_TYPES = ['', 'Full-time', 'Part-time', 'Seasonal', 'Contractor'];
 const EMP_STATUS = ['Active', 'On leave', 'Former'];
@@ -554,7 +602,10 @@ async function staffDetail(v, id) {
   const r = await api(`/api/admin/staff/${id}`);
   const e = r.employment, p = r.profile;
   v.innerHTML = `<a class="back" href="#staff">‹ All staff</a>
-    <h2><span class="dot" style="background:${esc(r.user.color)}"></span>${esc(r.user.name)} <span class="meta">(${esc(r.user.username)})</span></h2>
+    <h2><span class="dot" style="background:${esc(r.user.color)}"></span>${esc(r.user.name)} <span class="meta">(${esc(r.user.username)})</span>${r.user.active ? '' : ' <span class="pill">Turned off</span>'}</h2>
+    <div class="card loginsum"><div class="row"><div><b>Login &amp; access</b><div class="meta">Username <b>${esc(r.user.username)}</b> · can use ${accessChips(r.user)}</div></div>
+      <span class="spacer"></span><button class="btn small" id="editLogin">Change login / access</button></div>
+      ${r.user.apps.includes('hr') || r.user.is_admin ? '' : '<p class="help" style="margin:6px 0 0">No HR portal access: they won’t see documents or their schedule here.</p>'}</div>
     ${r.unsigned.length ? `<div class="alert warn">Not signed: ${r.unsigned.map((d) => esc(d.title)).join(', ')}</div>` : ''}
     <div class="grid">
       <form class="card f" id="empForm"><h2>Employment <span class="meta">(admins only)</span></h2>
@@ -612,6 +663,7 @@ async function staffDetail(v, id) {
     if (!confirm('Delete this note? This can’t be undone.')) return;
     try { await send('DELETE', `/api/admin/notes/${b.dataset.delnote}`); toast('Deleted'); reload(); } catch (err) { fail(err); }
   };
+  $('editLogin').onclick = () => loginDialog(r.user);
   $('aUp').onclick = () => uploadDialog(`/api/admin/staff/${id}/files`, { admin: true });
   wireCountersign(v, (b) => ({ docId: Number(b.dataset.csign), userId: id, title: r.signed.find((a) => a.doc_id === Number(b.dataset.csign)).title, name: r.user.name }));
   wireDeletes(v);
