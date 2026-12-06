@@ -258,16 +258,7 @@ VIEWS.schedule = { async render(v) {
         : scheduleList(r.events, { empty: `Nothing in PawPartner for ${mine ? 'you' : esc(r.name)} from last week through the next 12 weeks.` })}
       <p class="help">${r.source === 'grooming' ? 'Grooming shifts are set on the grooming schedule.' : 'Shifts are set in PawPartner.'}${mine ? ' Ask Tammie about changes.' : ''}</p></div>`;
     for (const b of v.querySelectorAll('[data-layout]')) b.onclick = () => { try { localStorage.setItem('hr_sched_layout', b.dataset.layout); } catch {} reload(); };
-    if (cal) {
-      $('calPrev').onclick = () => { calMonth = nextMonth(calMonth, -1); reload(); };
-      $('calNext').onclick = () => { calMonth = nextMonth(calMonth, 1); reload(); };
-      if ($('calToday')) $('calToday').onclick = () => { calMonth = me.today.slice(0, 7); reload(); };
-      for (const td of v.querySelectorAll('td[data-day]')) td.onclick = () => {
-        const day = td.dataset.day, list = r.events.filter((e) => e.start_date <= day && e.end_date >= day);
-        if (!list.length) return;
-        dialog({ title: fmtD(day), html: scheduleList(list, { weeks: false }), ok: 'Close', cancel: null });
-      };
-    }
+    if (cal && $('calPrev')) wireMonth(v, r.events, reload);
   } else {
     if (!schedWeek) schedWeek = mondayOf(me.today);
     const r = await api(`/api/admin/schedule?from=${schedWeek}&to=${addDays(schedWeek, 6)}`);
@@ -311,16 +302,44 @@ function ppScheduleCard(r) {
   const known = [...feed, ...groomers];
   const opt = (n) => `<option ${r.pawpartner_name === n ? 'selected' : ''}>${esc(n)}</option>`;
   const fromGroom = r.source === 'grooming';
+  const cal = schedLayout() === 'calendar' && (fromGroom || r.pawpartner);
   return `<div class="card"><div class="row"><h2>Schedule <span class="meta">(${fromGroom ? 'grooming schedule' : `PawPartner${r.pawpartner ? ': ' + esc(r.pawpartner) : ''}`})</span></h2><span class="spacer"></span>
+      ${fromGroom || r.pawpartner ? `<span class="seg"><button class="btn small ${cal ? '' : 'on'}" data-layout="list">List</button><button class="btn small ${cal ? 'on' : ''}" data-layout="calendar">Calendar</button></span>` : ''}
       ${r.grooming ? '<a class="btn small" href="https://schedules.motherpuppers.net/#grooming" target="_blank" rel="noopener">Open grooming schedule</a>' : ''}</div>
     <div class="row pp"><label class="meta" for="ppName">PawPartner name</label><select id="ppName"><option value="">${r.pawpartner_name ? 'Match by first name' : r.pawpartner ? `Automatic: ${esc(r.pawpartner)}` : 'Automatic: no match'}</option>
       ${feed.length ? `<optgroup label="In the PawPartner schedule">${feed.map(opt).join('')}</optgroup>` : ''}
       ${groomers.length ? `<optgroup label="Groomers in PawPartner">${groomers.map(opt).join('')}</optgroup>` : ''}
       ${r.pawpartner_name && !known.includes(r.pawpartner_name) ? `<optgroup label="Set by hand">${opt(r.pawpartner_name)}</optgroup>` : ''}
       <option value="__other">Other name…</option></select></div>
-    ${fromGroom ? scheduleList(r.schedule, { empty: 'No grooming shifts from 2 weeks ago to 10 weeks ahead.', notes: true })
-      : r.pawpartner ? scheduleList(r.schedule, { empty: 'Nothing in PawPartner from 2 weeks ago to 10 weeks ahead.', notes: true }) : '<p class="empty">No PawPartner name matches this login. Pick one above.</p>'}
+    <div id="ppSched" ${cal ? 'data-cal="1"' : ''}>${cal ? '<p class="meta">Loading…</p>' : fromGroom ? scheduleList(r.schedule, { empty: 'No grooming shifts from 2 weeks ago to 10 weeks ahead.', notes: true })
+      : r.pawpartner ? scheduleList(r.schedule, { empty: 'Nothing in PawPartner from 2 weeks ago to 10 weeks ahead.', notes: true }) : '<p class="empty">No PawPartner name matches this login. Pick one above.</p>'}</div>
     ${r.grooming ? `<p class="help">${fromGroom ? `Groomer: ${r.pawpartner ? `“${esc(r.pawpartner)}” isn’t in the PawPartner schedule yet, so` : 'no PawPartner name yet, so'} these shifts come from the grooming schedule. They switch to PawPartner automatically once that name shows up in PawPartner.` : 'Groomer: grooming appointments come from their PawPartner grooming calendar.'}</p>` : ''}</div>`;
+}
+
+// Staff page: the person's month calendar inside the Schedule card (#ppSched); the
+// month arrows redraw just the calendar.
+async function staffCalendar(userId) {
+  const box = $('ppSched');
+  if (!box || !box.dataset.cal) return;   // no PawPartner name / grooming schedule: nothing to show
+  if (!calMonth) calMonth = me.today.slice(0, 7);
+  const lastDay = addDays(`${nextMonth(calMonth, 1)}-01`, -1);
+  const from = mondayOf(`${calMonth}-01`), to = addDays(mondayOf(lastDay), 6);
+  let r;
+  try { r = await api(`/api/schedule?user=${userId}&from=${from}&to=${to}`); } catch (err) { return fail(err); }
+  if (!document.body.contains(box)) return;   // moved on to another page meanwhile
+  box.innerHTML = monthCalendar(r.events, from, to);
+  wireMonth(box, r.events, () => staffCalendar(userId));
+}
+// Month arrows + tap a day, for a box holding monthCalendar().
+function wireMonth(box, events, redraw) {
+  box.querySelector('#calPrev').onclick = () => { calMonth = nextMonth(calMonth, -1); redraw(); };
+  box.querySelector('#calNext').onclick = () => { calMonth = nextMonth(calMonth, 1); redraw(); };
+  const t = box.querySelector('#calToday');
+  if (t) t.onclick = () => { calMonth = me.today.slice(0, 7); redraw(); };
+  for (const td of box.querySelectorAll('td[data-day]')) td.onclick = () => {
+    const day = td.dataset.day, list = events.filter((e) => e.start_date <= day && e.end_date >= day);
+    if (list.length) dialog({ title: fmtD(day), html: scheduleList(list, { weeks: false }), ok: 'Close', cancel: null });
+  };
 }
 
 // Admin: who appears on the grooming schedule (schedules.motherpuppers.net → Grooming).
@@ -721,6 +740,8 @@ async function staffDetail(v, id) {
         ${a.admin_sign ? (a.admin_at ? `<div class="signed">✓ Signed for Mother Puppers ${fmtTs(a.admin_at)}</div>` : '<div class="unsigned">Waiting for a Mother Puppers signature</div>') : ''}</div>
         <div class="row">${a.admin_sign && !a.admin_at && id !== me.id ? `<button class="btn sm primary" data-csign="${a.doc_id}">Sign</button>` : ''}<a class="btn sm" href="${signedUrl(a.doc_id, id, a.version)}">⬇ ${a.admin_sign && !a.admin_at ? 'Employee-signed copy' : 'Download signed copy'}</a></div></li>`).join('')}</ul>` : '<p class="empty">Nothing signed yet.</p>'}</div>
     ${ppScheduleCard(r)}`;
+  for (const b of v.querySelectorAll('[data-layout]')) b.onclick = () => { try { localStorage.setItem('hr_sched_layout', b.dataset.layout); } catch {} reload(); };
+  if (schedLayout() === 'calendar') staffCalendar(id);
   $('ppName').onchange = async () => {
     let name = $('ppName').value;
     if (name === '__other') {
