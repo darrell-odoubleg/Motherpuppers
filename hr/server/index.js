@@ -568,12 +568,17 @@ app.post('/api/admin/documents', requireAdmin, takeFile, h((req, res) => {
       f.file, f.orig_name, f.size, fl.requires_ack, fl.initial_pages, fl.admin_sign, req.user.id, Date.now()).lastInsertRowid;
     addVersion(id, 1, f);
     writeAssign(id, assign);
-    db.prepare('UPDATE documents SET sign_statement = ? WHERE id = ?').run(str(req.body.sign_statement, 3000) || null, id);
+    db.prepare('UPDATE documents SET sign_statement = ? WHERE id = ?').run(statementFor(req.body), id);
     return id;
   })();
   log(req.user.id, 'document', `Added “${title}” for ${assignText(assign)}`);
   res.json({ ok: true, id });
 }));
+
+// Signature-page wording: what was typed, else the standard wording for anything in Contracts.
+const CONTRACT_STATEMENT = 'By signing below, both parties acknowledge that they have read, understood, and agree to all terms of this complete Grooming Services Contract, including Sections 1 through 10. Each party confirms they are signing the complete, unaltered Contract as presented and have initialed each page.';
+const isContracts = (category) => /^contracts?$/i.test(String(category || '').trim());
+const statementFor = (body) => str(body.sign_statement, 3000) || (isContracts(body.category) ? CONTRACT_STATEMENT : null);
 
 // Edit details; a new file makes a new version that everyone must sign again.
 app.put('/api/admin/documents/:id', requireAdmin, takeFile, h((req, res) => {
@@ -593,7 +598,7 @@ app.put('/api/admin/documents/:id', requireAdmin, takeFile, h((req, res) => {
     // The old file is kept (doc_versions): signatures on earlier versions still point at what was signed.
     if (version !== d.version) addVersion(d.id, version, file);
     writeAssign(d.id, assign);
-    db.prepare('UPDATE documents SET sign_statement = ? WHERE id = ?').run(str(req.body.sign_statement, 3000) || null, d.id);
+    db.prepare('UPDATE documents SET sign_statement = ? WHERE id = ?').run(statementFor(req.body), d.id);
   })();
   const after = assignText(assign);
   log(req.user.id, 'document', `Updated “${title}”${version !== d.version ? ` (new file, v${version})` : ''}${after !== before ? ` — now for ${after}` : ''}`);

@@ -551,7 +551,7 @@ async function editDoc(d) {
       <label class="check"><input type="checkbox" name="requires_ack" ${d && d.requires_ack ? 'checked' : ''}> They must read and sign this</label>
       <label class="check"><input type="checkbox" name="initial_pages" ${d && d.initial_pages ? 'checked' : ''}> They must initial every page</label>
       <label class="check"><input type="checkbox" name="admin_sign" ${d && d.admin_sign ? 'checked' : ''}> Mother Puppers signs too (an admin signs after the employee)</label>
-      <label>Signature page wording <span class="meta">(optional — printed at the top of the signature page and shown when signing)</span></label>
+      <label>Signature page wording <span class="meta">(printed at the top of the signature page and shown when signing; anything in Contracts gets the standard contract wording if left blank)</span></label>
       <textarea name="sign_statement" class="short" maxlength="3000">${esc(d ? d.sign_statement || '' : '')}</textarea>
       ${d ? `<label class="check"><input type="checkbox" name="archived" ${d.archived ? 'checked' : ''}> Archived (hidden from staff)</label>
         <p class="help" style="margin-top:12px"><button type="button" class="btn sm danger" id="delDoc">Delete this document</button> — also deletes every signature on it. Archive instead to keep the records.</p>` : ''}
@@ -578,6 +578,7 @@ async function editDoc(d) {
   };
   f.elements.category.addEventListener('change', fillStatement);
   f.elements.category.addEventListener('input', fillStatement);
+  fillStatement();
   if ($('delDoc')) $('delDoc').onclick = async () => {
     if (!confirm(`Delete “${d.title}” and every signature on it? This can’t be undone.`)) return;
     try { await send('DELETE', `/api/admin/documents/${d.id}`); $('dlg').close(); toast('Deleted'); reload(); } catch (err) { $('dlgErr').textContent = err.message; }
