@@ -989,8 +989,8 @@ function i9Form(p, r) {
     </div>
     <div class="two">
       <div><label>Date of birth</label><input type="date" name="dob" required value="${v('dob')}"></div>
-      <div><label>U.S. Social Security Number</label>
-        <input type="text" name="ssn" inputmode="numeric" maxlength="11" autocomplete="off" ${p && p.ssn_last4 ? `placeholder="On file: •••-••-${esc(p.ssn_last4)} (leave blank to keep)"` : 'required placeholder="123-45-6789"'}>
+      <div><label>U.S. Social Security Number ${r.everify ? '' : '<span class="meta">(optional)</span>'}</label>
+        <input type="text" name="ssn" inputmode="numeric" maxlength="11" autocomplete="off" ${p && p.ssn_last4 ? `placeholder="On file: •••-••-${esc(p.ssn_last4)} (leave blank to keep)"` : `${r.everify ? 'required ' : ''}placeholder="123-45-6789"`}>
         <input type="hidden" name="ssn_keep" value="${p && p.ssn_last4 ? '1' : ''}"></div>
       <div><label>Email <span class="meta">(optional)</span></label><input type="email" name="email" maxlength="120" autocapitalize="none" spellcheck="false" value="${p ? v('email') : esc(r.email || '')}"></div>
       <div><label>Telephone <span class="meta">(optional)</span></label><input type="tel" name="phone" maxlength="30" value="${v('phone')}"></div>
@@ -1090,7 +1090,12 @@ async function i9Admin() {
       <td>${l ? `<a class="btn sm" href="#i9/review-${l.id}">Details</a> <a class="btn sm" href="${i9Url(l.id)}" target="_blank" rel="noopener">Open</a> <a class="btn sm" href="${i9Url(l.id, true)}">⬇</a>` : ''}</td>
       <td><label class="check"><input type="checkbox" data-i9needed="${s.id}" ${s.not_needed ? '' : 'checked'}> Needs one here</label></td></tr>`;
   }).join('');
-  return `<div class="card"><h2>Everyone’s I-9 <span class="meta">(admins only)</span></h2>
+  const wait = a.staff.filter((s) => s.latest && !s.latest.s2_at);
+  const s2 = `<div class="card"><h2>Section 2 <span class="meta">— for the owners to fill out</span></h2>
+      <p class="help" style="margin-top:-6px">Once an employee signs Section 1, either owner opens it here, records the original documents they saw, and signs. Due within 3 business days of their first day. You can’t do your own; the other owner does it.</p>
+      ${wait.length ? `<ul class="list">${wait.map((s) => `<li class="doc"><span class="ic">📝</span><div class="grow"><b>${esc(s.name)}</b><div class="meta">Section 1 signed ${fmtTs(s.latest.s1_at)}</div></div>
+        <div class="row">${s.id === me.id ? '<span class="meta">Yours: the other owner signs in and fills this out</span>' : `<a class="btn sm primary" href="#i9/review-${s.latest.id}">Fill out Section 2</a>`}</div></li>`).join('')}</ul>` : '<p class="empty">Nobody is waiting. Employees show up here after they sign Section 1.</p>'}</div>`;
+  return `${s2}<div class="card"><h2>Everyone’s I-9 <span class="meta">(admins only)</span></h2>
       <p class="help" style="margin-top:-6px">Untick “Needs one here” for contractors, and for anyone whose paper I-9 is already on file (you can upload a scan to their staff page). Keep each I-9 for 3 years after the hire date or 1 year after they leave, whichever is later.</p>
       ${a.email_ready && a.staff.some((s) => !s.latest && !s.not_needed) ? '<button class="btn sm" type="button" id="remindI9">✉ Email a reminder to everyone who still needs one</button>' : ''}
       <div class="scroll"><table class="t"><tr><th>Name</th><th>I-9</th><th></th><th></th></tr>${rows}</table></div></div>
@@ -1098,7 +1103,7 @@ async function i9Admin() {
       <form class="f" id="i9Employer">
         <div class="two">${ef('name', 'Business name')}${ef('address', 'Street address')}</div>
         <div class="three">${ef('city', 'City')}${ef('state', 'State', 'maxlength="2"')}${ef('zip', 'ZIP code')}</div>
-        <label class="check"><input type="checkbox" name="everify" ${e.everify ? 'checked' : ''}> Mother Puppers uses E-Verify <span class="meta">(allows the DHS remote-inspection procedure)</span></label>
+        <label class="check"><input type="checkbox" name="everify" ${e.everify ? 'checked' : ''}> Mother Puppers uses E-Verify <span class="meta">(makes the SSN required and allows the DHS remote-inspection procedure)</span></label>
         <button class="btn small primary" type="submit" style="margin-top:10px">Save employer details</button>
       </form></details>`;
 }
@@ -1173,9 +1178,10 @@ async function i9Review(v, id) {
       ${r.everify ? '<label class="check"><input type="checkbox" name="alt"> I used the DHS alternative procedure (remote video inspection, E-Verify employers only)</label>' : ''}
       <div class="two">
         <div><label>Employee’s first day of employment</label><input type="date" name="first_day" required></div>
+        <div><label>Your last name, first name</label><input type="text" name="signer" maxlength="80" required placeholder="Last, First"></div>
         <div><label>Your title</label><input type="text" name="title" maxlength="60" required value="Owner"></div>
       </div>
-      <p class="help">Printed as “${esc(me.name)}, <i>title</i>” for ${esc((r.employer && r.employer.name) || 'the business')}${r.employer && r.employer.name ? '' : ' — fill in the employer details on the I-9 tab first'}.</p>
+      <p class="help">Your name and title are printed on the form for ${esc((r.employer && r.employer.name) || 'the business')}${r.employer && r.employer.name ? '' : ' — fill in the employer details on the I-9 tab first'}.</p>
       <h3>Sign</h3>
       <p class="statement">${esc(r.attest)}</p>
       <label>Type your full name as your signature</label>
@@ -1202,7 +1208,7 @@ async function i9Review(v, id) {
     const list = f.querySelector('input[name="list"]:checked').value;
     const body = {
       list, additional: f.elements.additional.value, alt: !!(f.elements.alt && f.elements.alt.checked),
-      first_day: f.elements.first_day.value, title: f.elements.title.value, typed_name: f.elements.typed_name.value, agree: f.elements.agree.checked,
+      first_day: f.elements.first_day.value, signer: f.elements.signer.value, title: f.elements.title.value, typed_name: f.elements.typed_name.value, agree: f.elements.agree.checked,
       ...(list === 'a' ? { a: ['a0', 'a1', 'a2'].map(doc) } : { b: doc('b'), c: doc('c') }),
     };
     const b = f.querySelector('button[type="submit"]'); b.disabled = true;

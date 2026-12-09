@@ -176,7 +176,7 @@ module.exports = function i9({ db, tz, getSetting, setSetting, fileDir }) {
       if (ssn.length !== 9) throw httpErr(400, 'Social Security Number: 9 digits');
       f.ssn = ssn;
     } else if (b.ssn_keep && previous && previous.ssn) f.ssn = previous.ssn;
-    else throw httpErr(400, 'Please fill in your Social Security Number');   // required at Darrell's request (federally it's voluntary without E-Verify)
+    else if (employer().everify) throw httpErr(400, 'Please fill in your Social Security Number (Mother Puppers uses E-Verify, so it’s required)');
     if (f.status === 3) {
       f.lpr_number = anum(b.lpr_number, 'USCIS or A-Number');
       if (!f.lpr_number) throw httpErr(400, 'Please enter your USCIS Number or A-Number (box 3)');
@@ -219,6 +219,7 @@ module.exports = function i9({ db, tz, getSetting, setSetting, fileDir }) {
     f.alt = b.alt === true;
     if (f.alt && !employer().everify) throw httpErr(400, 'The DHS alternative (remote) procedure is only for employers enrolled in E-Verify');
     f.first_day = isoDate(b.first_day, 'the first day of employment', true);
+    f.signer = text(b.signer, 80, 'your last and first name', true);
     f.title = text(b.title, 60, 'your title (for example Owner)', true);
     return f;
   }
@@ -287,7 +288,7 @@ module.exports = function i9({ db, tz, getSetting, setSetting, fileDir }) {
     const f = readS2(body);
     const typed = text(body.typed_name, 120, 'your full name as your signature', true);
     if (body.agree !== true) throw httpErr(400, 'Please tick the box to sign under penalty of perjury');
-    const nameTitle = `${admin.name}, ${f.title}`;
+    const nameTitle = `${f.signer}, ${f.title}`;
     const at = Date.now();
     db.prepare('UPDATE i9 SET s2 = ?, first_day = ?, s2_admin_id = ?, s2_name_title = ?, s2_typed = ?, s2_at = ?, s2_ip = ? WHERE id = ? AND s2_at IS NULL')
       .run(seal(f), f.first_day, admin.id, nameTitle, typed, at, ip || null, row.id);
