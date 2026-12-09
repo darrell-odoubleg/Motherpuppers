@@ -327,8 +327,7 @@ const docsToSign = (uid) => db.prepare(`
 
 // ---- "you have documents to sign" emails (2026-12-08) ----
 // Everything someone still has to sign: documents, plus their MW-4 if it's missing.
-const i9DocsMissing = (uid) => { if (!i9.enabled() || i9NotNeeded().has(uid)) return false; const l = i9.latest(uid); return !!l && !l.s2_at && !i9.docsOk(l.id); };
-const signTodo = (uid) => [...docsToSign(uid).map((d) => d.title), ...(mw4Missing(uid) ? ['Montana MW-4 (state tax withholding form)'] : []), ...(i9Missing(uid) ? ['Form I-9, Section 1 (employment eligibility)'] : []), ...(i9DocsMissing(uid) ? ['Form I-9: upload copies of your documents'] : [])];
+const signTodo = (uid) => [...docsToSign(uid).map((d) => d.title), ...(mw4Missing(uid) ? ['Montana MW-4 (state tax withholding form)'] : []), ...(i9Missing(uid) ? ['Form I-9, Section 1 (employment eligibility)'] : [])];
 // Who currently has a given document to sign.
 const needingDoc = (docId) => new Set(staffList().filter((s) => docsToSign(s.id).some((x) => x.id === docId)).map((s) => s.id));
 // Email each person their whole to-sign list. Never throws: the result says who got one.
@@ -360,7 +359,7 @@ app.post('/api/admin/remind', requireAdmin, h(async (req, res) => {
   let ids = [], why = 'reminder';
   if (b.doc_id) { ids = [...needingDoc(Number(b.doc_id))]; why = `reminder: ${(db.prepare('SELECT title FROM documents WHERE id = ?').get(Number(b.doc_id)) || {}).title || 'document'}`; }
   else if (b.mw4) { ids = staffList().filter((x) => mw4Missing(x.id)).map((x) => x.id); why = 'MW-4 reminder'; }
-  else if (b.i9) { ids = staffList().filter((x) => i9Missing(x.id) || i9DocsMissing(x.id)).map((x) => x.id); why = 'I-9 reminder'; }
+  else if (b.i9) { ids = staffList().filter((x) => i9Missing(x.id)).map((x) => x.id); why = 'I-9 reminder'; }
   else if (Array.isArray(b.user_ids)) ids = b.user_ids.map(Number);
   if (!notify.staffReady()) throw httpErr(503, 'Staff email isn’t set up yet (Mother Puppers Microsoft 365 sign-in needed)');
   res.json(await remind(ids, req.user.id, why));
@@ -375,7 +374,7 @@ app.get('/api/home', requireUser, (req, res) => {
     my_source: scheduleSource(req.user.id),
     mw4_missing: mw4Missing(req.user.id),
     i9_missing: i9Missing(req.user.id),
-    i9_docs_missing: i9DocsMissing(req.user.id),
+    i9_docs: (() => { const l = i9.enabled() && !i9NotNeeded().has(req.user.id) && i9.latest(req.user.id); return !!l && !l.s2_at; })(),   // Section 1 signed, Section 2 not done
   };
   if (req.user.is_admin) {
     out.admin = {
@@ -729,7 +728,6 @@ app.get('/api/admin/staff', requireAdmin, (req, res) => {
       unsigned: docsToSign(s.id).length,
       mw4_missing: s.active && s.apps.includes('hr') && mw4Missing(s.id),
       i9_missing: s.active && s.apps.includes('hr') && i9Missing(s.id),
-      i9_docs_missing: s.active && s.apps.includes('hr') && i9DocsMissing(s.id),
       i9_section2: s.active && i9.enabled() && (() => { const l = i9.latest(s.id); return !!(l && !l.s2_at); })(),
       pawpartner: personFor(s.id),
       grooming: isGroomer(s.id),
@@ -1059,8 +1057,6 @@ app.get('/api/i9', requireUser, h((req, res) => {
     new_requested: i9.allowNew().has(req.user.id),
     attest: i9.S1_ATTEST, email: emailOf(req.user.id),
     mine: i9.rows(req.user.id).map(i9.summary), prefill: i9.enabled() ? i9.prefill(req.user.id, fallback) : null,
-    docs_ok: (() => { const l = i9.enabled() && i9.latest(req.user.id); return !l || !!l.s2_at || i9.docsOk(l.id); })(),
-    my_files: (() => { const l = i9.enabled() && i9.latest(req.user.id); return l && !l.s2_at ? myI9Files(l, req.user.id) : []; })(),
   });
 }));
 app.post('/api/i9', requireUser, h((req, res) => {
@@ -1069,31 +1065,6 @@ app.post('/api/i9', requireUser, h((req, res) => {
   notify.notifyI9({ name: req.user.name, userId: req.user.id, signedAt: r.s1_at, tz: TZ, replaced: r.replaced })
     .catch((err) => { console.error('I-9 email failed:', err.message); log(req.user.id, 'i9', `Email to Tammie about this I-9 failed: ${err.message}`.slice(0, 300)); });
   res.json({ ok: true, ...r });
-}));
-// Employees upload copies of the documents they chose, after signing Section 1 and until Section 2 is done.
-// They can see the list and delete their own uploads, but never open them: only the owners can.
-const myI9Files = (row, uid) => i9.files(row.id).filter((f) => f.uploaded_by === uid).map((f) => ({ id: f.id, label: f.label, list: f.list, mime: f.mime, size: f.size, at: f.at }));
-const myOpenI9 = (req, id) => {
-  const row = i9.byId(id);
-  if (!row || row.user_id !== req.user.id) throw httpErr(404, 'Not found');
-  const cur = i9.latest(req.user.id);
-  if (row.s2_at || !cur || cur.id !== row.id) throw httpErr(400, 'Mother Puppers has already checked your documents for this I-9. If something changed, tell Darrell or Tammie.');
-  return row;
-};
-app.post('/api/i9/:id/files', requireUser, takeFile, h(async (req, res) => {
-  const row = myOpenI9(req, Number(req.params.id));
-  if (myI9Files(row, req.user.id).length >= 12) throw httpErr(400, 'That’s plenty of uploads. Delete one you don’t need first.');
-  const r = await i9.addFile(row, req.user, req.file, { label: (req.body || {}).label, list: (req.body || {}).list });
-  log(req.user.id, 'i9', 'Uploaded a document copy for their I-9');
-  res.json({ ok: true, ...r, files: myI9Files(row, req.user.id) });
-}));
-app.delete('/api/i9/files/:fid', requireUser, h((req, res) => {
-  const f = i9.fileById(Number(req.params.fid));
-  if (!f || f.uploaded_by !== req.user.id) throw httpErr(404, 'Not found');
-  const row = myOpenI9(req, f.i9_id);
-  i9.deleteFile(f);
-  log(req.user.id, 'i9', `Deleted their uploaded I-9 document copy “${f.label}”`);
-  res.json({ ok: true, files: myI9Files(row, req.user.id) });
 }));
 app.get('/api/i9/:id/pdf', requireUser, h(async (req, res) => {
   const row = i9.byId(Number(req.params.id));
@@ -1112,7 +1083,7 @@ app.get('/api/admin/i9', requireAdmin, (req, res) => {
   const skip = i9NotNeeded();
   res.json({
     enabled: i9.enabled(), form_version: i9.FORM_VERSION, employer: i9.employer(), email_ready: notify.staffReady(),
-    staff: staffList().map((s) => ({ id: s.id, name: s.name, color: s.color, email: emailOf(s.id), not_needed: skip.has(s.id), latest: i9.summary(i9.latest(s.id)), docs_missing: i9DocsMissing(s.id) })),
+    staff: staffList().map((s) => ({ id: s.id, name: s.name, color: s.color, email: emailOf(s.id), not_needed: skip.has(s.id), latest: i9.summary(i9.latest(s.id)) })),
   });
 });
 // Section 1 for an owner to complete Section 2 (SSN left out). Each open is logged.
