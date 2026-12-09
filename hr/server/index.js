@@ -19,6 +19,7 @@ const mpauth = require('../../shared/mpauth');
 const pawpartner = require('./pawpartner');
 const signedCopies = require('./signed');
 const mw4Forms = require('./mw4');
+const notify = require('./notify');
 
 const PORT = Number(process.env.PORT) || 5300;
 const TZ = process.env.TZ_NAME || 'America/Denver';
@@ -916,8 +917,12 @@ app.get('/api/mw4', requireUser, h((req, res) => {
   });
 }));
 app.post('/api/mw4', requireUser, h((req, res) => {
+  const replaced = !!mw4.latest(req.user.id);
   const r = mw4.submit(req.user.id, req.body || {}, req.ip);
   log(req.user.id, 'mw4', 'Signed a Montana MW-4 (state withholding)');
+  // Tell Tammie (NOTIFY_TO); a failed email never stops the signing.
+  notify.notifyMw4({ name: req.user.name, userId: req.user.id, signedAt: r.signed_at, tz: TZ, replaced })
+    .catch((err) => { console.error('MW-4 email failed:', err.message); log(req.user.id, 'mw4', `Email to Tammie about this MW-4 failed: ${err.message}`.slice(0, 300)); });
   res.json({ ok: true, ...r });
 }));
 app.get('/api/mw4/:id/pdf', requireUser, h(async (req, res) => {
