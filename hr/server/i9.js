@@ -176,7 +176,7 @@ module.exports = function i9({ db, tz, getSetting, setSetting, fileDir }) {
       if (ssn.length !== 9) throw httpErr(400, 'Social Security Number: 9 digits');
       f.ssn = ssn;
     } else if (b.ssn_keep && previous && previous.ssn) f.ssn = previous.ssn;
-    else if (employer().everify) throw httpErr(400, 'Please fill in your Social Security Number (Mother Puppers uses E-Verify, so it’s required)');
+    else throw httpErr(400, 'Please fill in your Social Security Number');   // required at Darrell's request (federally it's voluntary without E-Verify)
     if (f.status === 3) {
       f.lpr_number = anum(b.lpr_number, 'USCIS or A-Number');
       if (!f.lpr_number) throw httpErr(400, 'Please enter your USCIS Number or A-Number (box 3)');

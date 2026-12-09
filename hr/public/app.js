@@ -902,7 +902,7 @@ VIEWS.mw4 = { async render(v, arg) {
   const r = await api('/api/mw4');
   const filling = arg === 'new' || (!me.is_admin && !r.mine.length && !r.not_needed);
   let html = '';
-  if (!r.enabled) html = '<div class="card"><p class="err">MW-4 forms aren’t set up yet. Please tell Darrell or Tammie.</p></div>';
+  if (!r.enabled) html = '<div class="card"><p class="err">MW-4 forms aren’t set up yet. Please tell Tammie.</p></div>';
   else if (filling) {
     html = `<div class="card"><h2>Montana MW-4 <span class="meta">— Employee’s Withholding and Exemption Certificate</span></h2>
       <p class="help">This tells Mother Puppers how much Montana income tax to take out of your pay. It fills in the state’s official ${esc(r.form_version)} form, which you can download once you sign. Questions? See the <a href="${MW4_INFO}" target="_blank" rel="noopener">Department of Revenue’s instructions</a>. Your Social Security Number is stored encrypted and only owners can open your form.</p>
@@ -989,8 +989,8 @@ function i9Form(p, r) {
     </div>
     <div class="two">
       <div><label>Date of birth</label><input type="date" name="dob" required value="${v('dob')}"></div>
-      <div><label>U.S. Social Security Number ${r.everify ? '' : '<span class="meta">(optional)</span>'}</label>
-        <input type="text" name="ssn" inputmode="numeric" maxlength="11" autocomplete="off" ${p && p.ssn_last4 ? `placeholder="On file: •••-••-${esc(p.ssn_last4)} (leave blank to keep)"` : `${r.everify ? 'required ' : ''}placeholder="123-45-6789"`}>
+      <div><label>U.S. Social Security Number</label>
+        <input type="text" name="ssn" inputmode="numeric" maxlength="11" autocomplete="off" ${p && p.ssn_last4 ? `placeholder="On file: •••-••-${esc(p.ssn_last4)} (leave blank to keep)"` : 'required placeholder="123-45-6789"'}>
         <input type="hidden" name="ssn_keep" value="${p && p.ssn_last4 ? '1' : ''}"></div>
       <div><label>Email <span class="meta">(optional)</span></label><input type="email" name="email" maxlength="120" autocapitalize="none" spellcheck="false" value="${p ? v('email') : esc(r.email || '')}"></div>
       <div><label>Telephone <span class="meta">(optional)</span></label><input type="tel" name="phone" maxlength="30" value="${v('phone')}"></div>
@@ -1098,7 +1098,7 @@ async function i9Admin() {
       <form class="f" id="i9Employer">
         <div class="two">${ef('name', 'Business name')}${ef('address', 'Street address')}</div>
         <div class="three">${ef('city', 'City')}${ef('state', 'State', 'maxlength="2"')}${ef('zip', 'ZIP code')}</div>
-        <label class="check"><input type="checkbox" name="everify" ${e.everify ? 'checked' : ''}> Mother Puppers uses E-Verify <span class="meta">(makes the SSN required and allows the DHS remote-inspection procedure)</span></label>
+        <label class="check"><input type="checkbox" name="everify" ${e.everify ? 'checked' : ''}> Mother Puppers uses E-Verify <span class="meta">(allows the DHS remote-inspection procedure)</span></label>
         <button class="btn small primary" type="submit" style="margin-top:10px">Save employer details</button>
       </form></details>`;
 }
