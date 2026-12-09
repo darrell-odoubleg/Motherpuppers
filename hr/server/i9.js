@@ -251,7 +251,7 @@ module.exports = function i9({ db, tz, getSetting, setSetting, fileDir }) {
     need();
     const prev = latest(uid);
     const fresh = prev && prev.s2_at && allowNew().has(uid);
-    if (prev && prev.s2_at && !fresh) throw httpErr(409, 'Your I-9 is complete. If something has changed (like your name), please tell Darrell or Tammie.');
+    if (prev && prev.s2_at && !fresh) throw httpErr(409, 'Your I-9 is complete. If something has changed (like your name), please tell Tammie.');
     const f = readS1(body, prev ? open(prev.s1) : null);
     const typed = text(body.typed_name, 120, 'your full name as your signature', true);
     if (body.agree !== true) throw httpErr(400, 'Please tick the box to sign under penalty of perjury');

@@ -142,7 +142,7 @@ VIEWS.home = { async render(v) {
   for (const f of h.my_expiring) alerts.push(`<div class="alert warn">Your <b>${esc(f.title)}</b> ${f.expires < me.today ? 'expired' : 'expires'} ${fmtD(f.expires)}. Upload the new one on <a href="#myinfo">My info</a>.</div>`);
   if (!me.email) alerts.push('<div class="alert">Add your email on <a href="#myinfo">My files</a> so we can let you know when there’s something to sign.</div>');
   if (h.mw4_missing) alerts.push('<div class="alert warn">Please fill out and sign your <a href="#mw4">Montana MW-4</a> (state tax withholding form).</div>');
-  if (h.i9_docs) alerts.push('<div class="alert warn">For your <a href="#i9">Form I-9</a>: please get a <b>copy of your documents to Tammie</b>, and bring the originals for Tammie or Darrell to see, within 3 business days of your first day.</div>');
+  if (h.i9_docs) alerts.push('<div class="alert warn">For your <a href="#i9">Form I-9</a>: please get a <b>copy of your documents to Tammie</b>, and bring the originals for Tammie to see, within 3 business days of your first day.</div>');
   if (h.i9_missing) alerts.push('<div class="alert warn">Please fill out and sign <a href="#i9">Section 1 of your Form I-9</a> (employment eligibility) by your first day of work.</div>');
   if (h.admin) {
     for (const a of h.admin.countersign) alerts.push(`<div class="alert warn">${a.mine ? `Your <b>${esc(a.title)}</b> is waiting for the other owner to sign for Mother Puppers.`
@@ -1022,8 +1022,8 @@ function i9Form(p, r) {
     <label>Type your full name as your signature</label>
     <input type="text" name="typed_name" maxlength="120" required autocomplete="off">
     <label class="check"><input type="checkbox" name="agree" required> I agree that typing my name is my electronic signature on this Form I-9.</label>
-    <p class="help">After you sign, <b>get a copy of your document(s) to Tammie</b>, and bring the originals for Tammie or Darrell to see, within 3 business days of your first day.</p>
-    <p class="help">If someone helped you fill this in or translated it for you, tell Darrell or Tammie: that person has to sign a preparer/translator page too.</p>
+    <p class="help">After you sign, <b>get a copy of your document(s) to Tammie</b>, and bring the originals for Tammie to see, within 3 business days of your first day.</p>
+    <p class="help">If someone helped you fill this in or translated it for you, tell Tammie: that person has to sign a preparer/translator page too.</p>
     <div class="err" id="i9Err"></div>
     <div class="row end"><button class="btn" type="button" id="i9Cancel">Cancel</button><button class="btn primary" type="submit">Sign and send to Mother Puppers</button></div>
   </form>`;
@@ -1060,15 +1060,15 @@ VIEWS.i9 = { async render(v, arg) {
   const canFill = !latest || !latest.s2_at || r.new_requested;
   const filling = canFill && (arg === 'new' || (!me.is_admin && (!latest || r.new_requested) && !r.not_needed));
   let html = '';
-  if (!r.enabled) html = '<div class="card"><p class="err">I-9 forms aren’t set up yet. Please tell Darrell or Tammie.</p></div>';
+  if (!r.enabled) html = '<div class="card"><p class="err">I-9 forms aren’t set up yet. Please tell Tammie.</p></div>';
   else if (filling) {
     html = `<div class="card"><h2>Form I-9 <span class="meta">— Employment Eligibility Verification, Section 1</span></h2>
-      <p class="help">Every new employee fills this in to show they can work in the U.S. Fill in Section 1 by your first day of work. Then, within 3 business days of starting, bring Darrell or Tammie the <b>original</b> document(s) you choose from the <a href="${I9_INFO}" target="_blank" rel="noopener">lists of acceptable documents</a>: one from List A (like a U.S. passport), <b>or</b> one from List B (like a driver’s license) plus one from List C (like a Social Security card). It fills in the official ${esc(r.form_version)}. What you enter is stored encrypted and only the owners can open it.</p>
+      <p class="help">Every new employee fills this in to show they can work in the U.S. Fill in Section 1 by your first day of work. Then, within 3 business days of starting, bring Tammie the <b>original</b> document(s) you choose from the <a href="${I9_INFO}" target="_blank" rel="noopener">lists of acceptable documents</a>: one from List A (like a U.S. passport), <b>or</b> one from List B (like a driver’s license) plus one from List C (like a Social Security card). It fills in the official ${esc(r.form_version)}. What you enter is stored encrypted and only the owners can open it.</p>
       <div class="alert warn"><b>Please also get a copy of your document(s) to Tammie.</b></div>
       ${i9Form(r.prefill, r)}</div>`;
   } else {
     html = `<div class="card"><div class="row"><h2>My Form I-9</h2><span class="spacer"></span>${canFill ? `<a class="btn small primary" href="#i9/new">${latest && !latest.s2_at ? 'Fix my Section 1' : 'Fill out Section 1'}</a>` : ''}</div>
-      ${latest && !latest.s2_at ? '<div class="alert warn"><b>Next: get a copy of your document(s) to Tammie</b>, and bring the originals for Tammie or Darrell to see, within 3 business days of your first day.</div>' : ''}
+      ${latest && !latest.s2_at ? '<div class="alert warn"><b>Next: get a copy of your document(s) to Tammie</b>, and bring the originals for Tammie to see, within 3 business days of your first day.</div>' : ''}
       ${i9List(r.mine, { empty: r.not_needed ? 'Mother Puppers doesn’t need an I-9 from you here.' : 'Not filled out yet.' })}</div>`;
   }
   if (me.is_admin && !filling) html += await i9Admin();
