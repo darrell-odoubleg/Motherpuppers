@@ -174,10 +174,12 @@ const mw4 = mw4Forms({ db, tz: TZ, getSetting, setSetting });
 const mw4NotNeeded = () => { try { return new Set(JSON.parse(getSetting('mw4_not_needed') || '[]')); } catch { return new Set(); } };
 const mw4Missing = (uid) => mw4.enabled() && !mw4NotNeeded().has(uid) && !mw4.latest(uid);
 
-const i9 = i9Forms({ db, tz: TZ, getSetting, setSetting });
+const i9 = i9Forms({ db, tz: TZ, getSetting, setSetting, fileDir: FILE_DIR });
 // Staff an admin marked as not needing an I-9 here (contractors, or a paper I-9 already on file).
 const i9NotNeeded = () => { try { return new Set(JSON.parse(getSetting('i9_not_needed') || '[]')); } catch { return new Set(); } };
-const i9Missing = (uid) => i9.enabled() && !i9NotNeeded().has(uid) && !i9.latest(uid);
+// Missing = none yet, or an owner asked for a brand-new one (rehired 3+ years later) that isn't in yet.
+const i9Missing = (uid) => { if (!i9.enabled() || i9NotNeeded().has(uid)) return false; const l = i9.latest(uid); return !l || (!!l.s2_at && i9.allowNew().has(uid)); };
+const loginMap = () => Object.fromEntries(users.prepare('SELECT id, username FROM users').all().map((u) => [u.id, u.username]));
 const loginOf = (id) => (users.prepare('SELECT username FROM users WHERE id = ?').get(id) || {}).username || '';
 
 const log = (uid, action, detail) => db.prepare('INSERT INTO activity (user_id, action, detail, at) VALUES (?, ?, ?, ?)').run(uid, action, detail || null, Date.now());
@@ -387,7 +389,7 @@ app.get('/api/home', requireUser, (req, res) => {
         .map((a) => ({ ...a, name: userName(a.user_id), mine: a.user_id === req.user.id })),
       i9_section2: i9.enabled() ? i9.pendingS2().map((r) => ({ id: r.id, user_id: r.user_id, name: userName(r.user_id), s1_at: r.s1_at, mine: r.user_id === req.user.id })) : [],
       i9_auth_ending: i9.enabled() ? i9.authEnding(addDays(t, 90)).filter((r) => staffList().some((x) => x.id === r.user_id))
-        .map((r) => ({ user_id: r.user_id, name: userName(r.user_id), auth_exp: r.auth_exp })) : [],
+        .map((r) => ({ id: r.id, user_id: r.user_id, name: userName(r.user_id), auth_exp: r.auth_exp })) : [],
     };
   }
   res.json(out);
@@ -1051,13 +1053,14 @@ app.get('/api/i9', requireUser, h((req, res) => {
   }
   res.json({
     enabled: i9.enabled(), form_version: i9.FORM_VERSION, not_needed: i9NotNeeded().has(req.user.id), everify: !!e.everify,
+    new_requested: i9.allowNew().has(req.user.id),
     attest: i9.S1_ATTEST, email: emailOf(req.user.id),
     mine: i9.rows(req.user.id).map(i9.summary), prefill: i9.enabled() ? i9.prefill(req.user.id, fallback) : null,
   });
 }));
 app.post('/api/i9', requireUser, h((req, res) => {
   const r = i9.submitS1(req.user.id, req.body || {}, req.ip);
-  log(req.user.id, 'i9', `Signed Section 1 of Form I-9${r.replaced ? ' (replacing their unfinished one)' : ''}`);
+  log(req.user.id, 'i9', `Signed Section 1 of ${r.fresh ? 'a new ' : ''}Form I-9${r.replaced ? ' (replacing their unfinished one)' : ''}`);
   notify.notifyI9({ name: req.user.name, userId: req.user.id, signedAt: r.s1_at, tz: TZ, replaced: r.replaced })
     .catch((err) => { console.error('I-9 email failed:', err.message); log(req.user.id, 'i9', `Email to Tammie about this I-9 failed: ${err.message}`.slice(0, 300)); });
   res.json({ ok: true, ...r });
@@ -1065,8 +1068,10 @@ app.post('/api/i9', requireUser, h((req, res) => {
 app.get('/api/i9/:id/pdf', requireUser, h(async (req, res) => {
   const row = i9.byId(Number(req.params.id));
   if (!row || (row.user_id !== req.user.id && !req.user.is_admin)) throw httpErr(404, 'Not found');
-  const buf = await i9.pdf(row, { employeeLogin: loginOf(row.user_id), adminLogin: row.s2_admin_id ? loginOf(row.s2_admin_id) : '' });
-  if (row.user_id !== req.user.id) log(req.user.id, 'i9', `Opened ${userName(row.user_id)}'s I-9`);
+  // Owners can add the document copies (?copies=1); employees never get them.
+  const copies = req.user.is_admin && !!req.query.copies;
+  const buf = await i9.pdf(row, { employeeLogin: loginOf(row.user_id), adminLogin: row.s2_admin_id ? loginOf(row.s2_admin_id) : '', logins: loginMap(), copies });
+  if (row.user_id !== req.user.id) log(req.user.id, 'i9', `Opened ${userName(row.user_id)}'s I-9${copies ? ' with document copies' : ''}`);
   const d = new Date(row.s1_at).toLocaleDateString('en-CA', { timeZone: TZ });
   const name = `I-9 ${userName(row.user_id)} ${d}.pdf`.replace(/[^\w .-]/g, '');
   res.set('Content-Type', 'application/pdf');
@@ -1087,7 +1092,54 @@ app.get('/api/admin/i9/:id', requireAdmin, h((req, res) => {
   log(req.user.id, 'i9', `Opened ${userName(row.user_id)}'s I-9 Section 1`);
   const cur = i9.latest(row.user_id);
   res.json({ ...i9.forReview(row), name: userName(row.user_id), mine: row.user_id === req.user.id, current: !!cur && cur.id === row.id,
-    s2_by: row.s2_admin_id ? userName(row.s2_admin_id) : null, everify: !!i9.employer().everify, attest: i9.S2_ATTEST, employer: i9.employer() });
+    s2_by: row.s2_admin_id ? userName(row.s2_admin_id) : null, everify: !!i9.employer().everify, attest: i9.S2_ATTEST, sb_attest: i9.SB_ATTEST, employer: i9.employer(),
+    auth_exp_now: row.auth_exp, new_requested: i9.allowNew().has(row.user_id),
+    supps: i9.supps(row.id).map(i9.suppView), files: i9.files(row.id).map((f) => ({ ...f, by: userName(f.uploaded_by) })) });
+}));
+// Supplement B: reverification, rehire (within 3 years) or a new name.
+app.post('/api/admin/i9/:id/supplement', requireAdmin, h((req, res) => {
+  const row = i9.byId(Number(req.params.id));
+  if (!row) throw httpErr(404, 'Not found');
+  const r = i9.addSupp(row, req.user, req.body || {}, req.ip);
+  log(req.user.id, 'i9', `Signed Supplement B (reverification/rehire) on ${userName(row.user_id)}'s I-9`);
+  res.json({ ok: true, ...r });
+}));
+// Ask someone for a brand-new I-9 (or take the request back).
+app.put('/api/admin/i9/new/:id', requireAdmin, h((req, res) => {
+  const id = staffId(req, res); if (id == null) return;
+  const on = !!(req.body && req.body.on);
+  const l = i9.latest(id);
+  if (on && !(l && l.s2_at)) throw httpErr(409, 'Their current I-9 isn’t finished yet: they can already correct Section 1');
+  i9.setAllowNew(id, on);
+  log(req.user.id, 'i9', `${on ? 'Asked' : 'Stopped asking'} ${userName(id)} ${on ? 'for' : 'about'} a new I-9`);
+  res.json({ ok: true });
+}));
+// Copies of the documents the employee presented.
+app.post('/api/admin/i9/:id/files', requireAdmin, takeFile, h(async (req, res) => {
+  const row = i9.byId(Number(req.params.id));
+  if (!row) throw httpErr(404, 'Not found');
+  const r = await i9.addFile(row, req.user, req.file, req.body || {});
+  log(req.user.id, 'i9', `Added a document copy to ${userName(row.user_id)}'s I-9`);
+  res.json({ ok: true, ...r });
+}));
+app.get('/api/admin/i9/files/:fid', requireAdmin, h((req, res) => {
+  const f = i9.fileById(Number(req.params.fid));
+  if (!f) throw httpErr(404, 'Not found');
+  const row = i9.byId(f.i9_id);
+  const buf = i9.readFile(f);
+  log(req.user.id, 'i9', `Opened a document copy on ${row ? userName(row.user_id) : 'an'}'s I-9`);
+  const ext = f.mime === 'application/pdf' ? 'pdf' : 'jpg';
+  res.set('Content-Type', f.mime);
+  res.set('Content-Disposition', `${req.query.dl ? 'attachment' : 'inline'}; filename="${`I-9 copy ${f.label}`.replace(/[^\w .-]/g, '').slice(0, 80)}.${ext}"`);
+  res.send(buf);
+}));
+app.delete('/api/admin/i9/files/:fid', requireAdmin, h((req, res) => {
+  const f = i9.fileById(Number(req.params.fid));
+  if (!f) throw httpErr(404, 'Not found');
+  const row = i9.byId(f.i9_id);
+  i9.deleteFile(f);
+  log(req.user.id, 'i9', `Deleted the document copy “${f.label}” from ${row ? userName(row.user_id) : 'an'}'s I-9`);
+  res.json({ ok: true });
 }));
 app.post('/api/admin/i9/:id/section2', requireAdmin, h((req, res) => {
   const row = i9.byId(Number(req.params.id));

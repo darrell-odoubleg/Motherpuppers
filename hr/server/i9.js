@@ -16,6 +16,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { PDFDocument, PDFName, StandardFonts, rgb } = require('pdf-lib');
+const sharp = require('sharp');
 
 const FORM_FILE = path.join(__dirname, '..', 'assets', 'i9-2025-01-20.pdf');
 const FORM_VERSION = 'Form I-9 Edition 01/20/25';
@@ -26,12 +27,15 @@ const STATUS = {
   4: 'An alien authorized to work',
 };
 const S1_ATTEST = 'I am aware that federal law provides for imprisonment and/or fines for false statements, or the use of false documents, in connection with the completion of this form. I attest, under penalty of perjury, that this information, including my selection of the box attesting to my citizenship or immigration status, is true and correct.';
+const SB_ATTEST = 'I attest, under penalty of perjury, that to the best of my knowledge, this employee is authorized to work in the United States, and if the employee presented documentation, the documentation I examined appears to be genuine and to relate to the individual who presented it.';
 const S2_ATTEST = 'I attest, under penalty of perjury, that (1) I have examined the documentation presented by the above-named employee, (2) the above-listed documentation appears to be genuine and to relate to the employee named, and (3) to the best of my knowledge, the employee is authorized to work in the United States.';
 const EMPLOYER_KEYS = ['name', 'address', 'city', 'state', 'zip'];
 
 const httpErr = (status, message) => Object.assign(new Error(message), { status });
 
-module.exports = function i9({ db, tz, getSetting, setSetting }) {
+module.exports = function i9({ db, tz, getSetting, setSetting, fileDir }) {
+  const COPY_DIR = path.join(fileDir, 'i9');
+  fs.mkdirSync(COPY_DIR, { recursive: true, mode: 0o700 });
   const keyHex = process.env.MW4_KEY || '';
   const key = /^[0-9a-f]{64}$/i.test(keyHex) ? Buffer.from(keyHex, 'hex') : null;
   if (!key) console.error('MW4_KEY missing or not 64 hex characters: I-9 forms are turned off');
@@ -56,6 +60,36 @@ module.exports = function i9({ db, tz, getSetting, setSetting }) {
     s2_ip TEXT
   )`);
   db.exec('CREATE INDEX IF NOT EXISTS i9_user ON i9 (user_id, s1_at)');
+  // Supplement B (reverification, rehire, name change), added 2026-12-09: one row per entry.
+  db.exec(`CREATE TABLE IF NOT EXISTS i9_supp (
+    id INTEGER PRIMARY KEY,
+    i9_id INTEGER NOT NULL,
+    data TEXT NOT NULL,            -- encrypted: rehire_date, new name, document, additional, alt
+    rehire_date TEXT,
+    reverified INTEGER NOT NULL DEFAULT 0,
+    admin_id INTEGER NOT NULL,
+    admin_name TEXT NOT NULL,
+    typed TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    ip TEXT
+  )`);
+  // Copies of the documents the employee showed (optional; if kept, keep them for everyone).
+  // The files are encrypted on disk with the same key (iv + tag + ciphertext).
+  db.exec(`CREATE TABLE IF NOT EXISTS i9_files (
+    id INTEGER PRIMARY KEY,
+    i9_id INTEGER NOT NULL,
+    supp_id INTEGER,
+    label TEXT NOT NULL,
+    orig_name TEXT,
+    mime TEXT NOT NULL,            -- image/jpeg or application/pdf (pictures are converted to JPEG)
+    size INTEGER NOT NULL,
+    stored TEXT NOT NULL,
+    uploaded_by INTEGER NOT NULL,
+    at INTEGER NOT NULL
+  )`);
+  // An owner can let someone fill out a brand-new I-9 (rehired more than 3 years later, or a fresh form): user ids.
+  const allowNew = () => { try { return new Set(JSON.parse(getSetting('i9_allow_new') || '[]')); } catch { return new Set(); } };
+  const setAllowNew = (uid, on) => { const a = allowNew(); if (on) a.add(uid); else a.delete(uid); setSetting('i9_allow_new', JSON.stringify([...a])); };
 
   const need = () => { if (!key) throw httpErr(503, 'I-9 forms are not set up yet (missing key)'); };
   const seal = (obj) => {
@@ -195,7 +229,7 @@ module.exports = function i9({ db, tz, getSetting, setSetting }) {
   const latest = (uid) => db.prepare('SELECT * FROM i9 WHERE user_id = ? ORDER BY s1_at DESC LIMIT 1').get(uid) || null;
   const byId = (id) => db.prepare('SELECT * FROM i9 WHERE id = ?').get(id) || null;
   const summary = (r) => r && ({
-    id: r.id, ssn_last4: r.ssn_last4, status: r.status, status_text: STATUS[r.status], auth_exp: r.auth_exp, s1_typed: r.s1_typed, s1_at: r.s1_at,
+    id: r.id, user_id: r.user_id, ssn_last4: r.ssn_last4, status: r.status, status_text: STATUS[r.status], auth_exp: r.auth_exp, s1_typed: r.s1_typed, s1_at: r.s1_at,
     first_day: r.first_day, s2_at: r.s2_at, s2_typed: r.s2_typed, s2_admin_id: r.s2_admin_id, form_version: r.form_version,
   });
   // Section 1 waiting for an owner.
@@ -216,18 +250,24 @@ module.exports = function i9({ db, tz, getSetting, setSetting }) {
   function submitS1(uid, body, ip) {
     need();
     const prev = latest(uid);
-    if (prev && prev.s2_at) throw httpErr(409, 'Your I-9 is complete. If something has changed (like your name), please tell Darrell or Tammie.');
+    const fresh = prev && prev.s2_at && allowNew().has(uid);
+    if (prev && prev.s2_at && !fresh) throw httpErr(409, 'Your I-9 is complete. If something has changed (like your name), please tell Darrell or Tammie.');
     const f = readS1(body, prev ? open(prev.s1) : null);
     const typed = text(body.typed_name, 120, 'your full name as your signature', true);
     if (body.agree !== true) throw httpErr(400, 'Please tick the box to sign under penalty of perjury');
     const at = Date.now();
     // An unfinished one (no Section 2 yet) is replaced, not kept.
     const tx = db.transaction(() => {
-      if (prev) db.prepare('DELETE FROM i9 WHERE id = ? AND s2_at IS NULL').run(prev.id);
-      return db.prepare('INSERT INTO i9 (user_id, form_version, s1, ssn_last4, status, auth_exp, s1_typed, s1_at, s1_ip) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      if (prev && !prev.s2_at) db.prepare('DELETE FROM i9 WHERE id = ? AND s2_at IS NULL').run(prev.id);
+      const newId = db.prepare('INSERT INTO i9 (user_id, form_version, s1, ssn_last4, status, auth_exp, s1_typed, s1_at, s1_ip) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
         .run(uid, FORM_VERSION, seal(f), f.ssn ? f.ssn.slice(-4) : null, f.status, f.auth_exp || null, typed, at, ip || null).lastInsertRowid;
+      // Copies uploaded against the unfinished one stay with its replacement.
+      if (prev && !prev.s2_at) db.prepare('UPDATE i9_files SET i9_id = ? WHERE i9_id = ?').run(newId, prev.id);
+      return newId;
     });
-    return { id: tx(), s1_at: at, replaced: !!prev };
+    const id = tx();
+    if (fresh) setAllowNew(uid, false);
+    return { id, s1_at: at, replaced: !!(prev && !prev.s2_at), fresh: !!fresh };
   }
 
   // What an owner sees on the Section 2 page: Section 1 minus the SSN.
@@ -254,6 +294,90 @@ module.exports = function i9({ db, tz, getSetting, setSetting }) {
     return { s2_at: at };
   }
 
+  // ---- Supplement B ----
+  const supps = (i9Id) => db.prepare('SELECT * FROM i9_supp WHERE i9_id = ? ORDER BY at').all(i9Id);
+  const suppView = (r) => ({ id: r.id, ...open(r.data), admin_id: r.admin_id, admin_name: r.admin_name, typed: r.typed, at: r.at, ip: r.ip });
+  function addSupp(row, admin, b, ip) {
+    need();
+    if (!row.s2_at) throw httpErr(409, 'Finish Section 2 first');
+    if (row.user_id === admin.id) throw httpErr(403, 'You can’t sign Supplement B on your own I-9: the other owner has to.');
+    const cur = latest(row.user_id);
+    if (!cur || cur.id !== row.id) throw httpErr(409, 'They have a newer I-9: add it there');
+    const f = {
+      rehire_date: isoDate(b.rehire_date, 'the date of rehire', false),
+      new_last: text(b.new_last, 60, 'new last name', false),
+      new_first: text(b.new_first, 60, 'new first name', false),
+      new_mi: text(b.new_mi, 1, 'new middle initial', false).toUpperCase(),
+      doc: b.doc && (b.doc.title || b.doc.number || b.doc.exp) ? readDoc({ ...b.doc, authority: 'n/a' }, 'reverification', true) : null,
+      additional: text(b.additional, 300, 'additional information', false),
+      alt: b.alt === true,
+    };
+    if (f.doc) delete f.doc.authority;   // Supplement B asks for title, number and expiration only
+    if ((f.new_last || f.new_first) && !(f.new_last && f.new_first)) throw httpErr(400, 'New name: enter both the last and first name');
+    if (!f.rehire_date && !f.new_last && !f.doc) throw httpErr(400, 'Fill in a rehire date, a new name, or the reverification document');
+    if (f.alt && !employer().everify) throw httpErr(400, 'The DHS alternative (remote) procedure is only for employers enrolled in E-Verify');
+    if (f.rehire_date) {
+      const s1day = new Date(row.s1_at).toLocaleDateString('en-CA', { timeZone: tz });
+      const limit = `${Number(s1day.slice(0, 4)) + 3}${s1day.slice(4)}`;
+      if (f.rehire_date > limit) throw httpErr(400, `That’s more than 3 years after this I-9 was filled out (${mdy(s1day)}): they need a brand-new I-9 instead. Use “Ask for a new I-9”.`);
+      if (f.rehire_date < (row.first_day || '')) throw httpErr(400, 'The rehire date is before their first day on this I-9');
+    }
+    const typed = text(b.typed_name, 120, 'your full name as your signature', true);
+    if (b.agree !== true) throw httpErr(400, 'Please tick the box to sign under penalty of perjury');
+    const at = Date.now();
+    const id = db.transaction(() => {
+      const r = db.prepare('INSERT INTO i9_supp (i9_id, data, rehire_date, reverified, admin_id, admin_name, typed, at, ip) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(row.id, seal(f), f.rehire_date || null, f.doc ? 1 : 0, admin.id, admin.name, typed, at, ip || null).lastInsertRowid;
+      // A reverification document's expiration date is the new date to reverify by.
+      if (f.doc) db.prepare('UPDATE i9 SET auth_exp = ? WHERE id = ?').run(f.doc.exp || null, row.id);
+      return r;
+    })();
+    return { id, at };
+  }
+
+  // ---- document copies ----
+  const encBuf = (buf) => {
+    const iv = crypto.randomBytes(12);
+    const c = crypto.createCipheriv('aes-256-gcm', key, iv);
+    const enc = Buffer.concat([c.update(buf), c.final()]);
+    return Buffer.concat([iv, c.getAuthTag(), enc]);
+  };
+  const decBuf = (buf) => {
+    const d = crypto.createDecipheriv('aes-256-gcm', key, buf.subarray(0, 12));
+    d.setAuthTag(buf.subarray(12, 28));
+    return Buffer.concat([d.update(buf.subarray(28)), d.final()]);
+  };
+  const files = (i9Id) => db.prepare('SELECT id, i9_id, supp_id, label, orig_name, mime, size, uploaded_by, at FROM i9_files WHERE i9_id = ? ORDER BY at').all(i9Id);
+  const fileById = (id) => db.prepare('SELECT * FROM i9_files WHERE id = ?').get(id) || null;
+  async function addFile(row, admin, file, b) {
+    need();
+    if (!file) throw httpErr(400, 'Choose a picture or PDF');
+    const label = text(b.label, 120, 'what the document is', true);
+    const suppId = b.supp_id ? Number(b.supp_id) : null;
+    if (suppId && !db.prepare('SELECT 1 FROM i9_supp WHERE id = ? AND i9_id = ?').get(suppId, row.id)) throw httpErr(400, 'That Supplement B entry isn’t on this I-9');
+    let buf, mime;
+    if (file.buffer.subarray(0, 5).toString('latin1') === '%PDF-') {
+      try { await PDFDocument.load(file.buffer, { ignoreEncryption: true }); } catch { throw httpErr(400, 'That PDF can’t be read'); }
+      buf = file.buffer; mime = 'application/pdf';
+    } else {
+      // Pictures: turned the right way up, shrunk to a sensible size, and saved as JPEG
+      // (which also drops the photo's location and camera details).
+      try { buf = await sharp(file.buffer, { failOn: 'none' }).rotate().resize({ width: 2400, height: 2400, fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 85 }).toBuffer(); }
+      catch { throw httpErr(400, 'That file isn’t a picture or PDF this can read. Try a JPG, PNG or PDF (on an iPhone, take the photo from the upload button).'); }
+      mime = 'image/jpeg';
+    }
+    const stored = `${crypto.randomBytes(16).toString('hex')}.bin`;
+    fs.writeFileSync(path.join(COPY_DIR, stored), encBuf(buf), { mode: 0o600 });
+    const id = db.prepare('INSERT INTO i9_files (i9_id, supp_id, label, orig_name, mime, size, stored, uploaded_by, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(row.id, suppId, label, String(file.originalname || '').slice(0, 200), mime, buf.length, stored, admin.id, Date.now()).lastInsertRowid;
+    return { id };
+  }
+  const readFile = (f) => { need(); return decBuf(fs.readFileSync(path.join(COPY_DIR, f.stored))); };
+  function deleteFile(f) {
+    db.prepare('DELETE FROM i9_files WHERE id = ?').run(f.id);
+    try { fs.unlinkSync(path.join(COPY_DIR, f.stored)); } catch {}
+  }
+
   // ---- the filled PDF ----
   const stamp = (ms) => Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: 'numeric', minute: '2-digit', second: '2-digit', timeZoneName: 'short' })
     .formatToParts(new Date(ms)).map((p) => [p.type, p.value]));
@@ -261,8 +385,70 @@ module.exports = function i9({ db, tz, getSetting, setSetting }) {
   const whenOf = (ms) => { const d = stamp(ms); return `${d.month}/${d.day}/${d.year} ${d.hour}:${d.minute}:${d.second} ${d.dayPeriod} ${d.timeZoneName}`; };
   const safe = (s) => String(s == null ? '' : s).replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, '-').replace(/[^\x20-\x7e\xa0-\xff]/g, '?');
 
-  async function pdf(row, { employeeLogin, adminLogin } = {}) {
+  // Flatten a filled copy of the form so it prints the same everywhere.
+  function flattenClean(doc, form, helv) {
+    for (const k of ['StructTreeRoot', 'MarkInfo', 'Names', 'OpenAction', 'AA']) doc.catalog.delete(PDFName.of(k));
+    for (const p of doc.getPages()) { p.node.delete(PDFName.of('StructParents')); p.node.delete(PDFName.of('AA')); }
+    form.updateFieldAppearances(helv);
+    form.flatten();
+    for (const p of doc.getPages()) {
+      const annots = p.node.Annots();
+      if (annots) {
+        const keep = annots.asArray().filter((r) => doc.context.lookup(r) && doc.context.lookup(r).get(PDFName.of('Subtype')) !== PDFName.of('Widget'));
+        if (keep.length) p.node.set(PDFName.of('Annots'), doc.context.obj(keep)); else p.node.delete(PDFName.of('Annots'));
+      }
+      // Some of the form's appearance streams have no /Subtype; once flattening turns them
+      // into page XObjects, PDF readers complain, so mark them as the Form XObjects they are.
+      const res = p.node.Resources();
+      const xo = res && res.lookup(PDFName.of('XObject'));
+      if (!xo) continue;
+      for (const ref of xo.values()) {
+        const st = doc.context.lookup(ref);
+        if (st && st.dict && !st.dict.get(PDFName.of('Subtype'))) { st.dict.set(PDFName.of('Type'), PDFName.of('XObject')); st.dict.set(PDFName.of('Subtype'), PDFName.of('Form')); }
+      }
+    }
+  }
+
+  // One Supplement B page (3 entries a page): a separate copy of the form, page 4 only.
+  async function suppPage(s1, entries, recPage) {
+    const doc = await PDFDocument.load(fs.readFileSync(FORM_FILE));
+    const form = doc.getForm();
+    const set = (name, v) => { if (v) form.getTextField(name).setText(safe(v)); };
+    set('Last Name Family Name from Section 1-2', s1.last);
+    set('First Name Given Name from Section 1-2', s1.first);
+    set('Middle initial if any from Section 1-2', s1.mi);
+    entries.forEach((e, i) => {
+      set(`Date of Rehire ${i}`, mdy(e.rehire_date));
+      set(`Last Name ${i}`, e.new_last);
+      set(`First Name ${i}`, e.new_first);
+      set(`Middle Initial ${i}`, e.new_mi);
+      if (e.doc) { set(`Document Title ${i}`, e.doc.title); set(`Document Number ${i}`, e.doc.number || 'N/A'); set(`Expiration Date ${i}`, e.doc.exp ? mdy(e.doc.exp) : 'N/A'); }
+      set(`Name of Emp or Auth Rep ${i}`, e.admin_name);
+      set(`Todays Date ${i}`, dayOf(e.at));
+      set(`Addtl Info ${i}`, e.additional);
+      if (e.alt) form.getCheckBox(`CB_Alt_${i}`).check();
+    });
+    const helv = await doc.embedFont(StandardFonts.Helvetica);
+    flattenClean(doc, form, helv);
+    // Page 4 is Supplement B; the caller copies just that page (pdf-lib's page list goes
+    // stale after removePage, so pages aren't removed here).
+    const page = doc.getPage(3);
+    const sigFont = await doc.embedFont(StandardFonts.TimesRomanItalic);
+    const ys = [451, 266, 79];
+    entries.forEach((e, i) => {
+      let size = 12;
+      while (size > 7 && sigFont.widthOfTextAtSize(safe(e.typed), size) > 150) size--;
+      page.drawText(safe(e.typed), { x: 249, y: ys[i] + 4, size, font: sigFont, color: rgb(0.05, 0.1, 0.35) });
+      page.drawText(`/s/ e-signed, see page ${recPage}`, { x: 405, y: ys[i] + 4, size: 5.5, font: helv, color: rgb(0.35, 0.35, 0.35) });
+    });
+    return doc;
+  }
+
+  async function pdf(row, { employeeLogin, adminLogin, logins = {}, copies = false } = {}) {
     need();
+    const supp = supps(row.id).map(suppView);
+    const suppPages = Math.ceil(supp.length / 3);
+    const recPage = 3 + suppPages;
     const s1 = open(row.s1);
     const s2 = row.s2 ? open(row.s2) : null;
     const doc = await PDFDocument.load(fs.readFileSync(FORM_FILE));
@@ -316,33 +502,18 @@ module.exports = function i9({ db, tz, getSetting, setSetting }) {
       set('Employers Business or Org Address', [e.address, e.city, [e.state, e.zip].filter(Boolean).join(' ')].filter(Boolean).join(', '));
     }
 
-    // Flatten (see mw4.js for why these catalog entries go).
-    for (const k of ['StructTreeRoot', 'MarkInfo', 'Names', 'OpenAction', 'AA']) doc.catalog.delete(PDFName.of(k));
-    for (const p of doc.getPages()) { p.node.delete(PDFName.of('StructParents')); p.node.delete(PDFName.of('AA')); }
     const helv = await doc.embedFont(StandardFonts.Helvetica);
     const bold = await doc.embedFont(StandardFonts.HelveticaBold);
     const sigFont = await doc.embedFont(StandardFonts.TimesRomanItalic);
-    form.updateFieldAppearances(helv);
-    form.flatten();
-    for (const p of doc.getPages()) {
-      const annots = p.node.Annots();
-      if (!annots) continue;
-      const keep = annots.asArray().filter((r) => doc.context.lookup(r) && doc.context.lookup(r).get(PDFName.of('Subtype')) !== PDFName.of('Widget'));
-      if (keep.length) p.node.set(PDFName.of('Annots'), doc.context.obj(keep)); else p.node.delete(PDFName.of('Annots'));
-    }
-    // Some of the form's appearance streams have no /Subtype; once flattening turns them
-    // into page XObjects, PDF readers complain, so mark them as the Form XObjects they are.
-    for (const p of doc.getPages()) {
-      const res = p.node.Resources();
-      const xo = res && res.lookup(PDFName.of('XObject'));
-      if (!xo) continue;
-      for (const ref of xo.values()) {
-        const st = doc.context.lookup(ref);
-        if (st && st.dict && !st.dict.get(PDFName.of('Subtype'))) { st.dict.set(PDFName.of('Type'), PDFName.of('XObject')); st.dict.set(PDFName.of('Subtype'), PDFName.of('Form')); }
-      }
-    }
-    // Keep page 1 (the form) and page 2 (Lists of Acceptable Documents); drop the supplements.
+    flattenClean(doc, form, helv);
+    // Keep page 1 (the form) and page 2 (Lists of Acceptable Documents); Supplement B pages
+    // are built separately below; Supplement A isn't used.
     while (doc.getPageCount() > 2) doc.removePage(doc.getPageCount() - 1);
+    for (let i = 0; i < suppPages; i++) {
+      const sd = await suppPage(s1, supp.slice(i * 3, i * 3 + 3), recPage);
+      const [pg] = await doc.copyPages(sd, [3]);
+      doc.addPage(pg);
+    }
 
     // Typed signatures on the signature lines.
     const page = doc.getPage(0);
@@ -353,16 +524,17 @@ module.exports = function i9({ db, tz, getSetting, setSetting }) {
     };
     const ink = rgb(0.35, 0.35, 0.35);
     sign(row.s1_typed, 45, 424, 230);
-    page.drawText('/s/ e-signed, see page 3', { x: 285, y: 424, size: 6, font: helv, color: ink });
+    page.drawText(`/s/ e-signed, see page ${recPage}`, { x: 285, y: 424, size: 6, font: helv, color: ink });
     if (s2) {
       sign(row.s2_typed, 297, 88, 185);
-      page.drawText('/s/ e-signed, see page 3', { x: 297, y: 81, size: 5.5, font: helv, color: ink });
+      page.drawText(`/s/ e-signed, see page ${recPage}`, { x: 297, y: 81, size: 5.5, font: helv, color: ink });
     }
 
-    // Page 3: the electronic signature record.
-    const rec = doc.addPage([612, 792]);
+    // The electronic signature record.
+    let rec = doc.addPage([612, 792]);
     let y = 740;
     const line = (t, { font = helv, size = 10, gap = 4, color = rgb(0.1, 0.1, 0.1), indent = 0 } = {}) => {
+      if (y < 60) { rec = doc.addPage([612, 792]); y = 740; }
       const words = safe(t).split(' ');
       let cur = '';
       const out = [];
@@ -393,7 +565,39 @@ module.exports = function i9({ db, tz, getSetting, setSetting }) {
     } else {
       line('Not completed yet.', { indent: 10, color: ink, gap: 16 });
     }
-    line(`Copy made ${whenOf(Date.now())}. Pages 1 and 2 are the official USCIS form with the answers given in the portal filled in; Supplements A and B were not used. The record is stored encrypted and each view by staff is logged.`, { size: 8, color: ink });
+    if (supp.length) {
+      line('Supplement B: Reverification and Rehire', { font: bold, size: 11.5 });
+      supp.forEach((e, i) => {
+        const what = [e.rehire_date && `rehired ${mdy(e.rehire_date)}`, e.new_last && `new name ${e.new_first} ${e.new_mi ? `${e.new_mi}. ` : ''}${e.new_last}`, e.doc && `reverified with ${e.doc.title}`].filter(Boolean).join('; ');
+        line(`${i + 1}. ${what}`, { indent: 10, gap: 1 });
+        line(`Signed by: ${e.typed} (typed name), ${e.admin_name} · login ${logins[e.admin_id] || `user #${e.admin_id}`} · ${whenOf(e.at)}${e.ip ? ` from IP address ${e.ip}` : ''}${e.alt ? ' · DHS alternative procedure used' : ''}`, { indent: 22, size: 9, gap: 6 });
+      });
+      line(`Attestation agreed to: “${SB_ATTEST}”`, { indent: 10, size: 9, color: ink, gap: 16 });
+    }
+    const fl = copies ? db.prepare('SELECT * FROM i9_files WHERE i9_id = ? ORDER BY at').all(row.id) : [];
+    line(`Copy made ${whenOf(Date.now())}. Pages 1 and 2 are the official USCIS form with the answers given in the portal filled in${suppPages ? `; Supplement B is on page${suppPages > 1 ? 's' : ''} 3${suppPages > 1 ? `–${2 + suppPages}` : ''}` : ''}; Supplement A was not used.${fl.length ? ` Copies of ${fl.length} document${fl.length === 1 ? '' : 's'} the employee presented follow this page.` : ''} The record is stored encrypted and each view by staff is logged.`, { size: 8, color: ink });
+
+    // Copies of the documents, each with a caption.
+    for (const f of fl) {
+      const buf = readFile(f);
+      const cap = `Copy: ${f.label} · uploaded ${whenOf(f.at)}${logins[f.uploaded_by] ? ` by ${logins[f.uploaded_by]}` : ''}`;
+      if (f.mime === 'application/pdf') {
+        const src = await PDFDocument.load(buf, { ignoreEncryption: true });
+        const pages = await doc.copyPages(src, src.getPageIndices());
+        pages.forEach((pg, i) => {
+          doc.addPage(pg);
+          const { width } = pg.getSize();
+          pg.drawRectangle({ x: 0, y: 0, width, height: 16, color: rgb(1, 1, 1) });
+          pg.drawText(safe(`${cap}${pages.length > 1 ? ` · page ${i + 1} of ${pages.length}` : ''}`), { x: 10, y: 5, size: 7, font: helv, color: ink });
+        });
+      } else {
+        const img = await doc.embedJpg(buf);
+        const pg = doc.addPage([612, 792]);
+        pg.drawText(safe(cap), { x: 40, y: 760, size: 9, font: helv, color: ink });
+        const sc = Math.min(532 / img.width, 690 / img.height, 1);
+        pg.drawImage(img, { x: 40, y: 745 - img.height * sc, width: img.width * sc, height: img.height * sc });
+      }
+    }
 
     doc.setTitle(`Form I-9 ${s1.first} ${s1.last}`);
     doc.setAuthor('Mother Puppers HR portal');
@@ -401,7 +605,8 @@ module.exports = function i9({ db, tz, getSetting, setSetting }) {
   }
 
   return {
-    FORM_VERSION, STATUS, S1_ATTEST, S2_ATTEST, enabled: () => !!key,
+    FORM_VERSION, STATUS, S1_ATTEST, S2_ATTEST, SB_ATTEST, enabled: () => !!key,
     rows, latest, byId, summary, pendingS2, authEnding, prefill, submitS1, forReview, submitS2, pdf, employer, saveEmployer,
+    supps, suppView, addSupp, files, fileById, addFile, readFile, deleteFile, allowNew, setAllowNew,
   };
 };

@@ -148,7 +148,7 @@ VIEWS.home = { async render(v) {
       : `<b>${esc(a.name)}</b> signed <b>${esc(a.title)}</b> — it needs a Mother Puppers signature. <button class="btn sm primary" data-csign="${a.doc_id}:${a.user_id}">Sign</button>`}</div>`);
     for (const r of h.admin.i9_section2) alerts.push(r.mine ? '<div class="alert">Your I-9 Section 1 is signed: the other owner needs to do Section 2.</div>'
       : `<div class="alert warn"><b>${esc(r.name)}</b> signed Section 1 of their I-9 — Section 2 is due within 3 business days of their first day. <a class="btn sm primary" href="#i9/review-${r.id}">Do Section 2</a></div>`);
-    for (const r of h.admin.i9_auth_ending) alerts.push(`<div class="alert warn"><a href="#staff/${r.user_id}">${esc(r.name)}</a>: work authorization on their I-9 ${r.auth_exp < me.today ? 'ended' : 'ends'} ${fmtD(r.auth_exp)} — reverify (Supplement B) before then.</div>`);
+    for (const r of h.admin.i9_auth_ending) alerts.push(`<div class="alert warn"><a href="#staff/${r.user_id}">${esc(r.name)}</a>: work authorization on their I-9 ${r.auth_exp < me.today ? 'ended' : 'ends'} ${fmtD(r.auth_exp)} — reverify before then. <a class="btn sm" href="#i9/review-${r.id}">Supplement B</a></div>`);
     for (const d of h.admin.unsigned) alerts.push(`<div class="alert">Not signed yet: <a href="#policies">${esc(d.title)}</a> — ${esc(d.missing.join(', '))}</div>`);
     for (const f of h.admin.expiring) alerts.push(`<div class="alert warn"><a href="#staff/${f.user_id}">${esc(f.name)}</a>: ${esc(f.title)} ${f.expires < me.today ? 'expired' : 'expires'} ${fmtD(f.expires)}</div>`);
   }
@@ -961,7 +961,7 @@ function i9List(rows, { empty = 'Nothing yet.', admin = false, own = false } = {
     <div class="grow"><b>Form I-9</b> · Section 1 signed ${fmtTs(r.s1_at)} as “${esc(r.s1_typed)}”
     <div class="meta">${esc(r.status_text)}${r.auth_exp ? ` until ${fmtD(r.auth_exp)}` : ''}${r.ssn_last4 ? ` · SSN ending ${esc(r.ssn_last4)}` : ''}${r.first_day ? ` · first day ${fmtD(r.first_day)}` : ''}</div>
     <div>${i9State(r)}</div></div>
-    <div class="row">${admin && !r.s2_at && !own ? `<a class="btn sm primary" href="#i9/review-${r.id}">Do Section 2</a>` : ''}<a class="btn sm" href="${i9Url(r.id)}" target="_blank" rel="noopener">Open</a><a class="btn sm" href="${i9Url(r.id, true)}">⬇ Download</a></div></li>`).join('')}</ul>`;
+    <div class="row">${admin ? (!r.s2_at && !own ? `<a class="btn sm primary" href="#i9/review-${r.id}">Do Section 2</a>` : `<a class="btn sm" href="#i9/review-${r.id}">Details</a>`) : ''}<a class="btn sm" href="${i9Url(r.id)}" target="_blank" rel="noopener">Open</a><a class="btn sm" href="${i9Url(r.id, true)}">⬇ Download</a></div></li>`).join('')}</ul>`;
 }
 const STATES = 'AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY AS GU MP PR VI'.split(' ');
 
@@ -1055,8 +1055,8 @@ VIEWS.i9 = { async render(v, arg) {
   if (arg && arg.startsWith('review-') && me.is_admin) return i9Review(v, Number(arg.slice(7)));
   const r = await api('/api/i9');
   const latest = r.mine[0];
-  const canFill = !latest || !latest.s2_at;
-  const filling = canFill && (arg === 'new' || (!me.is_admin && !latest && !r.not_needed));
+  const canFill = !latest || !latest.s2_at || r.new_requested;
+  const filling = canFill && (arg === 'new' || (!me.is_admin && (!latest || r.new_requested) && !r.not_needed));
   let html = '';
   if (!r.enabled) html = '<div class="card"><p class="err">I-9 forms aren’t set up yet. Please tell Darrell or Tammie.</p></div>';
   else if (filling) {
@@ -1064,7 +1064,7 @@ VIEWS.i9 = { async render(v, arg) {
       <p class="help">Every new employee fills this in to show they can work in the U.S. Fill in Section 1 by your first day of work. Then, within 3 business days of starting, bring Darrell or Tammie the <b>original</b> document(s) you choose from the <a href="${I9_INFO}" target="_blank" rel="noopener">lists of acceptable documents</a>: one from List A (like a U.S. passport), <b>or</b> one from List B (like a driver’s license) plus one from List C (like a Social Security card). It fills in the official ${esc(r.form_version)}. What you enter is stored encrypted and only the owners can open it.</p>
       ${i9Form(r.prefill, r)}</div>`;
   } else {
-    html = `<div class="card"><div class="row"><h2>My Form I-9</h2><span class="spacer"></span>${canFill ? `<a class="btn small primary" href="#i9/new">${latest ? 'Fix my Section 1' : 'Fill out Section 1'}</a>` : ''}</div>
+    html = `<div class="card"><div class="row"><h2>My Form I-9</h2><span class="spacer"></span>${canFill ? `<a class="btn small primary" href="#i9/new">${latest && !latest.s2_at ? 'Fix my Section 1' : 'Fill out Section 1'}</a>` : ''}</div>
       ${latest && !latest.s2_at ? '<p class="help" style="margin-top:-6px">Next: show Darrell or Tammie your original document(s) within 3 business days of your first day, so they can do Section 2.</p>' : ''}
       ${i9List(r.mine, { empty: r.not_needed ? 'Mother Puppers doesn’t need an I-9 from you here.' : 'Not filled out yet.' })}</div>`;
   }
@@ -1084,7 +1084,7 @@ async function i9Admin() {
       : s.id === me.id ? '<span class="unsigned">Section 2: other owner</span>' : `<a class="btn sm primary" href="#i9/review-${l.id}">Do Section 2</a>`)
       : s.not_needed ? '<span class="meta">not needed here</span>' : `<span class="unsigned">Section 1 not yet</span>${s.email ? '' : ' <span class="pill pending">no email</span>'}`;
     return `<tr><td><span class="dot" style="background:${esc(s.color)}"></span><a href="#staff/${s.id}">${esc(s.name)}</a></td><td>${state}</td>
-      <td>${l ? `<a class="btn sm" href="${i9Url(l.id)}" target="_blank" rel="noopener">Open</a> <a class="btn sm" href="${i9Url(l.id, true)}">⬇</a>` : ''}</td>
+      <td>${l ? `<a class="btn sm" href="#i9/review-${l.id}">Details</a> <a class="btn sm" href="${i9Url(l.id)}" target="_blank" rel="noopener">Open</a> <a class="btn sm" href="${i9Url(l.id, true)}">⬇</a>` : ''}</td>
       <td><label class="check"><input type="checkbox" data-i9needed="${s.id}" ${s.not_needed ? '' : 'checked'}> Needs one here</label></td></tr>`;
   }).join('');
   return `<div class="card"><h2>Everyone’s I-9 <span class="meta">(admins only)</span></h2>
@@ -1141,9 +1141,11 @@ async function i9Review(v, id) {
   const head = `<a class="back" href="#i9">‹ I-9</a><h2>Form I-9: ${esc(r.name)}</h2>
     <div class="card"><h2>Section 1 <span class="meta">(from the employee)</span></h2>
       <table class="t kv">${facts.map(([k, x]) => `<tr><th>${k}</th><td>${esc(x)}</td></tr>`).join('')}</table>
-      <div class="row" style="margin-top:8px"><a class="btn sm" href="${i9Url(r.id)}" target="_blank" rel="noopener">Open the form</a></div></div>`;
+      <div class="row" style="margin-top:8px"><a class="btn sm" href="${i9Url(r.id)}" target="_blank" rel="noopener">Open the form</a>${r.files.length ? `<a class="btn sm" href="/api/i9/${r.id}/pdf?copies=1" target="_blank" rel="noopener">Open with document copies</a>` : ''}</div></div>`;
   if (r.s2_at || r.mine || !r.current) {
-    v.innerHTML = `${head}<div class="card"><p>${r.s2_at ? `✓ Section 2 done by ${esc(r.s2_by)} on ${fmtTs(r.s2_at)}.` : r.mine ? 'This is your own I-9: the other owner has to do Section 2.' : 'They have filled out a newer Section 1 since this one.'}</p></div>`;
+    const note = r.s2_at ? '' : `<div class="card"><p>${r.mine ? 'This is your own I-9: the other owner has to do Section 2.' : 'They have filled out a newer Section 1 since this one.'}</p></div>`;
+    v.innerHTML = `${head}${note}${r.s2 ? i9S2Summary(r) : ''}${i9CopiesCard(r)}${r.s2_at && r.current ? i9SuppCard(r) : ''}`;
+    wireI9Extras(v, r);
     return;
   }
   v.innerHTML = `${head}
@@ -1178,7 +1180,9 @@ async function i9Review(v, id) {
       <label class="check"><input type="checkbox" name="agree" required> I agree that typing my name is my electronic signature on this Form I-9.</label>
       <div class="err" id="i9S2Err"></div>
       <div class="row end"><a class="btn" href="#i9">Cancel</a><button class="btn primary" type="submit">Sign Section 2</button></div>
-    </form></div>`;
+    </form></div>
+    ${i9CopiesCard(r)}`;
+  wireI9Extras(v, r);
   const f = $('i9S2');
   const sync = () => {
     const bc = f.querySelector('input[name="list"]:checked').value === 'bc';
@@ -1203,6 +1207,102 @@ async function i9Review(v, id) {
     catch (err) { if (err.message !== 'Not signed in') { $('i9S2Err').textContent = err.message; $('i9S2Err').scrollIntoView({ block: 'center' }); } }
     finally { b.disabled = false; }
   };
+}
+
+// ---- I-9 owner page: Section 2 summary, document copies, Supplement B (2026-12-09) ----
+const i9DocText = (d) => d ? `${d.title}${d.authority ? ` · ${d.authority}` : ''}${d.number ? ` · #${d.number}` : ''}${d.exp ? ` · expires ${fmtD(d.exp)}` : ''}` : '';
+function i9S2Summary(r) {
+  const s2 = r.s2;
+  const docs = s2.list === 'a' ? s2.a.map((d, i) => [`List A${s2.a.length > 1 ? ` ${i + 1}` : ''}`, i9DocText(d)]) : [['List B', i9DocText(s2.b)], ['List C', i9DocText(s2.c)]];
+  const rows = [...docs, ['First day', fmtD(s2.first_day)], ...(s2.additional ? [['Additional info', s2.additional]] : []), ['Signed', `${fmtTs(r.s2_at)} by ${r.s2_by} as “${r.s2_typed}”${s2.alt ? ' · DHS alternative procedure' : ''}`]];
+  return `<div class="card"><h2>Section 2 <span class="meta">— done</span></h2>
+    <table class="t kv">${rows.map(([k, x]) => `<tr><th>${k}</th><td>${esc(x)}</td></tr>`).join('')}</table></div>`;
+}
+
+function i9CopiesCard(r) {
+  return `<div class="card"><div class="row"><h2>Document copies <span class="meta">(owners only)</span></h2><span class="spacer"></span><button class="btn small" type="button" id="i9Up">+ Add a copy</button></div>
+    <p class="help" style="margin-top:-6px">Optional: photos or scans of the documents they showed you. You still have to see the originals. <b>If Mother Puppers keeps copies, keep them for every employee</b>, not just some. They’re stored encrypted, every view is logged, and they’re added to the end of the I-9 when you click “Open with document copies”.</p>
+    ${r.files.length ? `<ul class="list">${r.files.map((f) => `<li class="doc"><span class="ic">${f.mime === 'application/pdf' ? '📄' : '🖼️'}</span>
+      <div class="grow"><b>${esc(f.label)}</b>${f.supp_id ? ' <span class="pill">Supplement B</span>' : ''}<div class="meta">Added ${fmtTs(f.at)} by ${esc(f.by)} · ${kb(f.size)}</div></div>
+      <div class="row"><a class="btn sm" href="/api/admin/i9/files/${f.id}" target="_blank" rel="noopener">Open</a><button class="btn sm danger" type="button" data-i9del="${f.id}">Delete</button></div></li>`).join('')}</ul>` : '<p class="empty">No copies.</p>'}</div>`;
+}
+
+function i9SuppCard(r) {
+  const e = r.supps;
+  return `<div class="card"><div class="row"><h2>Supplement B <span class="meta">— reverification, rehire and name changes</span></h2><span class="spacer"></span>
+      ${r.mine ? '' : '<button class="btn small primary" type="button" id="i9SuppAdd">+ Add</button>'}</div>
+    <p class="help" style="margin-top:-6px">Use this when their work permission runs out${r.auth_exp_now ? ` (on file: <b>${fmtD(r.auth_exp_now)}</b>)` : ''}, when you rehire them within 3 years of this I-9, or when they change their legal name. U.S. citizens, noncitizen nationals and green-card holders never need reverifying.${r.mine ? ' This is your own I-9: the other owner signs these.' : ''}</p>
+    ${e.length ? `<ul class="list">${e.map((x) => `<li class="doc"><span class="ic">🔁</span><div class="grow"><b>${esc([x.rehire_date && `Rehired ${fmtD(x.rehire_date)}`, x.new_last && `New name: ${x.new_first} ${x.new_mi ? `${x.new_mi}. ` : ''}${x.new_last}`, x.doc && `Reverified: ${i9DocText(x.doc)}`].filter(Boolean).join(' · '))}</b>
+      <div class="meta">Signed ${fmtTs(x.at)} by ${esc(x.admin_name)} as “${esc(x.typed)}”${x.alt ? ' · DHS alternative procedure' : ''}${x.additional ? ` · ${esc(x.additional)}` : ''}</div></div>
+      <div class="row"><button class="btn sm" type="button" data-i9upsupp="${x.id}">+ Copy</button></div></li>`).join('')}</ul>` : '<p class="empty">Nothing yet.</p>'}
+    <div class="row" style="margin-top:10px"><span class="meta">Rehired more than 3 years after this I-9, or want a fresh form?</span>
+      ${r.new_requested ? '<span class="pill pending">New I-9 requested</span> <button class="btn sm" type="button" id="i9NewOff">Cancel request</button>' : '<button class="btn sm" type="button" id="i9NewOn">Ask for a new I-9</button>'}</div></div>`;
+}
+
+function i9CopyDialog(r, suppId) {
+  dialog({
+    title: 'Add a document copy',
+    html: `<div class="f"><label>What is it?</label><input type="text" name="label" maxlength="120" required placeholder="Driver’s license (front)">
+      <label>Photo or scan</label><input type="file" name="file" required accept="image/*,.pdf">
+      <p class="help">A picture from your phone is fine. Pictures are turned upright and saved as JPEG without location data.</p></div>`,
+    ok: 'Upload',
+    async onOk(form) {
+      const fd = new FormData();
+      fd.append('label', val(form, 'label'));
+      if (suppId) fd.append('supp_id', suppId);
+      fd.append('file', form.elements.file.files[0]);
+      await send('POST', `/api/admin/i9/${r.id}/files`, fd);
+      toast('Copy added'); reload();
+    },
+  });
+}
+
+function i9SuppDialog(r) {
+  const f = dialog({
+    title: 'Supplement B',
+    html: `<div class="f mw4">
+      <datalist id="i9list_ac">${[...I9_DOCS.a, ...I9_DOCS.c].map((x) => `<option value="${esc(x)}">`).join('')}</datalist>
+      <p class="help">Fill in only what applies.</p>
+      <label>Date of rehire <span class="meta">(if rehired within 3 years of this I-9)</span></label><input type="date" name="rehire_date">
+      <label>New legal name <span class="meta">(if it changed)</span></label>
+      <div class="three"><div><input type="text" name="new_last" maxlength="60" placeholder="Last name"></div><div><input type="text" name="new_mi" maxlength="1" placeholder="MI"></div><div><input type="text" name="new_first" maxlength="60" placeholder="First name"></div></div>
+      <label>Reverification document <span class="meta">(they choose any List A or List C document)</span></label>
+      <input type="text" name="doc_title" list="i9list_ac" maxlength="80" placeholder="Document title">
+      <div class="two"><div><input type="text" name="doc_number" maxlength="40" placeholder="Document number (if any)"></div><div><input type="date" name="doc_exp" title="Expiration date (if any)"></div></div>
+      <p class="help">The expiration date becomes the new “reverify by” date.</p>
+      <label>Additional information <span class="meta">(optional)</span></label><input type="text" name="additional" maxlength="300">
+      ${r.everify ? '<label class="check"><input type="checkbox" name="alt"> I used the DHS alternative procedure (E-Verify employers only)</label>' : ''}
+      <p class="statement">${esc(r.sb_attest)}</p>
+      <label>Type your full name as your signature</label><input type="text" name="typed_name" maxlength="120" required autocomplete="off">
+      <label class="check"><input type="checkbox" name="agree" required> I agree that typing my name is my electronic signature on this Form I-9.</label></div>`,
+    ok: 'Sign Supplement B',
+    async onOk(form) {
+      const g = (k) => (form.elements[k] ? form.elements[k].value : '');
+      await send('POST', `/api/admin/i9/${r.id}/supplement`, {
+        rehire_date: g('rehire_date'), new_last: g('new_last'), new_first: g('new_first'), new_mi: g('new_mi'),
+        doc: { title: g('doc_title'), number: g('doc_number'), exp: g('doc_exp') },
+        additional: g('additional'), alt: !!(form.elements.alt && form.elements.alt.checked), typed_name: g('typed_name'), agree: form.elements.agree.checked,
+      });
+      toast('Supplement B signed'); reload();
+    },
+  });
+  return f;
+}
+
+function wireI9Extras(v, r) {
+  if ($('i9Up')) $('i9Up').onclick = () => i9CopyDialog(r, null);
+  for (const b of v.querySelectorAll('[data-i9upsupp]')) b.onclick = () => i9CopyDialog(r, b.dataset.i9upsupp);
+  for (const b of v.querySelectorAll('[data-i9del]')) b.onclick = async () => {
+    if (!confirm('Delete this copy? If Mother Puppers keeps copies, they should stay with the I-9 — only delete one added by mistake.')) return;
+    try { await send('DELETE', `/api/admin/i9/files/${b.dataset.i9del}`); toast('Deleted'); reload(); } catch (err) { fail(err); }
+  };
+  if ($('i9SuppAdd')) $('i9SuppAdd').onclick = () => i9SuppDialog(r);
+  const ask = async (on) => {
+    if (on && !confirm(`Ask ${r.name} to fill out a brand-new I-9? This one stays on file. They’ll see a reminder until they fill in Section 1, then you do Section 2 again.`)) return;
+    try { await send('PUT', `/api/admin/i9/new/${r.user_id}`, { on }); toast(on ? 'Requested' : 'Request cancelled'); reload(); } catch (err) { fail(err); }
+  };
+  if ($('i9NewOn')) $('i9NewOn').onclick = () => ask(true);
+  if ($('i9NewOff')) $('i9NewOff').onclick = () => ask(false);
 }
 
 // ================= Admin: activity =================
