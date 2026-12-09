@@ -142,6 +142,7 @@ VIEWS.home = { async render(v) {
   for (const f of h.my_expiring) alerts.push(`<div class="alert warn">Your <b>${esc(f.title)}</b> ${f.expires < me.today ? 'expired' : 'expires'} ${fmtD(f.expires)}. Upload the new one on <a href="#myinfo">My info</a>.</div>`);
   if (!me.email) alerts.push('<div class="alert">Add your email on <a href="#myinfo">My files</a> so we can let you know when there’s something to sign.</div>');
   if (h.mw4_missing) alerts.push('<div class="alert warn">Please fill out and sign your <a href="#mw4">Montana MW-4</a> (state tax withholding form).</div>');
+  if (h.i9_docs_missing) alerts.push('<div class="alert warn">Your Form I-9 isn’t finished: please <a href="#i9/docs">upload copies of your documents</a> (one from List A, or one from List B and one from List C).</div>');
   if (h.i9_missing) alerts.push('<div class="alert warn">Please fill out and sign <a href="#i9">Section 1 of your Form I-9</a> (employment eligibility) by your first day of work.</div>');
   if (h.admin) {
     for (const a of h.admin.countersign) alerts.push(`<div class="alert warn">${a.mine ? `Your <b>${esc(a.title)}</b> is waiting for the other owner to sign for Mother Puppers.`
@@ -664,7 +665,7 @@ VIEWS.staff = { admin: true, async render(v, arg) {
   const list = await api('/api/admin/staff');
   const on = list.filter((s) => s.active), off = list.filter((s) => !s.active);
   const row = (s) => {
-    const needs = s.hr ? [s.unsigned && `${s.unsigned} to sign`, s.mw4_missing && 'MW-4', s.i9_missing && 'I-9', s.i9_section2 && 'I-9 Section 2', s.expiring && `${s.expiring} expiring`].filter(Boolean) : [];
+    const needs = s.hr ? [s.unsigned && `${s.unsigned} to sign`, s.mw4_missing && 'MW-4', s.i9_missing && 'I-9', s.i9_docs_missing && 'I-9 documents', s.i9_section2 && 'I-9 Section 2', s.expiring && `${s.expiring} expiring`].filter(Boolean) : [];
     return `<tr class="click" data-id="${s.id}"><td><span class="dot" style="background:${esc(s.color)}"></span><b>${esc(s.name)}</b>${s.is_admin ? ' <span class="pill">Admin</span>' : ''}${s.active && s.hr && !s.email ? ' <span class="pill pending" title="No email: they won’t get “documents to sign” emails">no email</span>' : ''}</td>
       <td>${accessChips(s)}</td>
       <td>${s.next_shift ? `${fmtD(s.next_shift.start_date, false)} ${fmtT(s.next_shift.start_time)}–${fmtT(s.next_shift.end_time)}` : s.grooming ? '<span class="meta">groomer</span>' : s.pawpartner ? '<span class="meta">none scheduled</span>' : '<span class="meta">not in PawPartner</span>'}</td>
@@ -1053,21 +1054,21 @@ function wireI9Form({ onDone, onCancel }) {
 
 // Step 2 for the employee: upload pictures or scans of the documents they chose.
 // Optional. They can't open uploads again (only the owners can), only see the list and delete before Section 2.
-function i9DocsStep(latest, files) {
-  const opt = (x) => `<option>${esc(x)}</option>`;
+function i9DocsStep(latest, files, ok) {
+  const opt = (l) => (x) => `<option value="${l}|${esc(x)}">${esc(x)}</option>`;
   return `<div class="card"><h2>Form I-9 <span class="meta">— upload your documents</span></h2>
-    <p class="statement" style="margin-top:0">✓ Section 1 is signed and sent to Mother Puppers.</p>
-    <p class="help">Now you can upload a photo or scan of the document(s) you’ll show us. <b>You choose which documents</b> from the <a href="${I9_INFO}" target="_blank" rel="noopener">lists of acceptable documents</a>:
+    <p class="statement" style="margin-top:0">✓ Section 1 is signed and sent to Mother Puppers. <b>One more step:</b> upload your documents.</p>
+    <p class="help">Upload a photo or scan of the document(s) you’ll show us. <b>You choose which documents</b> from the <a href="${I9_INFO}" target="_blank" rel="noopener">lists of acceptable documents</a>:
       one from <b>List A</b> (like a U.S. passport), <b>or</b> one from <b>List B</b> (like a driver’s license) <b>plus</b> one from <b>List C</b> (like a Social Security card).
       Take a picture of the front, and the back too if it has writing on it.</p>
     <p class="help"><b>You still need to bring the originals</b> to Darrell or Tammie within 3 business days of your first day: the law says they have to see the real documents. Uploads are stored encrypted and only the owners can open them.</p>
     <form class="f mw4" id="i9DocUp" autocomplete="off">
       <div class="two">
         <div><label>Which document?</label><select name="doc" required><option value="">Choose…</option>
-          <optgroup label="List A — proves identity and work permission">${I9_DOCS.a.map(opt).join('')}</optgroup>
-          <optgroup label="List B — proves identity">${I9_DOCS.b.map(opt).join('')}</optgroup>
-          <optgroup label="List C — proves work permission">${I9_DOCS.c.map(opt).join('')}</optgroup>
-          <option value="Other">Something else</option></select></div>
+          <optgroup label="List A — proves identity and work permission">${I9_DOCS.a.map(opt('a')).join('')}</optgroup>
+          <optgroup label="List B — proves identity">${I9_DOCS.b.map(opt('b')).join('')}</optgroup>
+          <optgroup label="List C — proves work permission">${I9_DOCS.c.map(opt('c')).join('')}</optgroup>
+          <option value="x|Other">Something else (extra pages, receipts…)</option></select></div>
         <div><label>Side</label><select name="side"><option>Front</option><option>Back</option><option value="">Whole document / all pages</option></select></div>
       </div>
       <div id="i9DocOther" class="hidden"><label>What is it?</label><input type="text" name="other" maxlength="80"></div>
@@ -1079,24 +1080,33 @@ function i9DocsStep(latest, files) {
     ${files.length ? `<ul class="list">${files.map((f) => `<li class="doc"><span class="ic">${f.mime === 'application/pdf' ? '📄' : '🖼️'}</span>
       <div class="grow"><b>${esc(f.label)}</b><div class="meta">${fmtTs(f.at)} · ${kb(f.size)}</div></div>
       <div class="row"><button class="btn sm danger" type="button" data-i9mydel="${f.id}">Delete</button></div></li>`).join('')}</ul>` : '<p class="empty">Nothing uploaded yet.</p>'}
-    <div class="row end" style="margin-top:12px"><a class="btn${files.length ? ' primary' : ''}" href="#i9">${files.length ? 'Done' : 'Skip for now'}</a></div></div>`;
+    ${(() => {
+      const has = (l) => files.some((f) => f.list === l);
+      const need = has('b') && !has('c') ? 'Now add your List C document (like a Social Security card or birth certificate).'
+        : has('c') && !has('b') ? 'Now add your List B document (like a driver’s license or state ID).'
+        : 'Required: one List A document, <b>or</b> one List B <b>and</b> one List C document.';
+      return ok ? '<div class="row end" style="margin-top:12px"><span class="signed" style="margin-right:auto">✓ All the required documents are uploaded.</span><a class="btn primary" href="#home">Done</a></div>'
+        : `<p class="unsigned" style="margin-top:12px">${need}</p>`;
+    })()}</div>`;
 }
 function wireI9Docs(v, latest) {
   const f = $('i9DocUp');
-  const other = () => $('i9DocOther').classList.toggle('hidden', f.elements.doc.value !== 'Other');
+  const other = () => $('i9DocOther').classList.toggle('hidden', f.elements.doc.value !== 'x|Other');
   f.elements.doc.onchange = other;
   f.onsubmit = async (e) => {
     e.preventDefault();
     $('i9DocErr').textContent = '';
-    const doc = f.elements.doc.value === 'Other' ? f.elements.other.value.trim() : f.elements.doc.value;
+    const [list, picked] = f.elements.doc.value.split('|');
+    const doc = list === 'x' ? f.elements.other.value.trim() : picked;
     if (!doc) { $('i9DocErr').textContent = 'Say what the document is.'; return; }
     const file = f.elements.file.files[0];
     if (!file) { $('i9DocErr').textContent = 'Choose a photo or scan.'; return; }
     const fd = new FormData();
+    fd.append('list', list);
     fd.append('label', f.elements.side.value ? `${doc} (${f.elements.side.value.toLowerCase()})` : doc);
     fd.append('file', file);
     const b = f.querySelector('button[type="submit"]'); b.disabled = true; b.textContent = 'Uploading…';
-    try { await send('POST', `/api/i9/${latest.id}/files`, fd); toast('Uploaded'); reload(); }
+    try { await send('POST', `/api/i9/${latest.id}/files`, fd); toast('Uploaded'); if (location.hash !== '#i9/docs') location.hash = 'i9/docs'; else reload(); }
     catch (err) { if (err.message !== 'Not signed in') $('i9DocErr').textContent = err.message; }
     finally { b.disabled = false; b.textContent = 'Upload'; }
   };
@@ -1112,7 +1122,7 @@ VIEWS.i9 = { async render(v, arg) {
   const latest = r.mine[0];
   const canFill = !latest || !latest.s2_at || r.new_requested;
   const filling = canFill && (arg === 'new' || (!me.is_admin && (!latest || r.new_requested) && !r.not_needed));
-  if (arg === 'docs' && r.enabled && latest && !latest.s2_at && !filling) { v.innerHTML = i9DocsStep(latest, r.my_files); wireI9Docs(v, latest); return; }
+  if (r.enabled && latest && !latest.s2_at && !filling && (arg === 'docs' || (!arg && !me.is_admin && !r.docs_ok))) { v.innerHTML = i9DocsStep(latest, r.my_files, r.docs_ok); wireI9Docs(v, latest); return; }
   let html = '';
   if (!r.enabled) html = '<div class="card"><p class="err">I-9 forms aren’t set up yet. Please tell Darrell or Tammie.</p></div>';
   else if (filling) {
@@ -1122,8 +1132,8 @@ VIEWS.i9 = { async render(v, arg) {
   } else {
     html = `<div class="card"><div class="row"><h2>My Form I-9</h2><span class="spacer"></span>${canFill ? `<a class="btn small primary" href="#i9/new">${latest && !latest.s2_at ? 'Fix my Section 1' : 'Fill out Section 1'}</a>` : ''}</div>
       ${latest && !latest.s2_at ? `<p class="help" style="margin-top:-6px">Next: show Darrell or Tammie your original document(s) within 3 business days of your first day, so they can do Section 2.</p>
-        <div class="row" style="margin:-4px 0 10px"><span class="meta">${r.my_files.length ? `You’ve uploaded ${r.my_files.length} document cop${r.my_files.length === 1 ? 'y' : 'ies'}.` : 'You haven’t uploaded copies of your documents yet.'}</span>
-        <a class="btn sm" href="#i9/docs">${r.my_files.length ? 'See or add uploads' : 'Upload my documents'}</a></div>` : ''}
+        <div class="row" style="margin:-4px 0 10px">${r.docs_ok ? '<span class="signed">✓ Your documents are uploaded.</span>' : '<span class="unsigned">Required: upload copies of your documents.</span>'}
+        <a class="btn sm${r.docs_ok ? '' : ' primary'}" href="#i9/docs">${r.docs_ok ? 'See or add uploads' : 'Upload my documents'}</a></div>` : ''}
       ${i9List(r.mine, { empty: r.not_needed ? 'Mother Puppers doesn’t need an I-9 from you here.' : 'Not filled out yet.' })}</div>`;
   }
   if (me.is_admin && !filling) html += await i9Admin();
@@ -1147,7 +1157,7 @@ async function i9Admin() {
   }).join('');
   return `<div class="card"><h2>Everyone’s I-9 <span class="meta">(admins only)</span></h2>
       <p class="help" style="margin-top:-6px">Untick “Needs one here” for contractors, and for anyone whose paper I-9 is already on file (you can upload a scan to their staff page). Keep each I-9 for 3 years after the hire date or 1 year after they leave, whichever is later.</p>
-      ${a.email_ready && a.staff.some((s) => !s.latest && !s.not_needed) ? '<button class="btn sm" type="button" id="remindI9">✉ Email a reminder to everyone who still needs one</button>' : ''}
+      ${a.email_ready && a.staff.some((s) => (!s.latest || s.docs_missing) && !s.not_needed) ? '<button class="btn sm" type="button" id="remindI9">✉ Email a reminder to everyone who still needs one</button>' : ''}
       <div class="scroll"><table class="t"><tr><th>Name</th><th>I-9</th><th></th><th></th></tr>${rows}</table></div></div>
     <details class="card" ${e.name ? '' : 'open'}><summary><b>Employer details printed on every I-9</b>${e.name ? ` <span class="meta">— ${esc(e.name)}</span>` : ' <span class="unsigned">— not filled in yet</span>'}</summary>
       <form class="f" id="i9Employer">
@@ -1280,7 +1290,7 @@ function i9S2Summary(r) {
 
 function i9CopiesCard(r) {
   return `<div class="card"><div class="row"><h2>Document copies <span class="meta">(owners only)</span></h2><span class="spacer"></span><button class="btn small" type="button" id="i9Up">+ Add a copy</button></div>
-    <p class="help" style="margin-top:-6px">Optional: photos or scans of the documents they showed you. You still have to see the originals. <b>If Mother Puppers keeps copies, keep them for every employee</b>, not just some. They’re stored encrypted, every view is logged, and they’re added to the end of the I-9 when you click “Open with document copies”.</p>
+    <p class="help" style="margin-top:-6px">Required before Section 2: photos or scans of their documents. Employees upload their own after signing Section 1; if they didn’t, add them here from the originals. You still have to see the originals. They’re stored encrypted, every view is logged, and they’re added to the end of the I-9 when you click “Open with document copies”.</p>
     ${r.files.length ? `<ul class="list">${r.files.map((f) => `<li class="doc"><span class="ic">${f.mime === 'application/pdf' ? '📄' : '🖼️'}</span>
       <div class="grow"><b>${esc(f.label)}</b>${f.supp_id ? ' <span class="pill">Supplement B</span>' : ''}<div class="meta">Added ${fmtTs(f.at)} by ${esc(f.by)}${f.uploaded_by === r.user_id ? ' (the employee)' : ''} · ${kb(f.size)}</div></div>
       <div class="row"><a class="btn sm" href="/api/admin/i9/files/${f.id}" target="_blank" rel="noopener">Open</a><button class="btn sm danger" type="button" data-i9del="${f.id}">Delete</button></div></li>`).join('')}</ul>` : '<p class="empty">No copies.</p>'}</div>`;

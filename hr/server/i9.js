@@ -87,6 +87,8 @@ module.exports = function i9({ db, tz, getSetting, setSetting, fileDir }) {
     uploaded_by INTEGER NOT NULL,
     at INTEGER NOT NULL
   )`);
+  // Which list the employee said an upload is from (a, b or c); null for owner uploads and "something else".
+  if (!db.prepare('PRAGMA table_info(i9_files)').all().some((c) => c.name === 'list')) db.exec('ALTER TABLE i9_files ADD COLUMN list TEXT');
   // An owner can let someone fill out a brand-new I-9 (rehired more than 3 years later, or a fresh form): user ids.
   const allowNew = () => { try { return new Set(JSON.parse(getSetting('i9_allow_new') || '[]')); } catch { return new Set(); } };
   const setAllowNew = (uid, on) => { const a = allowNew(); if (on) a.add(uid); else a.delete(uid); setSetting('i9_allow_new', JSON.stringify([...a])); };
@@ -285,6 +287,7 @@ module.exports = function i9({ db, tz, getSetting, setSetting, fileDir }) {
     const cur = latest(row.user_id);
     if (!cur || cur.id !== row.id) throw httpErr(409, 'They have filled out a newer Section 1: open that one');
     const f = readS2(body);
+    if (!db.prepare('SELECT 1 FROM i9_files WHERE i9_id = ? AND supp_id IS NULL').get(row.id)) throw httpErr(400, 'Copies of the documents are required: add them under Document copies (below) first.');
     const typed = text(body.typed_name, 120, 'your full name as your signature', true);
     if (body.agree !== true) throw httpErr(400, 'Please tick the box to sign under penalty of perjury');
     const nameTitle = `${admin.name}, ${f.title}`;
@@ -347,7 +350,7 @@ module.exports = function i9({ db, tz, getSetting, setSetting, fileDir }) {
     d.setAuthTag(buf.subarray(12, 28));
     return Buffer.concat([d.update(buf.subarray(28)), d.final()]);
   };
-  const files = (i9Id) => db.prepare('SELECT id, i9_id, supp_id, label, orig_name, mime, size, uploaded_by, at FROM i9_files WHERE i9_id = ? ORDER BY at').all(i9Id);
+  const files = (i9Id) => db.prepare('SELECT id, i9_id, supp_id, label, list, orig_name, mime, size, uploaded_by, at FROM i9_files WHERE i9_id = ? ORDER BY at').all(i9Id);
   const fileById = (id) => db.prepare('SELECT * FROM i9_files WHERE id = ?').get(id) || null;
   async function addFile(row, admin, file, b) {
     need();
@@ -366,12 +369,18 @@ module.exports = function i9({ db, tz, getSetting, setSetting, fileDir }) {
       catch { throw httpErr(400, 'That file isn’t a picture or PDF this can read. Try a JPG, PNG or PDF (on an iPhone, take the photo from the upload button).'); }
       mime = 'image/jpeg';
     }
+    const list = ['a', 'b', 'c'].includes(b.list) ? b.list : null;
     const stored = `${crypto.randomBytes(16).toString('hex')}.bin`;
     fs.writeFileSync(path.join(COPY_DIR, stored), encBuf(buf), { mode: 0o600 });
-    const id = db.prepare('INSERT INTO i9_files (i9_id, supp_id, label, orig_name, mime, size, stored, uploaded_by, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(row.id, suppId, label, String(file.originalname || '').slice(0, 200), mime, buf.length, stored, admin.id, Date.now()).lastInsertRowid;
+    const id = db.prepare('INSERT INTO i9_files (i9_id, supp_id, label, list, orig_name, mime, size, stored, uploaded_by, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(row.id, suppId, label, list, String(file.originalname || '').slice(0, 200), mime, buf.length, stored, admin.id, Date.now()).lastInsertRowid;
     return { id };
   }
+  // Required uploads: one List A document, or one from List B and one from List C.
+  const docsOk = (i9Id) => {
+    const l = new Set(db.prepare('SELECT list FROM i9_files WHERE i9_id = ? AND supp_id IS NULL AND list IS NOT NULL').all(i9Id).map((x) => x.list));
+    return l.has('a') || (l.has('b') && l.has('c'));
+  };
   const readFile = (f) => { need(); return decBuf(fs.readFileSync(path.join(COPY_DIR, f.stored))); };
   function deleteFile(f) {
     db.prepare('DELETE FROM i9_files WHERE id = ?').run(f.id);
@@ -607,6 +616,6 @@ module.exports = function i9({ db, tz, getSetting, setSetting, fileDir }) {
   return {
     FORM_VERSION, STATUS, S1_ATTEST, S2_ATTEST, SB_ATTEST, enabled: () => !!key,
     rows, latest, byId, summary, pendingS2, authEnding, prefill, submitS1, forReview, submitS2, pdf, employer, saveEmployer,
-    supps, suppView, addSupp, files, fileById, addFile, readFile, deleteFile, allowNew, setAllowNew,
+    supps, suppView, addSupp, files, fileById, addFile, docsOk, readFile, deleteFile, allowNew, setAllowNew,
   };
 };
