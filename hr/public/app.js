@@ -127,6 +127,7 @@ VIEWS.home = { async render(v) {
   const alerts = [];
   for (const d of h.to_sign) alerts.push(`<div class="alert warn">Please read and sign <a href="#policies">${esc(d.title)}</a>.</div>`);
   for (const f of h.my_expiring) alerts.push(`<div class="alert warn">Your <b>${esc(f.title)}</b> ${f.expires < me.today ? 'expired' : 'expires'} ${fmtD(f.expires)}. Upload the new one on <a href="#myinfo">My info</a>.</div>`);
+  if (h.mw4_missing) alerts.push('<div class="alert warn">Please fill out and sign your <a href="#mw4">Montana MW-4</a> (state tax withholding form).</div>');
   if (h.admin) {
     for (const a of h.admin.countersign) alerts.push(`<div class="alert warn">${a.mine ? `Your <b>${esc(a.title)}</b> is waiting for the other owner to sign for Mother Puppers.`
       : `<b>${esc(a.name)}</b> signed <b>${esc(a.title)}</b> — it needs a Mother Puppers signature. <button class="btn sm primary" data-csign="${a.doc_id}:${a.user_id}">Sign</button>`}</div>`);
@@ -633,7 +634,7 @@ VIEWS.staff = { admin: true, async render(v, arg) {
   const list = await api('/api/admin/staff');
   const on = list.filter((s) => s.active), off = list.filter((s) => !s.active);
   const row = (s) => {
-    const needs = s.hr ? [s.unsigned && `${s.unsigned} to sign`, s.expiring && `${s.expiring} expiring`].filter(Boolean) : [];
+    const needs = s.hr ? [s.unsigned && `${s.unsigned} to sign`, s.mw4_missing && 'MW-4', s.expiring && `${s.expiring} expiring`].filter(Boolean) : [];
     return `<tr class="click" data-id="${s.id}"><td><span class="dot" style="background:${esc(s.color)}"></span><b>${esc(s.name)}</b>${s.is_admin ? ' <span class="pill">Admin</span>' : ''}</td>
       <td>${accessChips(s)}</td>
       <td>${s.next_shift ? `${fmtD(s.next_shift.start_date, false)} ${fmtT(s.next_shift.start_time)}–${fmtT(s.next_shift.end_time)}` : s.grooming ? '<span class="meta">groomer</span>' : s.pawpartner ? '<span class="meta">none scheduled</span>' : '<span class="meta">not in PawPartner</span>'}</td>
@@ -715,7 +716,13 @@ async function staffDetail(v, id) {
         <div class="meta">Version ${a.version}${a.version !== a.current_version ? ` (now version ${a.current_version})` : ''} · signed ${fmtTs(a.at)} as “${esc(a.typed_name)}”${a.initials ? ` · every page initialed “${esc(a.initials)}”` : ''}</div>
         ${a.admin_sign ? (a.admin_at ? `<div class="signed">✓ Signed for Mother Puppers ${fmtTs(a.admin_at)}</div>` : '<div class="unsigned">Waiting for a Mother Puppers signature</div>') : ''}</div>
         <div class="row">${a.admin_sign && !a.admin_at && id !== me.id ? `<button class="btn sm primary" data-csign="${a.doc_id}">Sign</button>` : ''}<a class="btn sm" href="${signedUrl(a.doc_id, id, a.version)}">⬇ ${a.admin_sign && !a.admin_at ? 'Employee-signed copy' : 'Download signed copy'}</a></div></li>`).join('')}</ul>` : '<p class="empty">Nothing signed yet.</p>'}</div>
+    <div class="card"><div class="row"><h2>Montana MW-4</h2><span class="spacer"></span>
+      <label class="check"><input type="checkbox" id="mw4Needed" ${r.mw4_not_needed ? '' : 'checked'}> Needs one</label></div>
+      ${mw4List(r.mw4, { empty: r.mw4_not_needed ? 'Not needed (e.g. a contractor).' : 'No MW-4 on file yet.' })}</div>
     ${ppScheduleCard(r)}`;
+  $('mw4Needed').onchange = async () => {
+    try { await send('PUT', `/api/admin/mw4/needed/${id}`, { needed: $('mw4Needed').checked }); toast('Saved'); reload(); } catch (err) { fail(err); }
+  };
   for (const b of v.querySelectorAll('[data-layout]')) b.onclick = () => { try { localStorage.setItem('hr_sched_layout', b.dataset.layout); } catch {} reload(); };
   if (schedLayout() === 'calendar') staffCalendar(id);
   if ($('ppName')) $('ppName').onchange = async () => {
@@ -738,6 +745,167 @@ async function staffDetail(v, id) {
   $('aUp').onclick = () => uploadDialog(`/api/admin/staff/${id}/files`, { admin: true });
   wireCountersign(v, (b) => { const a = r.signed.find((x) => x.doc_id === Number(b.dataset.csign)); return { docId: a.doc_id, userId: id, title: a.title, name: r.user.name, initialPages: a.initial_pages, statement: a.sign_statement }; });
   wireDeletes(v);
+}
+
+// ================= Montana MW-4 (state withholding), added 2026-12-08 =================
+const MW4_INFO = 'https://revenue.mt.gov/publications/montana-employees-withholding-allowance-and-exemption-certificate-form-mw-4';
+const mw4Url = (id, dl) => `/api/mw4/${id}/pdf${dl ? '?dl=1' : ''}`;
+const mw4List = (rows, { empty = 'Nothing yet.' } = {}) => rows.length ? `<ul class="list">${rows.map((r, i) => `<li class="doc"><span class="ic">🧾</span>
+    <div class="grow"><b>MW-4 signed ${fmtTs(r.signed_at)}</b>${i === 0 ? ' <span class="pill approved">Current</span>' : ' <span class="pill">Replaced</span>'}
+    <div class="meta">Signed as “${esc(r.typed_name)}” · SSN ending ${esc(r.ssn_last4)} · ${esc(r.form_version)}</div></div>
+    <div class="row"><a class="btn sm" href="${mw4Url(r.id)}" target="_blank" rel="noopener">Open</a><a class="btn sm" href="${mw4Url(r.id, true)}">⬇ Download</a></div></li>`).join('')}</ul>`
+  : `<p class="empty">${esc(empty)}</p>`;
+
+const radio = (name, value, cur, label, help) => `<label class="opt"><input type="radio" name="${name}" value="${value}" ${cur === value ? 'checked' : ''}>
+  <span>${label}${help ? `<span class="help">${help}</span>` : ''}</span></label>`;
+
+function mw4Form(p) {
+  const v = (k) => esc(p && p[k] != null ? p[k] : '');
+  const ws = (p && p.ws) || {};
+  return `<form class="f mw4" id="mw4Form" autocomplete="off">
+    <h3>Your information</h3>
+    <div class="two">
+      <div><label>First name and middle initial</label><input type="text" name="first" maxlength="60" required value="${v('first')}"></div>
+      <div><label>Last name</label><input type="text" name="last" maxlength="60" required value="${v('last')}"></div>
+    </div>
+    <label>Social Security Number</label>
+    <input type="text" name="ssn" inputmode="numeric" maxlength="11" autocomplete="off" ${p && p.ssn_last4 ? `placeholder="On file: •••-••-${esc(p.ssn_last4)} (leave blank to keep)"` : 'required placeholder="123-45-6789"'}>
+    <label>Physical address</label><input type="text" name="address" maxlength="120" required value="${v('address')}">
+    <div class="three">
+      <div><label>City</label><input type="text" name="city" maxlength="60" required value="${v('city')}"></div>
+      <div><label>State</label><input type="text" name="state" maxlength="2" required value="${v('state') || 'MT'}"></div>
+      <div><label>ZIP code</label><input type="text" name="zip" inputmode="numeric" maxlength="10" required value="${v('zip')}"></div>
+    </div>
+
+    <h3>1–2. Filing status</h3>
+    <p class="help">Pick the federal filing status you will use when you file your tax return.</p>
+    <div class="opts">
+      ${radio('status', '1a', p ? p.status : '1a', '1a. Single or married filing separately', 'If you have more than one job, also fill in the Multiple Jobs Worksheet below.')}
+      ${radio('status', '1b', p && p.status, '1b. Married filing jointly or qualifying surviving spouse', 'If you and your spouse have more than one job between you, see line 2.')}
+      ${radio('status', '1c', p && p.status, '1c. Head of household')}
+      ${radio('status', '2', p && p.status, '2. Married filing jointly with both spouses working', 'Only if you and your spouse both work and earn similar amounts. If one earns a lot more, or either of you has several jobs, pick 1b and use the worksheet instead.')}
+      ${radio('status', '', p ? p.status : '1a', 'Leave lines 1 and 2 blank', 'Only if you fill in line 4, or claim exemption c or d.')}
+    </div>
+
+    <details class="sub" ${ws.l1 || ws.l2a || ws.l2b ? 'open' : ''}><summary><b>Multiple Jobs Worksheet</b> <span class="meta">— if you have more than one job, or 1b with both spouses working</span></summary>
+      <p class="help">Fill this in on the MW-4 for your highest-paying job. The amounts in lines 1, 2a and 2b come from the tables on pages 5–6 of the <a href="${MW4_INFO}" target="_blank" rel="noopener">state's MW-4 instructions</a>.</p>
+      <label>1. Two jobs: amount from the table</label><input type="text" name="ws_l1" inputmode="decimal" value="${esc(ws.l1 || '')}" placeholder="$">
+      <div class="two">
+        <div><label>2a. Three jobs: two highest-paying</label><input type="text" name="ws_l2a" inputmode="decimal" value="${esc(ws.l2a || '')}" placeholder="$"></div>
+        <div><label>2b. Three jobs: with the third</label><input type="text" name="ws_l2b" inputmode="decimal" value="${esc(ws.l2b || '')}" placeholder="$"></div>
+      </div>
+      <label>3. Pay periods a year for the highest-paying job <span class="meta">(weekly 52, every other week 26, monthly 12)</span></label>
+      <input type="text" name="ws_l3" inputmode="numeric" value="${esc(ws.l3 || '')}">
+      <p class="help" id="wsOut"></p>
+    </details>
+
+    <h3>3. Extra withholding</h3>
+    <label>Any extra amount you want withheld each pay period <span class="meta">(optional)</span></label>
+    <input type="text" name="extra" inputmode="decimal" value="${v('extra')}" placeholder="$">
+
+    <details class="sub" ${p && p.specified ? 'open' : ''}><summary><b>4. Specified withholding</b> <span class="meta">— most employees leave this blank</span></summary>
+      <p class="help">Withhold only this amount each pay period instead of the standard calculation. <b>If you fill this in, leave lines 1, 2 and 3 blank.</b> It could mean too little tax is withheld and you owe when you file.</p>
+      <input type="text" name="specified" inputmode="decimal" value="${v('specified')}" placeholder="$">
+    </details>
+
+    <details class="sub" ${p && p.exempt ? 'open' : ''}><summary><b>5. Exemption from Montana withholding</b> <span class="meta">— most people leave this blank</span></summary>
+      <div class="opts">
+        ${radio('exempt', '', p ? p.exempt || '' : '', 'Not exempt')}
+        ${radio('exempt', 'a', p && p.exempt, 'a. I am an enrolled member of a registered tribe, I live on the reservation of that tribe, and I earn wages from work performed on that reservation.', 'You must also complete line 1 or 2.')}
+        ${radio('exempt', 'b', p && p.exempt, 'b. I am a member of the Reserve or National Guard and my pay is earned under U.S.C. Title 10.', 'You must also complete line 1 or 2.')}
+        ${radio('exempt', 'c', p && p.exempt, 'c. I am a North Dakota resident.')}
+        ${radio('exempt', 'd', p && p.exempt, 'd. I am a resident of another state living in Montana solely to be with my spouse, who is a resident of the same state and a member of the U.S. armed forces assigned to a military location in Montana.')}
+      </div>
+    </details>
+
+    <h3>Sign</h3>
+    <p class="statement">Under penalty of false swearing, I declare that I have examined this certificate and, to the best of my knowledge and belief, it is true, correct, and complete.</p>
+    <label>Type your full name as your signature</label>
+    <input type="text" name="typed_name" maxlength="120" required autocomplete="off">
+    <label class="check"><input type="checkbox" name="agree" required> I agree that typing my name is my signature on this Form MW-4.</label>
+    <div class="err" id="mw4Err"></div>
+    <div class="row end"><button class="btn" type="button" id="mw4Cancel">Cancel</button><button class="btn primary" type="submit">Sign and send to Mother Puppers</button></div>
+  </form>`;
+}
+
+function wireMw4Form(v, { onDone, onCancel }) {
+  const f = $('mw4Form');
+  const n = (x) => Number(String(x || '').replace(/[$,\s]/g, '')) || 0;
+  const wsCalc = () => {
+    const l2c = n(f.elements.ws_l2a.value) + n(f.elements.ws_l2b.value);
+    const annual = l2c || n(f.elements.ws_l1.value);
+    const per = n(f.elements.ws_l3.value);
+    $('wsOut').innerHTML = annual && per
+      ? `${l2c ? `2c. $${l2c.toFixed(2)} · ` : ''}4. <b>$${(annual / per).toFixed(2)}</b> a pay period. <button class="btn sm" type="button" id="wsUse">Put it on line 3</button>`
+      : annual ? 'Enter line 3 to work out line 4.' : '';
+    if ($('wsUse')) $('wsUse').onclick = () => { f.elements.extra.value = (annual / per).toFixed(2); toast('Line 3 updated: add any other extra amount yourself'); };
+  };
+  for (const k of ['ws_l1', 'ws_l2a', 'ws_l2b', 'ws_l3']) f.elements[k].addEventListener('input', wsCalc);
+  wsCalc();
+  $('mw4Cancel').onclick = onCancel;
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    $('mw4Err').textContent = '';
+    const body = Object.fromEntries(['first', 'last', 'ssn', 'address', 'city', 'state', 'zip', 'extra', 'specified', 'ws_l1', 'ws_l2a', 'ws_l2b', 'ws_l3', 'typed_name'].map((k) => [k, f.elements[k].value]));
+    body.status = (f.querySelector('input[name="status"]:checked') || {}).value || '';
+    body.exempt = (f.querySelector('input[name="exempt"]:checked') || {}).value || '';
+    body.agree = f.elements.agree.checked;
+    const b = f.querySelector('button[type="submit"]'); b.disabled = true;
+    try { await send('POST', '/api/mw4', body); toast('Signed — thank you!'); onDone(); }
+    catch (err) { if (err.message !== 'Not signed in') { $('mw4Err').textContent = err.message; $('mw4Err').scrollIntoView({ block: 'center' }); } }
+    finally { b.disabled = false; }
+  };
+}
+
+VIEWS.mw4 = { async render(v, arg) {
+  const r = await api('/api/mw4');
+  const filling = arg === 'new' || (!me.is_admin && !r.mine.length && !r.not_needed);
+  let html = '';
+  if (!r.enabled) html = '<div class="card"><p class="err">MW-4 forms aren’t set up yet. Please tell Darrell or Tammie.</p></div>';
+  else if (filling) {
+    html = `<div class="card"><h2>Montana MW-4 <span class="meta">— Employee’s Withholding and Exemption Certificate</span></h2>
+      <p class="help">This tells Mother Puppers how much Montana income tax to take out of your pay. It fills in the state’s official ${esc(r.form_version)} form, which you can download once you sign. Questions? See the <a href="${MW4_INFO}" target="_blank" rel="noopener">Department of Revenue’s instructions</a>. Your Social Security Number is stored encrypted and only owners can open your form.</p>
+      ${mw4Form(r.prefill)}</div>`;
+  } else {
+    html = `<div class="card"><div class="row"><h2>My Montana MW-4</h2><span class="spacer"></span><a class="btn small primary" href="#mw4/new">${r.mine.length ? 'Fill out a new one' : 'Fill one out'}</a></div>
+      <p class="help" style="margin-top:-6px">Fill out a new one if your filing status, jobs or extra withholding change. The state suggests a new one every year.</p>
+      ${mw4List(r.mine, { empty: r.not_needed ? 'Mother Puppers doesn’t need an MW-4 from you.' : 'Not filled out yet.' })}</div>`;
+  }
+  if (me.is_admin && !filling) html += await mw4Admin();
+  v.innerHTML = html;
+  if (filling && r.enabled) wireMw4Form(v, { onDone: () => { location.hash = 'mw4'; reload(); }, onCancel: () => { if (location.hash === '#mw4/new') history.back(); else location.hash = 'home'; } });
+  if (me.is_admin && !filling) wireMw4Admin(v);
+} };
+
+let mw4AdminData = null;
+async function mw4Admin() {
+  const a = mw4AdminData = await api('/api/admin/mw4');
+  const e = a.employer || {};
+  const ef = (k, label, extra = '') => `<div><label>${label}</label><input type="text" name="${k}" value="${esc(e[k] || '')}" ${extra}></div>`;
+  const rows = a.staff.map((s) => `<tr><td><span class="dot" style="background:${esc(s.color)}"></span><a href="#staff/${s.id}">${esc(s.name)}</a></td>
+    <td>${s.latest ? `<span class="signed">✓ ${fmtTs(s.latest.signed_at)}</span>` : s.not_needed ? '<span class="meta">not needed</span>' : '<span class="unsigned">not yet</span>'}</td>
+    <td>${s.latest ? `<a class="btn sm" href="${mw4Url(s.latest.id)}" target="_blank" rel="noopener">Open</a> <a class="btn sm" href="${mw4Url(s.latest.id, true)}">⬇</a>` : ''}</td>
+    <td><label class="check"><input type="checkbox" data-needed="${s.id}" ${s.not_needed ? '' : 'checked'}> Needs one</label></td></tr>`).join('');
+  return `<div class="card"><h2>Everyone’s MW-4 <span class="meta">(admins only)</span></h2>
+      <p class="help" style="margin-top:-6px">Untick “Needs one” for anyone who doesn’t get a paycheck from Mother Puppers (contractors); they won’t be asked. Older forms are on each person’s staff page.</p>
+      <div class="scroll"><table class="t"><tr><th>Name</th><th>Current MW-4</th><th></th><th></th></tr>${rows}</table></div></div>
+    <details class="card" ${e.name ? '' : 'open'}><summary><b>Employer details printed on every MW-4</b>${e.name ? ` <span class="meta">— ${esc(e.name)}</span>` : ' <span class="unsigned">— not filled in yet</span>'}</summary>
+      <form class="f" id="mw4Employer">
+        <div class="two">${ef('name', 'Name')}${ef('fein', 'Federal Employer ID Number (FEIN)', 'placeholder="12-3456789"')}${ef('address', 'Mailing address')}${ef('wt_account', 'MT Withholding Account ID', 'placeholder="123456789-WTH-001"')}</div>
+        <div class="three">${ef('city', 'City')}${ef('state', 'State', 'maxlength="2"')}${ef('zip', 'ZIP code')}</div>
+        <button class="btn small primary" type="submit" style="margin-top:10px">Save employer details</button>
+        <p class="help">Changes show on every MW-4 the next time it’s opened.</p>
+      </form></details>`;
+}
+function wireMw4Admin(v) {
+  $('mw4Employer').onsubmit = async (e) => {
+    e.preventDefault();
+    const body = Object.fromEntries(['name', 'fein', 'address', 'city', 'state', 'zip', 'wt_account'].map((k) => [k, val($('mw4Employer'), k)]));
+    try { await send('PUT', '/api/admin/mw4/employer', body); toast('Saved'); reload(); } catch (err) { fail(err); }
+  };
+  for (const c of v.querySelectorAll('[data-needed]')) c.onchange = async () => {
+    try { await send('PUT', `/api/admin/mw4/needed/${c.dataset.needed}`, { needed: c.checked }); toast('Saved'); reload(); } catch (err) { fail(err); }
+  };
 }
 
 // ================= Admin: activity =================

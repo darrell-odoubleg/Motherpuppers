@@ -18,6 +18,7 @@ const Database = require('better-sqlite3');
 const mpauth = require('../../shared/mpauth');
 const pawpartner = require('./pawpartner');
 const signedCopies = require('./signed');
+const mw4Forms = require('./mw4');
 
 const PORT = Number(process.env.PORT) || 5300;
 const TZ = process.env.TZ_NAME || 'America/Denver';
@@ -153,6 +154,11 @@ db.exec(`INSERT OR IGNORE INTO doc_versions (doc_id, version, file, orig_name, s
   SELECT id, version, file, orig_name, size, COALESCE(updated_at, created_at) FROM documents`);
 const getSetting = (k) => (db.prepare('SELECT value FROM settings WHERE key = ?').get(k) || {}).value || null;
 const setSetting = (k, v) => db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(k, v == null ? null : String(v));
+
+const mw4 = mw4Forms({ db, tz: TZ, getSetting, setSetting });
+// Staff an admin marked as not needing an MW-4 (contractors): ids in settings.mw4_not_needed.
+const mw4NotNeeded = () => { try { return new Set(JSON.parse(getSetting('mw4_not_needed') || '[]')); } catch { return new Set(); } };
+const mw4Missing = (uid) => mw4.enabled() && !mw4NotNeeded().has(uid) && !mw4.latest(uid);
 
 const log = (uid, action, detail) => db.prepare('INSERT INTO activity (user_id, action, detail, at) VALUES (?, ?, ?, ?)').run(uid, action, detail || null, Date.now());
 
@@ -298,6 +304,7 @@ app.get('/api/home', requireUser, (req, res) => {
     my_expiring: db.prepare('SELECT id, title, expires FROM staff_files WHERE user_id = ? AND staff_visible = 1 AND expires IS NOT NULL AND expires <= ? ORDER BY expires').all(req.user.id, addDays(t, 30)),
     my_shifts: scheduleFor(req.user.id, t, addDays(t, 13)),
     my_source: scheduleSource(req.user.id),
+    mw4_missing: mw4Missing(req.user.id),
   };
   if (req.user.is_admin) {
     out.admin = {
@@ -641,6 +648,7 @@ app.get('/api/admin/staff', requireAdmin, (req, res) => {
     return {
       ...s, hr: s.apps.includes('hr'),
       unsigned: docsToSign(s.id).length,
+      mw4_missing: s.active && s.apps.includes('hr') && mw4Missing(s.id),
       pawpartner: personFor(s.id),
       grooming: isGroomer(s.id),
       next_shift: scheduleSource(s.id) === 'none' ? null : (() => { const p = personFor(s.id); return p ? db.prepare("SELECT start_date, start_time, end_time, job FROM pp_events WHERE person = ? AND kind = 'shift' AND start_date >= ? ORDER BY start_date, start_time LIMIT 1").get(p, t) || null : null; })(),
@@ -659,6 +667,8 @@ app.get('/api/admin/staff/:id', requireAdmin, (req, res) => {
     files: db.prepare('SELECT id, title, orig_name, size, expires, staff_visible, uploaded_by, created_at FROM staff_files WHERE user_id = ? ORDER BY created_at DESC').all(id)
       .map((f) => ({ ...f, uploaded_by_name: userName(f.uploaded_by) })),
     unsigned: docsToSign(id),
+    mw4: mw4.rows(id),
+    mw4_not_needed: mw4NotNeeded().has(id),
     signed: db.prepare(`SELECT a.doc_id, a.version, a.typed_name, a.initials, a.at, a.admin_at, a.admin_typed, d.admin_sign, d.initial_pages, d.sign_statement, d.title, d.version AS current_version, d.archived
       FROM acks a JOIN documents d ON d.id = a.doc_id WHERE a.user_id = ? ORDER BY a.at DESC`).all(id),
     pawpartner: personFor(id),
@@ -896,6 +906,50 @@ app.post('/api/admin/schedule/refresh', requireAdmin, h(async (req, res) => {
   const n = await syncSchedule().catch((err) => { throw httpErr(502, `PawPartner: ${err.message}`); });
   log(req.user.id, 'schedule', `Refreshed the PawPartner schedule (${n} entries)`);
   res.json({ ok: true, count: n, sync: syncInfo() });
+}));
+
+// ---- Montana MW-4 (state withholding) ----------------------------------------------------------
+app.get('/api/mw4', requireUser, h((req, res) => {
+  res.json({
+    enabled: mw4.enabled(), form_version: mw4.FORM_VERSION, not_needed: mw4NotNeeded().has(req.user.id),
+    mine: mw4.rows(req.user.id), prefill: mw4.enabled() ? mw4.prefill(req.user.id) : null,
+  });
+}));
+app.post('/api/mw4', requireUser, h((req, res) => {
+  const r = mw4.submit(req.user.id, req.body || {}, req.ip);
+  log(req.user.id, 'mw4', 'Signed a Montana MW-4 (state withholding)');
+  res.json({ ok: true, ...r });
+}));
+app.get('/api/mw4/:id/pdf', requireUser, h(async (req, res) => {
+  const row = mw4.byId(Number(req.params.id));
+  if (!row || (row.user_id !== req.user.id && !req.user.is_admin)) throw httpErr(404, 'Not found');
+  const buf = await mw4.pdf(row);
+  if (row.user_id !== req.user.id) log(req.user.id, 'mw4', `Opened ${userName(row.user_id)}'s MW-4`);
+  const d = new Date(row.signed_at).toLocaleDateString('en-CA', { timeZone: TZ });
+  const name = `MW-4 ${userName(row.user_id)} ${d}.pdf`.replace(/[^\w .-]/g, '');
+  res.set('Content-Type', 'application/pdf');
+  res.set('Content-Disposition', `${req.query.dl ? 'attachment' : 'inline'}; filename="${name}"`);
+  res.send(buf);
+}));
+app.get('/api/admin/mw4', requireAdmin, (req, res) => {
+  const skip = mw4NotNeeded();
+  res.json({
+    enabled: mw4.enabled(), form_version: mw4.FORM_VERSION, employer: mw4.employer(),
+    staff: staffList().map((s) => ({ id: s.id, name: s.name, color: s.color, not_needed: skip.has(s.id), latest: mw4.summary(mw4.latest(s.id)) })),
+  });
+});
+app.put('/api/admin/mw4/employer', requireAdmin, h((req, res) => {
+  const e = mw4.saveEmployer(req.body || {});
+  log(req.user.id, 'mw4', 'Updated the employer details printed on MW-4 forms');
+  res.json({ ok: true, employer: e });
+}));
+app.put('/api/admin/mw4/needed/:id', requireAdmin, h((req, res) => {
+  const id = staffId(req, res); if (id == null) return;
+  const skip = mw4NotNeeded();
+  if (req.body && req.body.needed === false) skip.add(id); else skip.delete(id);
+  setSetting('mw4_not_needed', JSON.stringify([...skip]));
+  log(req.user.id, 'mw4', `${userName(id)}: MW-4 ${skip.has(id) ? 'not needed' : 'needed'}`);
+  res.json({ ok: true });
 }));
 
 // ---- errors + static -----------------------------------------------------------------------------
