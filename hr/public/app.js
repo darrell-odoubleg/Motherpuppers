@@ -14,12 +14,25 @@ const send = (method, path, body) => api(path, body instanceof FormData
   ? { method, body }
   : { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
 
-function toast(msg) {
+function toast(msg, ms = 2800) {
   const t = $('toast');
   t.textContent = msg;
   t.classList.remove('hidden');
   clearTimeout(toast.t);
-  toast.t = setTimeout(() => t.classList.add('hidden'), 2800);
+  toast.t = setTimeout(() => t.classList.add('hidden'), ms);
+}
+// What a save or reminder did about emails: { sent, no_email, failed, ready } from the server.
+function emailedText(e) {
+  if (!e) return '';
+  const parts = [];
+  if (e.sent.length) parts.push(`Emailed ${e.sent.join(', ')}`);
+  if (e.no_email.length) parts.push(`no email on file for ${e.no_email.join(', ')}`);
+  if (e.failed.length) parts.push(e.ready ? `email failed for ${e.failed.join(', ')} (see Activity)` : 'staff email isn’t set up yet');
+  return parts.join(' · ');
+}
+const toastEmailed = (prefix, e) => { const t = emailedText(e); toast(t ? `${prefix}${prefix ? ' · ' : ''}${t}` : prefix || 'Nobody needed an email', t ? 7000 : 2800); };
+async function sendReminder(body) {
+  try { toastEmailed('', await send('POST', '/api/admin/remind', body)); return true; } catch (err) { fail(err); return false; }
 }
 const fail = (err) => { if (err.message !== 'Not signed in') toast(err.message); };
 
@@ -127,6 +140,7 @@ VIEWS.home = { async render(v) {
   const alerts = [];
   for (const d of h.to_sign) alerts.push(`<div class="alert warn">Please read and sign <a href="#policies">${esc(d.title)}</a>.</div>`);
   for (const f of h.my_expiring) alerts.push(`<div class="alert warn">Your <b>${esc(f.title)}</b> ${f.expires < me.today ? 'expired' : 'expires'} ${fmtD(f.expires)}. Upload the new one on <a href="#myinfo">My info</a>.</div>`);
+  if (!me.email) alerts.push('<div class="alert">Add your email on <a href="#myinfo">My files</a> so we can let you know when there’s something to sign.</div>');
   if (h.mw4_missing) alerts.push('<div class="alert warn">Please fill out and sign your <a href="#mw4">Montana MW-4</a> (state tax withholding form).</div>');
   if (h.admin) {
     for (const a of h.admin.countersign) alerts.push(`<div class="alert warn">${a.mine ? `Your <b>${esc(a.title)}</b> is waiting for the other owner to sign for Mother Puppers.`
@@ -541,8 +555,8 @@ async function editDoc(d) {
       fd.append('assignees', JSON.stringify([...form.querySelectorAll('input[name="who"]:checked')].map((c) => Number(c.value))));
       if (d) fd.append('archived', form.elements.archived.checked ? '1' : '0');
       if (form.elements.file.files[0]) fd.append('file', form.elements.file.files[0]);
-      await send(d ? 'PUT' : 'POST', d ? `/api/admin/documents/${d.id}` : '/api/admin/documents', fd);
-      toast('Saved'); reload();
+      const r = await send(d ? 'PUT' : 'POST', d ? `/api/admin/documents/${d.id}` : '/api/admin/documents', fd);
+      toastEmailed('Saved', r.emailed); reload();
     },
   });
   // Contracts and Handbooks start with their standard wording (editable). Switching section swaps
@@ -579,9 +593,14 @@ async function whoSigned(id) {
           ${r.admin_sign ? `<td>${!a ? '' : a.admin_at ? `<span class="signed">✓ ${esc(a.admin_name)}</span><div class="meta">${fmtTs(a.admin_at)}</div>`
             : s.id === me.id ? '<span class="meta">The other owner signs yours</span>' : `<button class="btn sm primary" data-csign="${s.id}">Sign</button>`}</td>` : ''}
           <td>${a ? `<a class="btn sm" href="${signedUrl(r.id, s.id, a.version)}">⬇ Signed copy</a>` : ''}</td></tr>`;
-        }).join('')}</table></div>`,
+        }).join('')}</table></div>
+        ${(() => { const left = r.staff.filter((x) => x.assigned && !x.signed); if (!left.length) return '';
+          const noMail = left.filter((x) => !x.has_email).map((x) => x.name);
+          return `<div class="row" style="margin-top:10px">${r.email_ready ? `<button class="btn sm" type="button" id="remindDoc">✉ Email a reminder to the ${left.length === 1 ? 'one person' : `${left.length} people`} who haven’t signed</button>` : '<span class="meta">Staff email isn’t set up yet.</span>'}
+            ${noMail.length ? `<span class="meta">No email on file: ${esc(noMail.join(', '))}</span>` : ''}</div>`; })()}`,
       ok: null, cancel: 'Close',
     });
+    if ($('remindDoc')) $('remindDoc').onclick = async () => { $('remindDoc').disabled = true; if (await sendReminder({ doc_id: r.id })) $('dlg').close(); else $('remindDoc').disabled = false; };
     wide(!!r.admin_sign);
     wireCountersign($('dlgForm'), (b) => ({ docId: r.id, userId: Number(b.dataset.csign), title: r.title, name: r.staff.find((x) => x.id === Number(b.dataset.csign)).name, initialPages: r.initial_pages, statement: r.sign_statement }));
   } catch (err) { fail(err); }
@@ -621,10 +640,17 @@ function uploadDialog(url, { admin = false } = {}) {
 
 VIEWS.myinfo = { async render(v) {
   const files = await api('/api/files');
-  v.innerHTML = `<div class="card"><div class="row"><h2>My certificates &amp; files</h2><span class="spacer"></span><button class="btn small" id="upFile">+ Upload</button></div>
+  v.innerHTML = `<div class="card"><h2>My email</h2>
+    <p class="help" style="margin-top:-6px">We’ll email you here when you have documents to sign.</p>
+    <form class="f inl" id="myEmail"><input type="email" name="email" maxlength="200" autocapitalize="none" spellcheck="false" value="${esc(me.email || '')}" placeholder="name@example.com"><button class="btn small primary" type="submit">Save</button></form></div>
+    <div class="card"><div class="row"><h2>My certificates &amp; files</h2><span class="spacer"></span><button class="btn small" id="upFile">+ Upload</button></div>
     <p class="help" style="margin-top:-6px">Pet CPR, grooming certificates and the like. Contact and pay details are kept in payroll, not here.</p>
     ${fileList(files, { canDelete: (f) => f.mine })}</div>`;
   $('upFile').onclick = () => uploadDialog('/api/files');
+  $('myEmail').onsubmit = async (e) => {
+    e.preventDefault();
+    try { const r = await send('PUT', '/api/me/email', { email: val($('myEmail'), 'email') }); me.email = r.email; toast(r.email ? 'Saved' : 'Email removed'); } catch (err) { fail(err); }
+  };
   wireDeletes(v);
 } };
 
@@ -635,7 +661,7 @@ VIEWS.staff = { admin: true, async render(v, arg) {
   const on = list.filter((s) => s.active), off = list.filter((s) => !s.active);
   const row = (s) => {
     const needs = s.hr ? [s.unsigned && `${s.unsigned} to sign`, s.mw4_missing && 'MW-4', s.expiring && `${s.expiring} expiring`].filter(Boolean) : [];
-    return `<tr class="click" data-id="${s.id}"><td><span class="dot" style="background:${esc(s.color)}"></span><b>${esc(s.name)}</b>${s.is_admin ? ' <span class="pill">Admin</span>' : ''}</td>
+    return `<tr class="click" data-id="${s.id}"><td><span class="dot" style="background:${esc(s.color)}"></span><b>${esc(s.name)}</b>${s.is_admin ? ' <span class="pill">Admin</span>' : ''}${s.active && s.hr && !s.email ? ' <span class="pill pending" title="No email: they won’t get “documents to sign” emails">no email</span>' : ''}</td>
       <td>${accessChips(s)}</td>
       <td>${s.next_shift ? `${fmtD(s.next_shift.start_date, false)} ${fmtT(s.next_shift.start_time)}–${fmtT(s.next_shift.end_time)}` : s.grooming ? '<span class="meta">groomer</span>' : s.pawpartner ? '<span class="meta">none scheduled</span>' : '<span class="meta">not in PawPartner</span>'}</td>
       <td class="${needs.length ? 'unsigned' : 'signed'}">${!s.active ? '' : needs.length ? esc(needs.join(', ')) : s.hr ? '✓' : ''}</td></tr>`;
@@ -661,12 +687,14 @@ const loginFields = (u) => `
     <div><label>${u ? 'New password <span class="meta">(leave blank to keep)</span>' : 'Password'}</label><input type="text" name="password" maxlength="100" autocomplete="off" ${u ? '' : 'required'} placeholder="${u ? '' : 'At least 6 characters'}"></div>
     <div><label>Color <span class="meta">(their check marks)</span></label><input type="color" name="color" value="${esc(u ? u.color : COLORS[Math.floor(Math.random() * COLORS.length)])}"></div>
   </div>
+  <label>Email <span class="meta">(for “you have documents to sign” emails)</span></label>
+  <input type="email" name="email" maxlength="200" autocomplete="off" autocapitalize="none" spellcheck="false" value="${esc(u ? u.email || '' : '')}" placeholder="name@example.com">
   <label>Can use</label>
   <div class="row access">${SITES.map(([k, l]) => `<label class="check"><input type="checkbox" name="app" value="${k}" ${!u || u.apps.includes(k) ? 'checked' : ''}> ${l}</label>`).join('')}</div>
   <label class="check"><input type="checkbox" name="is_admin" ${u && u.is_admin ? 'checked' : ''}> Admin — can use everything and manage staff, documents and the cleaning lists</label>
   ${u ? `<label class="check"><input type="checkbox" name="active" ${u.active ? 'checked' : ''}> Active — untick when someone leaves (they can't sign in; their history stays)</label>` : ''}`;
 const loginBody = (f, u) => ({
-  name: val(f, 'name'), username: val(f, 'username'), password: val(f, 'password'), color: val(f, 'color'),
+  name: val(f, 'name'), username: val(f, 'username'), password: val(f, 'password'), color: val(f, 'color'), email: val(f, 'email'),
   apps: [...f.querySelectorAll('input[name="app"]:checked')].map((c) => c.value),
   is_admin: f.elements.is_admin.checked, ...(u ? { active: f.elements.active.checked } : {}),
 });
@@ -694,10 +722,11 @@ async function staffDetail(v, id) {
   const r = await api(`/api/admin/staff/${id}`);
   v.innerHTML = `<a class="back" href="#staff">‹ All staff</a>
     <h2><span class="dot" style="background:${esc(r.user.color)}"></span>${esc(r.user.name)} <span class="meta">(${esc(r.user.username)})</span>${r.user.active ? '' : ' <span class="pill">Turned off</span>'}</h2>
-    <div class="card loginsum"><div class="row"><div><b>Login &amp; access</b><div class="meta">Username <b>${esc(r.user.username)}</b> · can use ${accessChips(r.user)}</div></div>
+    <div class="card loginsum"><div class="row"><div><b>Login &amp; access</b><div class="meta">Username <b>${esc(r.user.username)}</b> · can use ${accessChips(r.user)}</div>
+      <div class="meta">Email ${r.user.email ? `<b>${esc(r.user.email)}</b>` : '<span class="unsigned">none — add one so they get “documents to sign” emails</span>'}</div></div>
       <span class="spacer"></span><button class="btn small" id="editLogin">Change login / access</button></div>
       ${r.user.apps.includes('hr') || r.user.is_admin ? '' : '<p class="help" style="margin:6px 0 0">No HR portal access: they won’t see documents or their schedule here.</p>'}</div>
-    ${r.unsigned.length ? `<div class="alert warn">Not signed: ${r.unsigned.map((d) => esc(d.title)).join(', ')}</div>` : ''}
+    ${r.to_sign.length ? `<div class="alert warn">Still to sign: ${r.to_sign.map(esc).join(', ')}${r.user.email && r.email_ready ? ` <button class="btn sm" id="remindOne">✉ Email ${esc(r.user.name)} a reminder</button>` : ''}</div>` : ''}
     <div class="grid" style="margin-top:16px">
       <div class="card"><h2>Notes <span class="meta">(admins only)</span></h2>
         <form class="f" id="noteForm"><div class="row"><select name="kind" style="width:auto">${NOTE_KINDS.map((k) => `<option>${k}</option>`).join('')}</select></div>
@@ -742,6 +771,7 @@ async function staffDetail(v, id) {
     try { await send('DELETE', `/api/admin/notes/${b.dataset.delnote}`); toast('Deleted'); reload(); } catch (err) { fail(err); }
   };
   $('editLogin').onclick = () => loginDialog(r.user);
+  if ($('remindOne')) $('remindOne').onclick = () => sendReminder({ user_ids: [id] });
   $('aUp').onclick = () => uploadDialog(`/api/admin/staff/${id}/files`, { admin: true });
   wireCountersign(v, (b) => { const a = r.signed.find((x) => x.doc_id === Number(b.dataset.csign)); return { docId: a.doc_id, userId: id, title: a.title, name: r.user.name, initialPages: a.initial_pages, statement: a.sign_statement }; });
   wireDeletes(v);
@@ -883,11 +913,12 @@ async function mw4Admin() {
   const e = a.employer || {};
   const ef = (k, label, extra = '') => `<div><label>${label}</label><input type="text" name="${k}" value="${esc(e[k] || '')}" ${extra}></div>`;
   const rows = a.staff.map((s) => `<tr><td><span class="dot" style="background:${esc(s.color)}"></span><a href="#staff/${s.id}">${esc(s.name)}</a></td>
-    <td>${s.latest ? `<span class="signed">✓ ${fmtTs(s.latest.signed_at)}</span>` : s.not_needed ? '<span class="meta">not needed</span>' : '<span class="unsigned">not yet</span>'}</td>
+    <td>${s.latest ? `<span class="signed">✓ ${fmtTs(s.latest.signed_at)}</span>` : s.not_needed ? '<span class="meta">not needed</span>' : `<span class="unsigned">not yet</span>${s.email ? '' : ' <span class="pill pending">no email</span>'}`}</td>
     <td>${s.latest ? `<a class="btn sm" href="${mw4Url(s.latest.id)}" target="_blank" rel="noopener">Open</a> <a class="btn sm" href="${mw4Url(s.latest.id, true)}">⬇</a>` : ''}</td>
     <td><label class="check"><input type="checkbox" data-needed="${s.id}" ${s.not_needed ? '' : 'checked'}> Needs one</label></td></tr>`).join('');
   return `<div class="card"><h2>Everyone’s MW-4 <span class="meta">(admins only)</span></h2>
       <p class="help" style="margin-top:-6px">Untick “Needs one” for anyone who doesn’t get a paycheck from Mother Puppers (contractors); they won’t be asked. Older forms are on each person’s staff page.</p>
+      ${a.email_ready && a.staff.some((s) => !s.latest && !s.not_needed) ? '<button class="btn sm" type="button" id="remindMw4">✉ Email a reminder to everyone who still needs one</button>' : ''}
       <div class="scroll"><table class="t"><tr><th>Name</th><th>Current MW-4</th><th></th><th></th></tr>${rows}</table></div></div>
     <details class="card" ${e.name ? '' : 'open'}><summary><b>Employer details printed on every MW-4</b>${e.name ? ` <span class="meta">— ${esc(e.name)}</span>` : ' <span class="unsigned">— not filled in yet</span>'}</summary>
       <form class="f" id="mw4Employer">
@@ -898,6 +929,7 @@ async function mw4Admin() {
       </form></details>`;
 }
 function wireMw4Admin(v) {
+  if ($('remindMw4')) $('remindMw4').onclick = () => sendReminder({ mw4: true });
   $('mw4Employer').onsubmit = async (e) => {
     e.preventDefault();
     const body = Object.fromEntries(['name', 'fein', 'address', 'city', 'state', 'zip', 'wt_account'].map((k) => [k, val($('mw4Employer'), k)]));

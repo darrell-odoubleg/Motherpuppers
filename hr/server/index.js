@@ -117,8 +117,20 @@ const staffList = () => users.prepare('SELECT id, name, username, color, is_admi
   .filter(hasHr).map(({ apps, ...u }) => u);
 // Every login, for the admin Staff tab (including people turned off or without HR access).
 const allLogins = () => users.prepare('SELECT id, name, username, color, is_admin, active, apps, created_at FROM users ORDER BY name COLLATE NOCASE').all()
-  .map((u) => ({ ...u, apps: mpauth.parseApps(u.apps, u.is_admin) }));
+  .map((u) => ({ ...u, apps: mpauth.parseApps(u.apps, u.is_admin), email: emailOf(u.id) }));
 const userName = (id) => (users.prepare('SELECT name FROM users WHERE id = ?').get(id) || {}).name || `#${id}`;
+
+// Each employee's email (2026-12-08), for "you have documents to sign" emails. Kept in the
+// HR profiles table (its old My info email column), not in the shared logins database.
+const EMAIL_RE = /^[^\s@<>()",;:]+@[^\s@<>()",;:]+\.[a-z]{2,}$/i;
+const cleanEmail = (v) => {
+  const e = String(v == null ? '' : v).trim().toLowerCase();
+  if (e && (e.length > 200 || !EMAIL_RE.test(e))) throw httpErr(400, 'That email address doesn’t look right');
+  return e;
+};
+const emailOf = (uid) => (db.prepare('SELECT email FROM profiles WHERE user_id = ?').get(uid) || {}).email || '';
+const setEmail = (uid, email) => db.prepare(`INSERT INTO profiles (user_id, email, updated_at) VALUES (?, ?, ?)
+  ON CONFLICT(user_id) DO UPDATE SET email = excluded.email, updated_at = excluded.updated_at`).run(uid, email || null, Date.now());
 
 // Older databases: the PawPartner name a login goes by, when the first name doesn't match.
 if (!db.prepare("SELECT 1 FROM pragma_table_info('employment') WHERE name = 'pawpartner_name'").get()) {
@@ -254,9 +266,15 @@ app.post('/api/login', mpauth.loginRoute(users, 'hr'));
 app.post('/api/logout', mpauth.logoutRoute(users));
 app.all('/api/auth/ping', mpauth.pingRoute(users));
 
+app.put('/api/me/email', requireUser, h((req, res) => {
+  const e = cleanEmail((req.body || {}).email);
+  setEmail(req.user.id, e);
+  log(req.user.id, 'email', e ? 'Set their email' : 'Removed their email');
+  res.json({ ok: true, email: e });
+}));
 app.get('/api/me', requireUser, (req, res) => {
   const u = req.user;
-  res.json({ id: u.id, name: u.name, username: u.username, color: u.color, is_admin: !!u.is_admin, today: today() });
+  res.json({ id: u.id, name: u.name, username: u.username, color: u.color, is_admin: !!u.is_admin, today: today(), email: emailOf(u.id) });
 });
 
 // ---- who a document is for ------------------------------------------------------------
@@ -297,6 +315,45 @@ const docsToSign = (uid) => db.prepare(`
   WHERE d.archived = 0 AND d.requires_ack = 1 AND ${FOR_USER}
     AND NOT EXISTS (SELECT 1 FROM acks a WHERE a.doc_id = d.id AND a.user_id = ? AND a.version = d.version)
   ORDER BY d.title COLLATE NOCASE`).all(uid, uid);
+
+// ---- "you have documents to sign" emails (2026-12-08) ----
+// Everything someone still has to sign: documents, plus their MW-4 if it's missing.
+const signTodo = (uid) => [...docsToSign(uid).map((d) => d.title), ...(mw4Missing(uid) ? ['Montana MW-4 (state tax withholding form)'] : [])];
+// Who currently has a given document to sign.
+const needingDoc = (docId) => new Set(staffList().filter((s) => docsToSign(s.id).some((x) => x.id === docId)).map((s) => s.id));
+// Email each person their whole to-sign list. Never throws: the result says who got one.
+async function remind(ids, byUid, why) {
+  const out = { sent: [], no_email: [], nothing: [], failed: [], ready: notify.staffReady() };
+  const hr = new Map(staffList().map((s) => [s.id, s]));
+  for (const id of new Set(ids)) {
+    const st = hr.get(id);
+    if (!st) continue;
+    const items = signTodo(id);
+    if (!items.length) { out.nothing.push(st.name); continue; }
+    const to = emailOf(id);
+    if (!to) { out.no_email.push(st.name); continue; }
+    if (!out.ready) { out.failed.push(st.name); continue; }
+    try {
+      await notify.remindToSign({ to, name: st.name, items });
+      out.sent.push(st.name);
+      log(byUid, 'email', `Emailed ${st.name} about ${items.length} to sign (${why})`);
+    } catch (err) {
+      out.failed.push(st.name);
+      console.error(`Reminder to ${st.name} failed:`, err.message);
+      log(byUid, 'email', `Email to ${st.name} failed: ${err.message}`.slice(0, 300));
+    }
+  }
+  return out;
+}
+app.post('/api/admin/remind', requireAdmin, h(async (req, res) => {
+  const b = req.body || {};
+  let ids = [], why = 'reminder';
+  if (b.doc_id) { ids = [...needingDoc(Number(b.doc_id))]; why = `reminder: ${(db.prepare('SELECT title FROM documents WHERE id = ?').get(Number(b.doc_id)) || {}).title || 'document'}`; }
+  else if (b.mw4) { ids = staffList().filter((x) => mw4Missing(x.id)).map((x) => x.id); why = 'MW-4 reminder'; }
+  else if (Array.isArray(b.user_ids)) ids = b.user_ids.map(Number);
+  if (!notify.staffReady()) throw httpErr(503, 'Staff email isn’t set up yet (Mother Puppers Microsoft 365 sign-in needed)');
+  res.json(await remind(ids, req.user.id, why));
+}));
 
 app.get('/api/home', requireUser, (req, res) => {
   const t = today();
@@ -537,7 +594,7 @@ app.delete('/api/admin/documents/:id', requireAdmin, h((req, res) => {
   res.json({ ok: true });
 }));
 
-app.post('/api/admin/documents', requireAdmin, takeFile, h((req, res) => {
+app.post('/api/admin/documents', requireAdmin, takeFile, h(async (req, res) => {
   const title = str(req.body.title, 150);
   if (!title) throw httpErr(400, 'Add a title');
   const assign = readAssign(req.body);
@@ -553,7 +610,9 @@ app.post('/api/admin/documents', requireAdmin, takeFile, h((req, res) => {
     return id;
   })();
   log(req.user.id, 'document', `Added “${title}” for ${assignText(assign)}`);
-  res.json({ ok: true, id });
+  // Everyone who now has it to sign gets an email (not the admin who added it).
+  const emailed = await remind([...needingDoc(Number(id))].filter((u) => u !== req.user.id), req.user.id, `new: ${title}`);
+  res.json({ ok: true, id, emailed });
 }));
 
 // Signature-page wording: what was typed, else the standard wording for the section (Contracts, Handbook).
@@ -573,13 +632,14 @@ const defaultStatement = (category) => {
 const statementFor = (body) => str(body.sign_statement, 3000) || defaultStatement(body.category);
 
 // Edit details; a new file makes a new version that everyone must sign again.
-app.put('/api/admin/documents/:id', requireAdmin, takeFile, h((req, res) => {
+app.put('/api/admin/documents/:id', requireAdmin, takeFile, h(async (req, res) => {
   const d = db.prepare('SELECT * FROM documents WHERE id = ?').get(Number(req.params.id));
   if (!d) throw httpErr(404, 'Not found');
   const title = str(req.body.title, 150);
   if (!title) throw httpErr(400, 'Add a title');
   const assign = readAssign(req.body);
   const before = d.assign_all ? 'everyone' : assignText({ all: 0, ids: assigneeIds(d.id) });
+  const neededBefore = needingDoc(d.id);
   let file = { file: d.file, orig_name: d.orig_name, size: d.size }, version = d.version;
   if (req.file) { file = saveUpload(req.file); version += 1; }
   db.transaction(() => {
@@ -594,7 +654,9 @@ app.put('/api/admin/documents/:id', requireAdmin, takeFile, h((req, res) => {
   })();
   const after = assignText(assign);
   log(req.user.id, 'document', `Updated “${title}”${version !== d.version ? ` (new file, v${version})` : ''}${after !== before ? ` — now for ${after}` : ''}`);
-  res.json({ ok: true, version });
+  // Email only the people who didn't have it to sign before this change (new file, newly assigned, signing turned on).
+  const emailed = await remind([...needingDoc(d.id)].filter((u) => !neededBefore.has(u) && u !== req.user.id), req.user.id, `updated: ${title}`);
+  res.json({ ok: true, version, emailed });
 }));
 
 app.get('/api/admin/documents/:id/acks', requireAdmin, (req, res) => {
@@ -608,8 +670,8 @@ app.get('/api/admin/documents/:id/acks', requireAdmin, (req, res) => {
   res.json({ id: d.id, title: d.title, version: d.version, assign_all: d.assign_all, admin_sign: d.admin_sign, initial_pages: d.initial_pages, sign_statement: d.sign_statement, staff: staffList().filter((s) => forIds.has(s.id) || signedIds.has(s.id)).map((s) => {
     const cur = acks.find((a) => a.user_id === s.id && a.version === d.version);
     const old = acks.find((a) => a.user_id === s.id && a.version !== d.version);
-    return { id: s.id, name: s.name, assigned: forIds.has(s.id), signed: cur || null, earlier: old || null };
-  }) });
+    return { id: s.id, name: s.name, assigned: forIds.has(s.id), signed: cur || null, earlier: old || null, has_email: !!emailOf(s.id) };
+  }), email_ready: notify.staffReady() });
 });
 
 // ---- staff files (certificates, signed paperwork) ---------------------------------------------
@@ -669,6 +731,8 @@ app.get('/api/admin/staff/:id', requireAdmin, (req, res) => {
       .map((f) => ({ ...f, uploaded_by_name: userName(f.uploaded_by) })),
     unsigned: docsToSign(id),
     mw4: mw4.rows(id),
+    to_sign: signTodo(id),
+    email_ready: notify.staffReady(),
     mw4_not_needed: mw4NotNeeded().has(id),
     signed: db.prepare(`SELECT a.doc_id, a.version, a.typed_name, a.initials, a.at, a.admin_at, a.admin_typed, d.admin_sign, d.initial_pages, d.sign_statement, d.title, d.version AS current_version, d.archived
       FROM acks a JOIN documents d ON d.id = a.doc_id WHERE a.user_id = ? ORDER BY a.at DESC`).all(id),
@@ -687,6 +751,7 @@ function loginFields(b, { creating }) {
   const v = {
     name: str(b.name, 60), username: str(b.username, 40).toLowerCase(),
     color: b.color || '#3b82f6', is_admin: b.is_admin ? 1 : 0, apps: cleanApps(b.apps),
+    email: cleanEmail(b.email),
   };
   if (!v.name) throw httpErr(400, 'Add a name');
   if (!/^[a-z0-9._-]{2,40}$/.test(v.username)) throw httpErr(400, 'Usernames are 2–40 letters or numbers (no spaces)');
@@ -708,6 +773,7 @@ app.post('/api/admin/logins', requireAdmin, h((req, res) => {
     id = users.prepare('INSERT INTO users (name, username, pass_hash, color, is_admin, apps) VALUES (?, ?, ?, ?, ?, ?)')
       .run(v.name, v.username, mpauth.hashPassword(v.password), v.color, v.is_admin, v.apps).lastInsertRowid;
   } catch (e) { uniqueErr(e); }
+  if (v.email) setEmail(Number(id), v.email);
   log(req.user.id, 'login', `Added login ${v.name} (${v.username}) — ${appsText(v)}`);
   res.json({ ok: true, id: Number(id) });
 }));
@@ -732,6 +798,7 @@ app.put('/api/admin/logins/:id', requireAdmin, h((req, res) => {
   if (appsText(u) !== appsText(v)) changes.push(`access: ${appsText(v)}`);
   if (u.active !== active) changes.push(active ? 'turned back on' : 'turned off');
   if (v.password) changes.push('new password');
+  if (b.email !== undefined && emailOf(id) !== v.email) { setEmail(id, v.email); changes.push(v.email ? `email ${v.email}` : 'email removed'); }
   log(req.user.id, 'login', `Updated login for ${v.name}${changes.length ? `: ${changes.join('; ')}` : ''}`);
   res.json({ ok: true });
 }));
@@ -940,7 +1007,8 @@ app.get('/api/admin/mw4', requireAdmin, (req, res) => {
   const skip = mw4NotNeeded();
   res.json({
     enabled: mw4.enabled(), form_version: mw4.FORM_VERSION, employer: mw4.employer(),
-    staff: staffList().map((s) => ({ id: s.id, name: s.name, color: s.color, not_needed: skip.has(s.id), latest: mw4.summary(mw4.latest(s.id)) })),
+    email_ready: notify.staffReady(),
+    staff: staffList().map((s) => ({ id: s.id, name: s.name, color: s.color, email: emailOf(s.id), not_needed: skip.has(s.id), latest: mw4.summary(mw4.latest(s.id)) })),
   });
 });
 app.put('/api/admin/mw4/employer', requireAdmin, h((req, res) => {

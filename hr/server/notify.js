@@ -35,4 +35,53 @@ async function notifyMw4({ name, userId, signedAt, tz, replaced }) {
   });
 }
 
-module.exports = { notifyMw4, ready, transport };
+// ---- emails to staff (2026-12-08): "you have documents to sign" ----
+// Staff addresses are mostly Gmail/Yahoo, which the direct-to-MX route above can't reach,
+// so these go out through Mother Puppers' Microsoft 365 with Microsoft Graph: an app
+// registration in the motherpuppers.net tenant with the Mail.Send application permission
+// (MP_GRAPH_TENANT_ID, MP_GRAPH_CLIENT_ID, MP_GRAPH_CLIENT_SECRET) sending as MP_MAIL_FROM.
+const staffReady = () => !!(process.env.MP_GRAPH_TENANT_ID && process.env.MP_GRAPH_CLIENT_ID && process.env.MP_GRAPH_CLIENT_SECRET && process.env.MP_MAIL_FROM);
+let token = null;
+async function graphToken() {
+  if (token && token.exp > Date.now() + 60000) return token.value;
+  const r = await fetch(`https://login.microsoftonline.com/${encodeURIComponent(process.env.MP_GRAPH_TENANT_ID)}/oauth2/v2.0/token`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ client_id: process.env.MP_GRAPH_CLIENT_ID, client_secret: process.env.MP_GRAPH_CLIENT_SECRET, scope: 'https://graph.microsoft.com/.default', grant_type: 'client_credentials' }),
+    signal: AbortSignal.timeout(20000),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.access_token) throw new Error(`Microsoft sign-in failed: ${j.error_description ? j.error_description.split('\n')[0] : r.status}`);
+  token = { value: j.access_token, exp: Date.now() + (j.expires_in || 3600) * 1000 };
+  return token.value;
+}
+async function sendStaff({ to, subject, text, html }) {
+  if (!staffReady()) throw new Error('Staff email is not set up yet');
+  const r = await fetch(`https://graph.microsoft.com/v1.0/users/${encodeURIComponent(process.env.MP_MAIL_FROM)}/sendMail`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${await graphToken()}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message: { subject, body: { contentType: 'HTML', content: html }, toRecipients: [{ emailAddress: { address: to } }] }, saveToSentItems: true }),
+    signal: AbortSignal.timeout(30000),
+  });
+  if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(`Microsoft 365 refused the email: ${(j.error && j.error.message) || r.status}`); }
+  return text;
+}
+
+// "Hi Jane, you have 2 things to sign…" with a button to the portal.
+async function remindToSign({ to, name, items }) {
+  const link = `${process.env.PUBLIC_URL || 'https://hr.motherpuppers.net'}/#policies`;
+  const n = items.length;
+  const subject = n === 1 ? `Please sign: ${items[0]}` : `You have ${n} documents to sign`;
+  const text = [`Hi ${name},`, '', `You have ${n === 1 ? 'a document' : `${n} documents`} to read and sign in the Mother Puppers HR portal:`, ...items.map((t) => `  • ${t}`), '',
+    `Sign in here: ${link}`, '(Use your usual Mother Puppers login, or the HR tab in the Mother Puppers app.)', '', 'Thank you!', 'Mother Puppers'].join('\n');
+  const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.5;color:#2a2a2a;max-width:560px">
+<h2 style="color:#7357a4;margin:0 0 10px">Hi ${esc(name)} 🐾</h2>
+<p style="margin:0 0 6px">You have ${n === 1 ? 'a document' : `${n} documents`} to read and sign in the Mother Puppers HR portal:</p>
+<ul style="margin:0 0 14px;padding-left:22px">${items.map((t) => `<li><b>${esc(t)}</b></li>`).join('')}</ul>
+<p><a href="${esc(link)}" style="display:inline-block;background:#7357a4;color:#fff;padding:10px 16px;border-radius:8px;text-decoration:none;font-weight:bold">Open the HR portal</a></p>
+<p style="color:#777;font-size:13px">Sign in with your usual Mother Puppers login, or use the HR tab in the Mother Puppers app.</p>
+</div>`;
+  await sendStaff({ to, subject, text, html });
+}
+
+module.exports = { notifyMw4, ready, transport, staffReady, remindToSign };
