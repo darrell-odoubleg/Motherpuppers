@@ -19,6 +19,7 @@ const mpauth = require('../../shared/mpauth');
 const pawpartner = require('./pawpartner');
 const signedCopies = require('./signed');
 const mw4Forms = require('./mw4');
+const i9Forms = require('./i9');
 const notify = require('./notify');
 
 const PORT = Number(process.env.PORT) || 5300;
@@ -173,6 +174,12 @@ const mw4 = mw4Forms({ db, tz: TZ, getSetting, setSetting });
 const mw4NotNeeded = () => { try { return new Set(JSON.parse(getSetting('mw4_not_needed') || '[]')); } catch { return new Set(); } };
 const mw4Missing = (uid) => mw4.enabled() && !mw4NotNeeded().has(uid) && !mw4.latest(uid);
 
+const i9 = i9Forms({ db, tz: TZ, getSetting, setSetting });
+// Staff an admin marked as not needing an I-9 here (contractors, or a paper I-9 already on file).
+const i9NotNeeded = () => { try { return new Set(JSON.parse(getSetting('i9_not_needed') || '[]')); } catch { return new Set(); } };
+const i9Missing = (uid) => i9.enabled() && !i9NotNeeded().has(uid) && !i9.latest(uid);
+const loginOf = (id) => (users.prepare('SELECT username FROM users WHERE id = ?').get(id) || {}).username || '';
+
 const log = (uid, action, detail) => db.prepare('INSERT INTO activity (user_id, action, detail, at) VALUES (?, ?, ?, ?)').run(uid, action, detail || null, Date.now());
 
 const app = express();
@@ -318,7 +325,7 @@ const docsToSign = (uid) => db.prepare(`
 
 // ---- "you have documents to sign" emails (2026-12-08) ----
 // Everything someone still has to sign: documents, plus their MW-4 if it's missing.
-const signTodo = (uid) => [...docsToSign(uid).map((d) => d.title), ...(mw4Missing(uid) ? ['Montana MW-4 (state tax withholding form)'] : [])];
+const signTodo = (uid) => [...docsToSign(uid).map((d) => d.title), ...(mw4Missing(uid) ? ['Montana MW-4 (state tax withholding form)'] : []), ...(i9Missing(uid) ? ['Form I-9, Section 1 (employment eligibility)'] : [])];
 // Who currently has a given document to sign.
 const needingDoc = (docId) => new Set(staffList().filter((s) => docsToSign(s.id).some((x) => x.id === docId)).map((s) => s.id));
 // Email each person their whole to-sign list. Never throws: the result says who got one.
@@ -350,6 +357,7 @@ app.post('/api/admin/remind', requireAdmin, h(async (req, res) => {
   let ids = [], why = 'reminder';
   if (b.doc_id) { ids = [...needingDoc(Number(b.doc_id))]; why = `reminder: ${(db.prepare('SELECT title FROM documents WHERE id = ?').get(Number(b.doc_id)) || {}).title || 'document'}`; }
   else if (b.mw4) { ids = staffList().filter((x) => mw4Missing(x.id)).map((x) => x.id); why = 'MW-4 reminder'; }
+  else if (b.i9) { ids = staffList().filter((x) => i9Missing(x.id)).map((x) => x.id); why = 'I-9 reminder'; }
   else if (Array.isArray(b.user_ids)) ids = b.user_ids.map(Number);
   if (!notify.staffReady()) throw httpErr(503, 'Staff email isn’t set up yet (Mother Puppers Microsoft 365 sign-in needed)');
   res.json(await remind(ids, req.user.id, why));
@@ -363,6 +371,7 @@ app.get('/api/home', requireUser, (req, res) => {
     my_shifts: scheduleFor(req.user.id, t, addDays(t, 13)),
     my_source: scheduleSource(req.user.id),
     mw4_missing: mw4Missing(req.user.id),
+    i9_missing: i9Missing(req.user.id),
   };
   if (req.user.is_admin) {
     out.admin = {
@@ -376,6 +385,9 @@ app.get('/api/home', requireUser, (req, res) => {
       countersign: db.prepare(`SELECT a.doc_id, a.user_id, a.version, a.at, d.title, d.initial_pages, d.sign_statement FROM acks a JOIN documents d ON d.id = a.doc_id
         WHERE d.admin_sign = 1 AND d.archived = 0 AND a.admin_at IS NULL AND a.version = d.version ORDER BY a.at`).all()
         .map((a) => ({ ...a, name: userName(a.user_id), mine: a.user_id === req.user.id })),
+      i9_section2: i9.enabled() ? i9.pendingS2().map((r) => ({ id: r.id, user_id: r.user_id, name: userName(r.user_id), s1_at: r.s1_at, mine: r.user_id === req.user.id })) : [],
+      i9_auth_ending: i9.enabled() ? i9.authEnding(addDays(t, 90)).filter((r) => staffList().some((x) => x.id === r.user_id))
+        .map((r) => ({ user_id: r.user_id, name: userName(r.user_id), auth_exp: r.auth_exp })) : [],
     };
   }
   res.json(out);
@@ -712,6 +724,8 @@ app.get('/api/admin/staff', requireAdmin, (req, res) => {
       ...s, hr: s.apps.includes('hr'),
       unsigned: docsToSign(s.id).length,
       mw4_missing: s.active && s.apps.includes('hr') && mw4Missing(s.id),
+      i9_missing: s.active && s.apps.includes('hr') && i9Missing(s.id),
+      i9_section2: s.active && i9.enabled() && (() => { const l = i9.latest(s.id); return !!(l && !l.s2_at); })(),
       pawpartner: personFor(s.id),
       grooming: isGroomer(s.id),
       next_shift: scheduleSource(s.id) === 'none' ? null : (() => { const p = personFor(s.id); return p ? db.prepare("SELECT start_date, start_time, end_time, job FROM pp_events WHERE person = ? AND kind = 'shift' AND start_date >= ? ORDER BY start_date, start_time LIMIT 1").get(p, t) || null : null; })(),
@@ -734,6 +748,8 @@ app.get('/api/admin/staff/:id', requireAdmin, (req, res) => {
     to_sign: signTodo(id),
     email_ready: notify.staffReady(),
     mw4_not_needed: mw4NotNeeded().has(id),
+    i9: i9.rows(id).map(i9.summary),
+    i9_not_needed: i9NotNeeded().has(id),
     signed: db.prepare(`SELECT a.doc_id, a.version, a.typed_name, a.initials, a.at, a.admin_at, a.admin_typed, d.admin_sign, d.initial_pages, d.sign_statement, d.title, d.version AS current_version, d.archived
       FROM acks a JOIN documents d ON d.id = a.doc_id WHERE a.user_id = ? ORDER BY a.at DESC`).all(id),
     pawpartner: personFor(id),
@@ -1022,6 +1038,75 @@ app.put('/api/admin/mw4/needed/:id', requireAdmin, h((req, res) => {
   if (req.body && req.body.needed === false) skip.add(id); else skip.delete(id);
   setSetting('mw4_not_needed', JSON.stringify([...skip]));
   log(req.user.id, 'mw4', `${userName(id)}: MW-4 ${skip.has(id) ? 'not needed' : 'needed'}`);
+  res.json({ ok: true });
+}));
+
+// ---- Form I-9 (employment eligibility, 2026-12-09) ----------------------------------------------
+app.get('/api/i9', requireUser, h((req, res) => {
+  const e = i9.employer();
+  let fallback = null;   // first time: name and address from their MW-4
+  if (i9.enabled() && !i9.latest(req.user.id) && mw4.enabled()) {
+    const m = mw4.prefill(req.user.id);
+    if (m) fallback = { first: m.first.replace(/\s+[A-Za-z]\.?$/, ''), mi: (m.first.match(/\s([A-Za-z])\.?$/) || [])[1] || '', last: m.last, address: m.address, city: m.city, state: m.state, zip: m.zip };
+  }
+  res.json({
+    enabled: i9.enabled(), form_version: i9.FORM_VERSION, not_needed: i9NotNeeded().has(req.user.id), everify: !!e.everify,
+    attest: i9.S1_ATTEST, email: emailOf(req.user.id),
+    mine: i9.rows(req.user.id).map(i9.summary), prefill: i9.enabled() ? i9.prefill(req.user.id, fallback) : null,
+  });
+}));
+app.post('/api/i9', requireUser, h((req, res) => {
+  const r = i9.submitS1(req.user.id, req.body || {}, req.ip);
+  log(req.user.id, 'i9', `Signed Section 1 of Form I-9${r.replaced ? ' (replacing their unfinished one)' : ''}`);
+  notify.notifyI9({ name: req.user.name, userId: req.user.id, signedAt: r.s1_at, tz: TZ, replaced: r.replaced })
+    .catch((err) => { console.error('I-9 email failed:', err.message); log(req.user.id, 'i9', `Email to Tammie about this I-9 failed: ${err.message}`.slice(0, 300)); });
+  res.json({ ok: true, ...r });
+}));
+app.get('/api/i9/:id/pdf', requireUser, h(async (req, res) => {
+  const row = i9.byId(Number(req.params.id));
+  if (!row || (row.user_id !== req.user.id && !req.user.is_admin)) throw httpErr(404, 'Not found');
+  const buf = await i9.pdf(row, { employeeLogin: loginOf(row.user_id), adminLogin: row.s2_admin_id ? loginOf(row.s2_admin_id) : '' });
+  if (row.user_id !== req.user.id) log(req.user.id, 'i9', `Opened ${userName(row.user_id)}'s I-9`);
+  const d = new Date(row.s1_at).toLocaleDateString('en-CA', { timeZone: TZ });
+  const name = `I-9 ${userName(row.user_id)} ${d}.pdf`.replace(/[^\w .-]/g, '');
+  res.set('Content-Type', 'application/pdf');
+  res.set('Content-Disposition', `${req.query.dl ? 'attachment' : 'inline'}; filename="${name}"`);
+  res.send(buf);
+}));
+app.get('/api/admin/i9', requireAdmin, (req, res) => {
+  const skip = i9NotNeeded();
+  res.json({
+    enabled: i9.enabled(), form_version: i9.FORM_VERSION, employer: i9.employer(), email_ready: notify.staffReady(),
+    staff: staffList().map((s) => ({ id: s.id, name: s.name, color: s.color, email: emailOf(s.id), not_needed: skip.has(s.id), latest: i9.summary(i9.latest(s.id)) })),
+  });
+});
+// Section 1 for an owner to complete Section 2 (SSN left out). Each open is logged.
+app.get('/api/admin/i9/:id', requireAdmin, h((req, res) => {
+  const row = i9.byId(Number(req.params.id));
+  if (!row) throw httpErr(404, 'Not found');
+  log(req.user.id, 'i9', `Opened ${userName(row.user_id)}'s I-9 Section 1`);
+  const cur = i9.latest(row.user_id);
+  res.json({ ...i9.forReview(row), name: userName(row.user_id), mine: row.user_id === req.user.id, current: !!cur && cur.id === row.id,
+    s2_by: row.s2_admin_id ? userName(row.s2_admin_id) : null, everify: !!i9.employer().everify, attest: i9.S2_ATTEST, employer: i9.employer() });
+}));
+app.post('/api/admin/i9/:id/section2', requireAdmin, h((req, res) => {
+  const row = i9.byId(Number(req.params.id));
+  if (!row) throw httpErr(404, 'Not found');
+  const r = i9.submitS2(row, req.user, req.body || {}, req.ip);
+  log(req.user.id, 'i9', `Completed Section 2 of ${userName(row.user_id)}'s I-9`);
+  res.json({ ok: true, ...r });
+}));
+app.put('/api/admin/i9/employer', requireAdmin, h((req, res) => {
+  const e = i9.saveEmployer(req.body || {});
+  log(req.user.id, 'i9', 'Updated the employer details printed on I-9 forms');
+  res.json({ ok: true, employer: e });
+}));
+app.put('/api/admin/i9/needed/:id', requireAdmin, h((req, res) => {
+  const id = staffId(req, res); if (id == null) return;
+  const skip = i9NotNeeded();
+  if (req.body && req.body.needed === false) skip.add(id); else skip.delete(id);
+  setSetting('i9_not_needed', JSON.stringify([...skip]));
+  log(req.user.id, 'i9', `${userName(id)}: I-9 ${skip.has(id) ? 'not needed here' : 'needed'}`);
   res.json({ ok: true });
 }));
 

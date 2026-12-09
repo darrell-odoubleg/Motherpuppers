@@ -35,6 +35,29 @@ async function notifyMw4({ name, userId, signedAt, tz, replaced }) {
   });
 }
 
+// Same email when someone signs Section 1 of their I-9 (2026-12-09): an owner has to do Section 2.
+async function notifyI9({ name, userId, signedAt, tz, replaced }) {
+  if (!ready()) throw new Error('Email is not set up (NOTIFY_TO / NOTIFY_FROM / SMTP_HOST)');
+  const when = new Date(signedAt).toLocaleString('en-US', { timeZone: tz, weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const link = `${process.env.PUBLIC_URL || 'https://hr.motherpuppers.net'}/#i9`;
+  const what = replaced ? 'signed a corrected Section 1 of their Form I-9' : 'signed Section 1 of their Form I-9';
+  const todo = 'Section 2 is next: look at the original documents they choose to show you, in person, and fill in Section 2 in the HR portal within 3 business days of their first day of work.';
+  const text = [`${name} ${what} on ${when}.`, '', todo, '', `Open the I-9 tab: ${link}`, '', 'For privacy the form itself is not attached.'].join('\n');
+  const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.5;color:#2a2a2a;max-width:560px">
+<h2 style="color:#7357a4;margin:0 0 10px">I-9 Section 1 signed: ${esc(name)}</h2>
+<p style="margin:0 0 8px">${esc(name)} ${esc(what)} on ${esc(when)}.</p>
+<p style="margin:0">${esc(todo)}</p>
+<p><a href="${esc(link)}" style="display:inline-block;background:#7357a4;color:#fff;padding:10px 16px;border-radius:8px;text-decoration:none;font-weight:bold">Open the I-9 tab</a></p>
+<p style="color:#777;font-size:13px">For privacy the form itself is not attached.</p>
+</div>`;
+  await transport().sendMail({
+    from: { name: 'Mother Puppers HR', address: process.env.NOTIFY_FROM },
+    to: process.env.NOTIFY_TO,
+    subject: `I-9 Section 2 needed: ${name}`,
+    text, html,
+  });
+}
+
 // ---- emails to staff (2026-12-08): "you have documents to sign" ----
 // Staff addresses are mostly Gmail/Yahoo, which the direct-to-MX route above can't reach,
 // so these go out through Mother Puppers' Microsoft 365 with Microsoft Graph: an app
@@ -84,4 +107,4 @@ async function remindToSign({ to, name, items }) {
   await sendStaff({ to, subject, text, html });
 }
 
-module.exports = { notifyMw4, ready, transport, staffReady, remindToSign };
+module.exports = { notifyMw4, notifyI9, ready, transport, staffReady, remindToSign };

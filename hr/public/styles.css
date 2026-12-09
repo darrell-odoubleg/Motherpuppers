@@ -278,3 +278,12 @@ label.opt:has(input:checked) { border-color: var(--accent); background: var(--ok
 details.sub { margin: 16px 0 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; }
 details.sub > summary { cursor: pointer; }
 form.mw4 .statement { font-weight: 600; margin: 4px 0 0; }
+
+/* Form I-9 (2026-12-09) */
+.sub-fields { margin: 8px 0 0 28px; padding: 4px 0 4px 12px; border-left: 3px solid var(--line); }
+fieldset.i9doc { border: 1px solid var(--line); border-radius: 8px; margin: 12px 0 0; padding: 4px 12px 10px; }
+fieldset.i9doc legend { font-weight: 600; padding: 0 4px; }
+table.kv th { text-align: left; white-space: nowrap; width: 1%; padding-right: 14px; }
+.f .three.i9ids { grid-template-columns: 1fr 1fr 1.4fr; }
+@media (max-width: 560px) { .f .three.i9ids { grid-template-columns: 1fr; } }
+table.t td label.check { margin: 0; }

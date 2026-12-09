@@ -142,9 +142,13 @@ VIEWS.home = { async render(v) {
   for (const f of h.my_expiring) alerts.push(`<div class="alert warn">Your <b>${esc(f.title)}</b> ${f.expires < me.today ? 'expired' : 'expires'} ${fmtD(f.expires)}. Upload the new one on <a href="#myinfo">My info</a>.</div>`);
   if (!me.email) alerts.push('<div class="alert">Add your email on <a href="#myinfo">My files</a> so we can let you know when there’s something to sign.</div>');
   if (h.mw4_missing) alerts.push('<div class="alert warn">Please fill out and sign your <a href="#mw4">Montana MW-4</a> (state tax withholding form).</div>');
+  if (h.i9_missing) alerts.push('<div class="alert warn">Please fill out and sign <a href="#i9">Section 1 of your Form I-9</a> (employment eligibility) by your first day of work.</div>');
   if (h.admin) {
     for (const a of h.admin.countersign) alerts.push(`<div class="alert warn">${a.mine ? `Your <b>${esc(a.title)}</b> is waiting for the other owner to sign for Mother Puppers.`
       : `<b>${esc(a.name)}</b> signed <b>${esc(a.title)}</b> — it needs a Mother Puppers signature. <button class="btn sm primary" data-csign="${a.doc_id}:${a.user_id}">Sign</button>`}</div>`);
+    for (const r of h.admin.i9_section2) alerts.push(r.mine ? '<div class="alert">Your I-9 Section 1 is signed: the other owner needs to do Section 2.</div>'
+      : `<div class="alert warn"><b>${esc(r.name)}</b> signed Section 1 of their I-9 — Section 2 is due within 3 business days of their first day. <a class="btn sm primary" href="#i9/review-${r.id}">Do Section 2</a></div>`);
+    for (const r of h.admin.i9_auth_ending) alerts.push(`<div class="alert warn"><a href="#staff/${r.user_id}">${esc(r.name)}</a>: work authorization on their I-9 ${r.auth_exp < me.today ? 'ended' : 'ends'} ${fmtD(r.auth_exp)} — reverify (Supplement B) before then.</div>`);
     for (const d of h.admin.unsigned) alerts.push(`<div class="alert">Not signed yet: <a href="#policies">${esc(d.title)}</a> — ${esc(d.missing.join(', '))}</div>`);
     for (const f of h.admin.expiring) alerts.push(`<div class="alert warn"><a href="#staff/${f.user_id}">${esc(f.name)}</a>: ${esc(f.title)} ${f.expires < me.today ? 'expired' : 'expires'} ${fmtD(f.expires)}</div>`);
   }
@@ -660,7 +664,7 @@ VIEWS.staff = { admin: true, async render(v, arg) {
   const list = await api('/api/admin/staff');
   const on = list.filter((s) => s.active), off = list.filter((s) => !s.active);
   const row = (s) => {
-    const needs = s.hr ? [s.unsigned && `${s.unsigned} to sign`, s.mw4_missing && 'MW-4', s.expiring && `${s.expiring} expiring`].filter(Boolean) : [];
+    const needs = s.hr ? [s.unsigned && `${s.unsigned} to sign`, s.mw4_missing && 'MW-4', s.i9_missing && 'I-9', s.i9_section2 && 'I-9 Section 2', s.expiring && `${s.expiring} expiring`].filter(Boolean) : [];
     return `<tr class="click" data-id="${s.id}"><td><span class="dot" style="background:${esc(s.color)}"></span><b>${esc(s.name)}</b>${s.is_admin ? ' <span class="pill">Admin</span>' : ''}${s.active && s.hr && !s.email ? ' <span class="pill pending" title="No email: they won’t get “documents to sign” emails">no email</span>' : ''}</td>
       <td>${accessChips(s)}</td>
       <td>${s.next_shift ? `${fmtD(s.next_shift.start_date, false)} ${fmtT(s.next_shift.start_time)}–${fmtT(s.next_shift.end_time)}` : s.grooming ? '<span class="meta">groomer</span>' : s.pawpartner ? '<span class="meta">none scheduled</span>' : '<span class="meta">not in PawPartner</span>'}</td>
@@ -748,7 +752,13 @@ async function staffDetail(v, id) {
     <div class="card"><div class="row"><h2>Montana MW-4</h2><span class="spacer"></span>
       <label class="check"><input type="checkbox" id="mw4Needed" ${r.mw4_not_needed ? '' : 'checked'}> Needs one</label></div>
       ${mw4List(r.mw4, { empty: r.mw4_not_needed ? 'Not needed (e.g. a contractor).' : 'No MW-4 on file yet.' })}</div>
+    <div class="card"><div class="row"><h2>Form I-9</h2><span class="spacer"></span>
+      <label class="check"><input type="checkbox" id="i9Needed" ${r.i9_not_needed ? '' : 'checked'}> Needs one here</label></div>
+      ${i9List(r.i9, { admin: true, own: id === me.id, empty: r.i9_not_needed ? 'Not needed here (a contractor, or a paper I-9 is on file).' : 'No I-9 yet.' })}</div>
     ${ppScheduleCard(r)}`;
+  $('i9Needed').onchange = async () => {
+    try { await send('PUT', `/api/admin/i9/needed/${id}`, { needed: $('i9Needed').checked }); toast('Saved'); reload(); } catch (err) { fail(err); }
+  };
   $('mw4Needed').onchange = async () => {
     try { await send('PUT', `/api/admin/mw4/needed/${id}`, { needed: $('mw4Needed').checked }); toast('Saved'); reload(); } catch (err) { fail(err); }
   };
@@ -937,6 +947,261 @@ function wireMw4Admin(v) {
   };
   for (const c of v.querySelectorAll('[data-needed]')) c.onchange = async () => {
     try { await send('PUT', `/api/admin/mw4/needed/${c.dataset.needed}`, { needed: c.checked }); toast('Saved'); reload(); } catch (err) { fail(err); }
+  };
+}
+
+// ================= Form I-9 (employment eligibility), added 2026-12-09 =================
+const I9_INFO = 'https://www.uscis.gov/i-9';
+const I9_STATUS = { 1: 'A citizen of the United States', 2: 'A noncitizen national of the United States', 3: 'A lawful permanent resident', 4: 'An alien authorized to work' };
+const i9Url = (id, dl) => `/api/i9/${id}/pdf${dl ? '?dl=1' : ''}`;
+const i9State = (r) => (r.s2_at ? `<span class="signed">✓ Complete — Section 2 ${fmtTs(r.s2_at)}</span>` : '<span class="unsigned">Waiting for Section 2 (Mother Puppers)</span>');
+function i9List(rows, { empty = 'Nothing yet.', admin = false, own = false } = {}) {
+  if (!rows.length) return `<p class="empty">${esc(empty)}</p>`;
+  return `<ul class="list">${rows.map((r) => `<li class="doc"><span class="ic">🛂</span>
+    <div class="grow"><b>Form I-9</b> · Section 1 signed ${fmtTs(r.s1_at)} as “${esc(r.s1_typed)}”
+    <div class="meta">${esc(r.status_text)}${r.auth_exp ? ` until ${fmtD(r.auth_exp)}` : ''}${r.ssn_last4 ? ` · SSN ending ${esc(r.ssn_last4)}` : ''}${r.first_day ? ` · first day ${fmtD(r.first_day)}` : ''}</div>
+    <div>${i9State(r)}</div></div>
+    <div class="row">${admin && !r.s2_at && !own ? `<a class="btn sm primary" href="#i9/review-${r.id}">Do Section 2</a>` : ''}<a class="btn sm" href="${i9Url(r.id)}" target="_blank" rel="noopener">Open</a><a class="btn sm" href="${i9Url(r.id, true)}">⬇ Download</a></div></li>`).join('')}</ul>`;
+}
+const STATES = 'AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY AS GU MP PR VI'.split(' ');
+
+function i9Form(p, r) {
+  const v = (k) => esc(p && p[k] != null ? p[k] : '');
+  const st = p && p.status ? String(p.status) : '';
+  const stateOpts = STATES.map((x) => `<option ${(p && p.state ? p.state : 'MT') === x ? 'selected' : ''}>${x}</option>`).join('');
+  return `<form class="f mw4" id="i9Form" autocomplete="off">
+    <h3>Your information</h3>
+    <div class="two">
+      <div><label>Last name (family name)</label><input type="text" name="last" maxlength="60" required value="${v('last')}"></div>
+      <div><label>First name (given name)</label><input type="text" name="first" maxlength="60" required value="${v('first')}"></div>
+      <div><label>Middle initial <span class="meta">(if any)</span></label><input type="text" name="mi" maxlength="1" value="${v('mi')}"></div>
+      <div><label>Other last names used <span class="meta">(if any, e.g. maiden name)</span></label><input type="text" name="other_last" maxlength="60" value="${v('other_last')}"></div>
+    </div>
+    <div class="two">
+      <div><label>Street address</label><input type="text" name="address" maxlength="120" required value="${v('address')}"></div>
+      <div><label>Apt. number <span class="meta">(if any)</span></label><input type="text" name="apt" maxlength="12" value="${v('apt')}"></div>
+    </div>
+    <div class="three">
+      <div><label>City or town</label><input type="text" name="city" maxlength="60" required value="${v('city')}"></div>
+      <div><label>State</label><select name="state">${stateOpts}</select></div>
+      <div><label>ZIP code</label><input type="text" name="zip" inputmode="numeric" maxlength="10" required value="${v('zip')}"></div>
+    </div>
+    <div class="two">
+      <div><label>Date of birth</label><input type="date" name="dob" required value="${v('dob')}"></div>
+      <div><label>U.S. Social Security Number ${r.everify ? '' : '<span class="meta">(optional)</span>'}</label>
+        <input type="text" name="ssn" inputmode="numeric" maxlength="11" autocomplete="off" ${p && p.ssn_last4 ? `placeholder="On file: •••-••-${esc(p.ssn_last4)} (leave blank to keep)"` : `${r.everify ? 'required ' : ''}placeholder="123-45-6789"`}>
+        <input type="hidden" name="ssn_keep" value="${p && p.ssn_last4 ? '1' : ''}"></div>
+      <div><label>Email <span class="meta">(optional)</span></label><input type="email" name="email" maxlength="120" autocapitalize="none" spellcheck="false" value="${p ? v('email') : esc(r.email || '')}"></div>
+      <div><label>Telephone <span class="meta">(optional)</span></label><input type="tel" name="phone" maxlength="30" value="${v('phone')}"></div>
+    </div>
+
+    <h3>Citizenship or immigration status</h3>
+    <p class="help">Check one.</p>
+    <div class="opts">
+      ${radio('status', '1', st, '1. A citizen of the United States')}
+      ${radio('status', '2', st, '2. A noncitizen national of the United States', 'People born in American Samoa, certain former citizens of the Trust Territory of the Pacific Islands, and certain children of noncitizen nationals.')}
+      ${radio('status', '3', st, '3. A lawful permanent resident')}
+      ${radio('status', '4', st, '4. A noncitizen (other than 2 and 3 above) authorized to work')}
+    </div>
+    <div id="i9s3" class="sub-fields">
+      <label>USCIS Number or A-Number</label><input type="text" name="lpr_number" maxlength="12" value="${v('lpr_number')}" placeholder="A123456789">
+    </div>
+    <div id="i9s4" class="sub-fields">
+      <label>Authorized to work until <span class="meta">(leave blank if your authorization doesn’t expire, e.g. refugees)</span></label><input type="date" name="auth_exp" value="${v('auth_exp')}">
+      <p class="help">Enter <b>one</b> of these:</p>
+      <div class="three i9ids">
+        <div><label>USCIS A-Number</label><input type="text" name="a_number" maxlength="12" value="${v('a_number')}"></div>
+        <div><label>Form I-94 Admission Number</label><input type="text" name="i94" maxlength="11" value="${v('i94')}"></div>
+        <div><label>Foreign passport number and country</label><input type="text" name="passport" maxlength="60" value="${v('passport')}"></div>
+      </div>
+    </div>
+
+    <h3>Sign</h3>
+    <p class="statement">${esc(r.attest)}</p>
+    <label>Type your full name as your signature</label>
+    <input type="text" name="typed_name" maxlength="120" required autocomplete="off">
+    <label class="check"><input type="checkbox" name="agree" required> I agree that typing my name is my electronic signature on this Form I-9.</label>
+    <p class="help">If someone helped you fill this in or translated it for you, tell Darrell or Tammie: that person has to sign a preparer/translator page too.</p>
+    <div class="err" id="i9Err"></div>
+    <div class="row end"><button class="btn" type="button" id="i9Cancel">Cancel</button><button class="btn primary" type="submit">Sign and send to Mother Puppers</button></div>
+  </form>`;
+}
+
+function wireI9Form({ onDone, onCancel }) {
+  const f = $('i9Form');
+  const sync = () => {
+    const st = (f.querySelector('input[name="status"]:checked') || {}).value;
+    $('i9s3').classList.toggle('hidden', st !== '3');
+    $('i9s4').classList.toggle('hidden', st !== '4');
+  };
+  for (const r of f.querySelectorAll('input[name="status"]')) r.addEventListener('change', sync);
+  sync();
+  $('i9Cancel').onclick = onCancel;
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    $('i9Err').textContent = '';
+    const body = Object.fromEntries(['last', 'first', 'mi', 'other_last', 'address', 'apt', 'city', 'state', 'zip', 'dob', 'ssn', 'ssn_keep', 'email', 'phone',
+      'lpr_number', 'auth_exp', 'a_number', 'i94', 'passport', 'typed_name'].map((k) => [k, f.elements[k].value]));
+    body.status = (f.querySelector('input[name="status"]:checked') || {}).value || '';
+    body.agree = f.elements.agree.checked;
+    const b = f.querySelector('button[type="submit"]'); b.disabled = true;
+    try { await send('POST', '/api/i9', body); toast('Signed — thank you!'); onDone(); }
+    catch (err) { if (err.message !== 'Not signed in') { $('i9Err').textContent = err.message; $('i9Err').scrollIntoView({ block: 'center' }); } }
+    finally { b.disabled = false; }
+  };
+}
+
+VIEWS.i9 = { async render(v, arg) {
+  if (arg && arg.startsWith('review-') && me.is_admin) return i9Review(v, Number(arg.slice(7)));
+  const r = await api('/api/i9');
+  const latest = r.mine[0];
+  const canFill = !latest || !latest.s2_at;
+  const filling = canFill && (arg === 'new' || (!me.is_admin && !latest && !r.not_needed));
+  let html = '';
+  if (!r.enabled) html = '<div class="card"><p class="err">I-9 forms aren’t set up yet. Please tell Darrell or Tammie.</p></div>';
+  else if (filling) {
+    html = `<div class="card"><h2>Form I-9 <span class="meta">— Employment Eligibility Verification, Section 1</span></h2>
+      <p class="help">Every new employee fills this in to show they can work in the U.S. Fill in Section 1 by your first day of work. Then, within 3 business days of starting, bring Darrell or Tammie the <b>original</b> document(s) you choose from the <a href="${I9_INFO}" target="_blank" rel="noopener">lists of acceptable documents</a>: one from List A (like a U.S. passport), <b>or</b> one from List B (like a driver’s license) plus one from List C (like a Social Security card). It fills in the official ${esc(r.form_version)}. What you enter is stored encrypted and only the owners can open it.</p>
+      ${i9Form(r.prefill, r)}</div>`;
+  } else {
+    html = `<div class="card"><div class="row"><h2>My Form I-9</h2><span class="spacer"></span>${canFill ? `<a class="btn small primary" href="#i9/new">${latest ? 'Fix my Section 1' : 'Fill out Section 1'}</a>` : ''}</div>
+      ${latest && !latest.s2_at ? '<p class="help" style="margin-top:-6px">Next: show Darrell or Tammie your original document(s) within 3 business days of your first day, so they can do Section 2.</p>' : ''}
+      ${i9List(r.mine, { empty: r.not_needed ? 'Mother Puppers doesn’t need an I-9 from you here.' : 'Not filled out yet.' })}</div>`;
+  }
+  if (me.is_admin && !filling) html += await i9Admin();
+  v.innerHTML = html;
+  if (filling && r.enabled) wireI9Form({ onDone: () => { location.hash = 'i9'; reload(); }, onCancel: () => { if (location.hash === '#i9/new') history.back(); else location.hash = 'home'; } });
+  if (me.is_admin && !filling) wireI9Admin(v);
+} };
+
+async function i9Admin() {
+  const a = await api('/api/admin/i9');
+  const e = a.employer || {};
+  const ef = (k, label, extra = '') => `<div><label>${label}</label><input type="text" name="${k}" value="${esc(e[k] || '')}" ${extra}></div>`;
+  const rows = a.staff.map((s) => {
+    const l = s.latest;
+    const state = l ? (l.s2_at ? `<span class="signed">✓ Complete</span>${l.auth_exp ? ` <span class="meta">reverify by ${fmtD(l.auth_exp)}</span>` : ''}`
+      : s.id === me.id ? '<span class="unsigned">Section 2: other owner</span>' : `<a class="btn sm primary" href="#i9/review-${l.id}">Do Section 2</a>`)
+      : s.not_needed ? '<span class="meta">not needed here</span>' : `<span class="unsigned">Section 1 not yet</span>${s.email ? '' : ' <span class="pill pending">no email</span>'}`;
+    return `<tr><td><span class="dot" style="background:${esc(s.color)}"></span><a href="#staff/${s.id}">${esc(s.name)}</a></td><td>${state}</td>
+      <td>${l ? `<a class="btn sm" href="${i9Url(l.id)}" target="_blank" rel="noopener">Open</a> <a class="btn sm" href="${i9Url(l.id, true)}">⬇</a>` : ''}</td>
+      <td><label class="check"><input type="checkbox" data-i9needed="${s.id}" ${s.not_needed ? '' : 'checked'}> Needs one here</label></td></tr>`;
+  }).join('');
+  return `<div class="card"><h2>Everyone’s I-9 <span class="meta">(admins only)</span></h2>
+      <p class="help" style="margin-top:-6px">Untick “Needs one here” for contractors, and for anyone whose paper I-9 is already on file (you can upload a scan to their staff page). Keep each I-9 for 3 years after the hire date or 1 year after they leave, whichever is later.</p>
+      ${a.email_ready && a.staff.some((s) => !s.latest && !s.not_needed) ? '<button class="btn sm" type="button" id="remindI9">✉ Email a reminder to everyone who still needs one</button>' : ''}
+      <div class="scroll"><table class="t"><tr><th>Name</th><th>I-9</th><th></th><th></th></tr>${rows}</table></div></div>
+    <details class="card" ${e.name ? '' : 'open'}><summary><b>Employer details printed on every I-9</b>${e.name ? ` <span class="meta">— ${esc(e.name)}</span>` : ' <span class="unsigned">— not filled in yet</span>'}</summary>
+      <form class="f" id="i9Employer">
+        <div class="two">${ef('name', 'Business name')}${ef('address', 'Street address')}</div>
+        <div class="three">${ef('city', 'City')}${ef('state', 'State', 'maxlength="2"')}${ef('zip', 'ZIP code')}</div>
+        <label class="check"><input type="checkbox" name="everify" ${e.everify ? 'checked' : ''}> Mother Puppers uses E-Verify <span class="meta">(makes the SSN required and allows the DHS remote-inspection procedure)</span></label>
+        <button class="btn small primary" type="submit" style="margin-top:10px">Save employer details</button>
+      </form></details>`;
+}
+function wireI9Admin(v) {
+  if ($('remindI9')) $('remindI9').onclick = () => sendReminder({ i9: true });
+  $('i9Employer').onsubmit = async (ev) => {
+    ev.preventDefault();
+    const f = $('i9Employer');
+    const body = Object.fromEntries(['name', 'address', 'city', 'state', 'zip'].map((k) => [k, val(f, k)]));
+    body.everify = f.elements.everify.checked;
+    try { await send('PUT', '/api/admin/i9/employer', body); toast('Saved'); reload(); } catch (err) { fail(err); }
+  };
+  for (const c of v.querySelectorAll('[data-i9needed]')) c.onchange = async () => {
+    try { await send('PUT', `/api/admin/i9/needed/${c.dataset.i9needed}`, { needed: c.checked }); toast('Saved'); reload(); } catch (err) { fail(err); }
+  };
+}
+
+// Section 2: an owner records the documents and signs.
+const I9_DOCS = {
+  a: ['U.S. Passport', 'U.S. Passport Card', 'Perm. Resident Card (Form I-551)', 'Foreign Passport with temporary I-551 stamp', 'Employment Auth. Document (Form I-766)', 'Foreign Passport', 'Form I-94', 'FSM Passport with Form I-94', 'RMI Passport with Form I-94'],
+  b: ['Driver’s License', 'ID Card (state-issued)', 'School ID Card with photo', 'Voter Registration Card', 'U.S. Military Card', 'Military Dependent’s ID Card', 'U.S. Coast Guard Merchant Mariner Card', 'Native American Tribal Document', 'Canadian Driver’s License', 'School Record or Report Card (under 18)', 'Clinic, Doctor or Hospital Record (under 18)', 'Day-care or Nursery School Record (under 18)'],
+  c: ['Social Security Card (unrestricted)', 'Certification of Report of Birth (DS-1350, FS-545, FS-240)', 'Birth Certificate (original or certified copy)', 'Native American Tribal Document', 'U.S. Citizen ID Card (Form I-197)', 'ID Card for Use of Resident Citizen (Form I-179)', 'Employment Auth. Document (DHS)'],
+  auth: ['U.S. Department of State', 'USCIS', 'DHS', 'CBP', 'Montana MVD', 'Social Security Administration'],
+};
+const docFields = (key, label, d, required) => `<fieldset class="i9doc"><legend>${label}</legend>
+  <div class="two">
+    <div><label>Document title</label><input type="text" name="${key}_title" list="i9list_${key[0]}" maxlength="80" ${required ? 'required' : ''} value="${esc(d && d.title || '')}"></div>
+    <div><label>Issuing authority</label><input type="text" name="${key}_authority" list="i9list_auth" maxlength="60" ${required ? 'required' : ''} value="${esc(d && d.authority || '')}"></div>
+    <div><label>Document number <span class="meta">(if any)</span></label><input type="text" name="${key}_number" maxlength="40" value="${esc(d && d.number || '')}"></div>
+    <div><label>Expiration date <span class="meta">(if any)</span></label><input type="date" name="${key}_exp" value="${esc(d && d.exp || '')}"></div>
+  </div></fieldset>`;
+
+async function i9Review(v, id) {
+  const r = await api(`/api/admin/i9/${id}`);
+  const s1 = r.s1;
+  const facts = [
+    ['Name', `${s1.last}, ${s1.first}${s1.mi ? ` ${s1.mi}.` : ''}${s1.other_last ? ` (other last names: ${s1.other_last})` : ''}`],
+    ['Date of birth', fmtD(s1.dob)],
+    ['Address', [s1.address, s1.apt && `Apt ${s1.apt}`, s1.city, `${s1.state} ${s1.zip}`].filter(Boolean).join(', ')],
+    ['Status', `${s1.status}. ${I9_STATUS[s1.status]}${s1.status === 3 ? ` — ${s1.lpr_number}` : ''}${s1.status === 4 ? ` until ${s1.auth_exp ? fmtD(s1.auth_exp) : 'N/A'} — ${s1.a_number || s1.i94 || s1.passport}` : ''}`],
+    ['Section 1 signed', `${fmtTs(r.s1_at)} as “${r.s1_typed}”`],
+  ];
+  const head = `<a class="back" href="#i9">‹ I-9</a><h2>Form I-9: ${esc(r.name)}</h2>
+    <div class="card"><h2>Section 1 <span class="meta">(from the employee)</span></h2>
+      <table class="t kv">${facts.map(([k, x]) => `<tr><th>${k}</th><td>${esc(x)}</td></tr>`).join('')}</table>
+      <div class="row" style="margin-top:8px"><a class="btn sm" href="${i9Url(r.id)}" target="_blank" rel="noopener">Open the form</a></div></div>`;
+  if (r.s2_at || r.mine || !r.current) {
+    v.innerHTML = `${head}<div class="card"><p>${r.s2_at ? `✓ Section 2 done by ${esc(r.s2_by)} on ${fmtTs(r.s2_at)}.` : r.mine ? 'This is your own I-9: the other owner has to do Section 2.' : 'They have filled out a newer Section 1 since this one.'}</p></div>`;
+    return;
+  }
+  v.innerHTML = `${head}
+    <div class="card"><h2>Section 2 <span class="meta">— Employer Review and Verification</span></h2>
+    <div class="alert"><b>The employee chooses</b> which documents to show you from the <a href="${I9_INFO}" target="_blank" rel="noopener">lists</a> — you can’t ask for specific ones. Look at the <b>originals</b> in person (no photocopies), make sure they look genuine, belong to this person and aren’t expired. Do this within 3 business days of their first day.</div>
+    <form class="f mw4" id="i9S2" autocomplete="off">
+      <datalist id="i9list_a">${I9_DOCS.a.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>
+      <datalist id="i9list_b">${I9_DOCS.b.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>
+      <datalist id="i9list_c">${I9_DOCS.c.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>
+      <datalist id="i9list_auth">${I9_DOCS.auth.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>
+      <h3>Documents shown</h3>
+      <div class="opts">
+        ${radio('list', 'a', 'a', 'One document from List A', 'Shows both identity and permission to work, e.g. a U.S. passport or a green card.')}
+        ${radio('list', 'bc', 'a', 'One from List B and one from List C', 'e.g. a driver’s license plus a Social Security card or birth certificate.')}
+      </div>
+      <div id="i9A">${docFields('a0', 'List A', null, true)}
+        <details class="sub"><summary>A second or third List A document <span class="meta">(only for certain combinations, e.g. foreign passport + Form I-94)</span></summary>
+          ${docFields('a1', 'List A document 2', null, false)}${docFields('a2', 'List A document 3', null, false)}</details></div>
+      <div id="i9BC" class="hidden">${docFields('b', 'List B (identity)', null, false)}${docFields('c', 'List C (permission to work)', null, false)}</div>
+      <label>Additional information <span class="meta">(optional, e.g. receipt details or extension notes)</span></label>
+      <textarea name="additional" class="short" maxlength="400"></textarea>
+      ${r.everify ? '<label class="check"><input type="checkbox" name="alt"> I used the DHS alternative procedure (remote video inspection, E-Verify employers only)</label>' : ''}
+      <div class="two">
+        <div><label>Employee’s first day of employment</label><input type="date" name="first_day" required></div>
+        <div><label>Your title</label><input type="text" name="title" maxlength="60" required value="Owner"></div>
+      </div>
+      <p class="help">Printed as “${esc(me.name)}, <i>title</i>” for ${esc((r.employer && r.employer.name) || 'the business')}${r.employer && r.employer.name ? '' : ' — fill in the employer details on the I-9 tab first'}.</p>
+      <h3>Sign</h3>
+      <p class="statement">${esc(r.attest)}</p>
+      <label>Type your full name as your signature</label>
+      <input type="text" name="typed_name" maxlength="120" required autocomplete="off">
+      <label class="check"><input type="checkbox" name="agree" required> I agree that typing my name is my electronic signature on this Form I-9.</label>
+      <div class="err" id="i9S2Err"></div>
+      <div class="row end"><a class="btn" href="#i9">Cancel</a><button class="btn primary" type="submit">Sign Section 2</button></div>
+    </form></div>`;
+  const f = $('i9S2');
+  const sync = () => {
+    const bc = f.querySelector('input[name="list"]:checked').value === 'bc';
+    $('i9A').classList.toggle('hidden', bc); $('i9BC').classList.toggle('hidden', !bc);
+    for (const k of ['a0_title', 'a0_authority']) f.elements[k].required = !bc;
+    for (const k of ['b_title', 'b_authority', 'c_title', 'c_authority']) f.elements[k].required = bc;
+  };
+  for (const x of f.querySelectorAll('input[name="list"]')) x.addEventListener('change', sync);
+  sync();
+  const doc = (k) => ({ title: f.elements[`${k}_title`].value, authority: f.elements[`${k}_authority`].value, number: f.elements[`${k}_number`].value, exp: f.elements[`${k}_exp`].value });
+  f.onsubmit = async (ev) => {
+    ev.preventDefault();
+    $('i9S2Err').textContent = '';
+    const list = f.querySelector('input[name="list"]:checked').value;
+    const body = {
+      list, additional: f.elements.additional.value, alt: !!(f.elements.alt && f.elements.alt.checked),
+      first_day: f.elements.first_day.value, title: f.elements.title.value, typed_name: f.elements.typed_name.value, agree: f.elements.agree.checked,
+      ...(list === 'a' ? { a: ['a0', 'a1', 'a2'].map(doc) } : { b: doc('b'), c: doc('c') }),
+    };
+    const b = f.querySelector('button[type="submit"]'); b.disabled = true;
+    try { await send('POST', `/api/admin/i9/${id}/section2`, body); toast('Section 2 signed — the I-9 is complete'); location.hash = 'i9'; }
+    catch (err) { if (err.message !== 'Not signed in') { $('i9S2Err').textContent = err.message; $('i9S2Err').scrollIntoView({ block: 'center' }); } }
+    finally { b.disabled = false; }
   };
 }
 
