@@ -234,7 +234,7 @@ const AREAS = [
     ],
   },
   {
-    name: 'Outside Yards',
+    name: 'Outside Area',
     sections: [
       { period: 'daily', title: 'Daily', tasks: [
         t('Pick-Up Trash & Debris', 'Including breezeway', ['BAY 1', 'B.W.', 'BAY 2', 'BAY 3', 'ALL']),
