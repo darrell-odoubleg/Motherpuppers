@@ -73,6 +73,9 @@
       <a class="tile" data-app="hr" href="https://hr.motherpuppers.net/">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="15" rx="2"/><circle cx="9" cy="11" r="2.5"/><path d="M5.5 17c.6-1.8 2-2.8 3.5-2.8s2.9 1 3.5 2.8M15 10h3M15 13.5h3"/></svg>
         <b>HR</b><span>Policies, forms, your files and schedule</span></a>
+      <a class="tile" data-app="schedule" data-admin="1" href="https://schedules.motherpuppers.net/">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4M7.5 14h3M13.5 14h3M7.5 17.5h3"/></svg>
+        <b>Schedule</b><span>The staff work schedule</span></a>
     </div>
     <p class="hidden" id="none">Your login doesn’t have Cleaning or HR turned on yet. Please ask Tammie.</p>
   </main>
@@ -97,7 +100,7 @@ async function boot() {
   const me = await res.json();
   let n = 0;
   for (const t of document.querySelectorAll('.tile')) {
-    const ok = me.apps.includes(t.dataset.app);
+    const ok = me.apps.includes(t.dataset.app) && (!t.dataset.admin || !!me.is_admin);   // Schedule: owners only
     t.classList.toggle('hidden', !ok);
     if (ok) n++;
   }
