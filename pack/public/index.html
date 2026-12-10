@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>The Pack · Mother Puppers</title>
+<meta name="theme-color" content="#7357a4">
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<style>
+  :root { --bg: #f7f5fa; --card: #fff; --ink: #2a2a2a; --muted: #6b6775; --line: #e5e0ec; --accent: #7357a4; --soft: #f0ebf8; --err: #b42318; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #17151c; --card: #211e28; --ink: #eeecf2; --muted: #a49fae; --line: #35313e; --accent: #a78bdb; --soft: #2d2738; --err: #ff7b72; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; background: var(--bg); color: var(--ink); font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .hidden { display: none !important; }
+  img { display: block; height: auto; }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .login-wrap { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 16px; }
+  .login { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 24px; width: 100%; max-width: 360px; }
+  .login img { width: 100%; max-width: 240px; margin: 0 auto 8px; }
+  .login h1 { text-align: center; color: var(--accent); margin: 0; font-size: 24px; }
+  .login p { text-align: center; color: var(--muted); margin: 2px 0 12px; }
+  label { display: block; font-size: 14px; font-weight: 600; margin: 10px 0 4px; }
+  input { width: 100%; padding: 10px 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; }
+  .login button { width: 100%; margin-top: 16px; padding: 11px; border: 0; border-radius: 8px; background: #7357a4; color: #fff; font: inherit; font-weight: 700; cursor: pointer; }
+  .err { color: var(--err); min-height: 1.3em; margin-top: 8px; font-size: 14px; }
+  header { background: var(--card); border-bottom: 3px solid #7357a4; padding: calc(10px + env(safe-area-inset-top)) 16px 10px; display: flex; align-items: center; gap: 12px; }
+  header img { width: 92px; }
+  header .sub { border-left: 2px solid #d4a574; padding-left: 10px; color: var(--muted); font-size: 14px; flex: 1; }
+  header .name { font-weight: 700; }
+  .out { border: 1px solid var(--line); background: none; color: inherit; border-radius: 8px; padding: 8px 14px; font: inherit; font-weight: 600; cursor: pointer; white-space: nowrap; }
+  main { max-width: 760px; margin: 0 auto; padding: 28px 16px 40px; }
+  main h1 { color: var(--accent); margin: 0 0 20px; font-size: 28px; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 16px; }
+  .tile { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 26px 22px; color: inherit; text-decoration: none; }
+  .tile:hover { border-color: var(--accent); background: var(--soft); }
+  .tile svg { width: 48px; height: 48px; color: var(--accent); display: block; margin-bottom: 12px; }
+  .tile b { display: block; font-size: 22px; }
+  .tile span { color: var(--muted); }
+</style>
+</head>
+<body>
+<div class="login-wrap hidden" id="login">
+  <form class="login" id="loginForm" autocomplete="off">
+    <picture><source srcset="/logo-dark.png" media="(prefers-color-scheme: dark)"><img src="/logo.png" alt="Mother Puppers" width="640" height="334"></picture>
+    <h1>The Pack</h1>
+    <p>Sign in once for everything</p>
+    <label for="u">Username</label>
+    <input type="text" id="u" autocomplete="off" autocorrect="off" spellcheck="false" autocapitalize="none" required>
+    <label for="p">Password</label>
+    <input type="password" id="p" autocomplete="off" required>
+    <button type="submit">Sign in</button>
+    <div class="err" id="loginErr" role="alert"></div>
+  </form>
+</div>
+
+<div class="hidden" id="home">
+  <header>
+    <picture><source srcset="/logo-dark.png" media="(prefers-color-scheme: dark)"><img src="/logo.png" alt="Mother Puppers" width="640" height="334"></picture>
+    <span class="sub">The Pack</span>
+    <span class="name" id="meName"></span>
+    <button class="out" type="button" id="logout">Sign out</button>
+  </header>
+  <main>
+    <h1 id="hi"></h1>
+    <div class="tiles">
+      <a class="tile" data-app="cleaning" href="https://cleaning.motherpuppers.net/">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8l1.5 1.5L12 7M8 14l1.5 1.5L12 13M14 8.5h2.5M14 14.5h2.5"/></svg>
+        <b>Cleaning</b><span>Daily, weekly and monthly cleaning lists</span></a>
+      <a class="tile" data-app="hr" href="https://hr.motherpuppers.net/">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="15" rx="2"/><circle cx="9" cy="11" r="2.5"/><path d="M5.5 17c.6-1.8 2-2.8 3.5-2.8s2.9 1 3.5 2.8M15 10h3M15 13.5h3"/></svg>
+        <b>HR</b><span>Policies, forms, your files and schedule</span></a>
+    </div>
+    <p class="hidden" id="none">Your login doesn’t have Cleaning or HR turned on yet. Please ask Tammie.</p>
+  </main>
+</div>
+
+<script src="/mp-idle.js?v=1"></script>
+<script>
+// The same shared sign-in as the other Mother Puppers sites (nginx sends /api/ here to the cleaning
+// app, which owns the logins). Hiding a tile is only a convenience: each site checks access itself.
+const $ = (id) => document.getElementById(id);
+function showLogin(msg) {
+  $('home').classList.add('hidden');
+  if (!$('login').classList.contains('hidden')) return;
+  $('login').classList.remove('hidden');
+  $('loginForm').reset();
+  $('loginErr').textContent = msg || '';
+  $('u').focus();
+}
+async function boot() {
+  const res = await fetch('/api/app/session', { cache: 'no-store' }).catch(() => null);
+  if (!res || !res.ok) return showLogin(res && res.status === 401 ? '' : 'Can’t reach the server. Try again in a moment.');
+  const me = await res.json();
+  let n = 0;
+  for (const t of document.querySelectorAll('.tile')) {
+    const ok = me.apps.includes(t.dataset.app);
+    t.classList.toggle('hidden', !ok);
+    if (ok) n++;
+  }
+  $('none').classList.toggle('hidden', n > 0);
+  $('meName').textContent = me.name;
+  $('hi').textContent = `Hi ${me.name} 🐾`;
+  $('login').classList.add('hidden');
+  $('home').classList.remove('hidden');
+}
+$('loginForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('loginErr').textContent = '';
+  try {
+    const res = await fetch('/api/app/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: $('u').value, password: $('p').value }) });
+    if (!res.ok) { $('loginErr').textContent = (await res.json().catch(() => ({}))).error || 'Sign-in failed. Try again.'; return; }
+  } catch { $('loginErr').textContent = 'Can’t reach the server. Try again in a moment.'; return; }
+  $('loginForm').reset();
+  boot();
+});
+$('logout').addEventListener('click', async () => {
+  const res = await fetch('/api/logout', { method: 'POST' }).catch(() => null);
+  if (!res || !res.ok) { alert('Couldn’t sign out. Check your connection and try again.'); return; }
+  showLogin();
+});
+addEventListener('pageshow', (e) => { if (e.persisted) location.reload(); });
+mpIdle({ ping: '/api/app/ping', onSignedOut() { showLogin(); } });
+boot();
+</script>
+</body>
+</html>
