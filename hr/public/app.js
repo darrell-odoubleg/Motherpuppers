@@ -117,6 +117,7 @@ async function route() {
   let [tab, arg] = (location.hash.slice(1) || 'home').split('/');
   if (!VIEWS[tab] || (VIEWS[tab].admin && !me.is_admin)) tab = 'home';
   for (const a of document.querySelectorAll('#tabs a')) a.classList.toggle('on', a.dataset.tab === tab);
+  document.body.classList.toggle('wide', tab === 'workschedule');
   const v = $('view');
   try {
     await VIEWS[tab].render(v, arg);
@@ -1315,6 +1316,18 @@ function wireI9Extras(v, r) {
 }
 
 // ================= Admin: activity =================
+// schedules.motherpuppers.net (the half-hour work schedule), framed for owners only.
+// It signs in with the same shared mp_auth cookie, so no second sign-in.
+const SCHEDULES_URL = 'https://schedules.motherpuppers.net/';
+VIEWS.workschedule = { admin: true, async render(v) {
+  v.innerHTML = `<div class="row" style="margin-bottom:8px"><h2 style="margin:0">Work schedule</h2><span class="spacer"></span>
+    <a class="btn sm" href="${SCHEDULES_URL}" target="_blank" rel="noopener" style="text-decoration:none">Open in a new window ↗</a></div>
+    <iframe id="schedFrame" class="schedframe" src="${SCHEDULES_URL}" title="Work schedule"></iframe>`;
+  const f = $('schedFrame');
+  const fit = () => { if (f.isConnected) f.style.height = `${Math.max(420, innerHeight - f.getBoundingClientRect().top - 12)}px`; else removeEventListener('resize', fit); };
+  fit(); addEventListener('resize', fit);
+} };
+
 VIEWS.activity = { admin: true, async render(v) {
   const rows = await api('/api/admin/activity');
   v.innerHTML = `<div class="card"><h2>Activity</h2>${rows.length ? `<div class="scroll"><table class="t"><tr><th>When</th><th>Who</th><th>What</th></tr>

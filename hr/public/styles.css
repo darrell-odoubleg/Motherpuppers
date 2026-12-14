@@ -287,3 +287,7 @@ table.kv th { text-align: left; white-space: nowrap; width: 1%; padding-right: 1
 .f .three.i9ids { grid-template-columns: 1fr 1fr 1.4fr; }
 @media (max-width: 560px) { .f .three.i9ids { grid-template-columns: 1fr; } }
 table.t td label.check { margin: 0; }
+
+/* Work schedule tab: the schedules site in a frame, full width */
+body.wide main { max-width: none; padding-bottom: 0; }
+.schedframe { display: block; width: 100%; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
