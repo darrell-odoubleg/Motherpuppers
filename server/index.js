@@ -15,6 +15,9 @@ app.use('/api', (req, res, next) => { res.set('Cache-Control', 'no-store'); next
 
 // ---------- auth (one sign-in across the Mother Puppers sites, see shared/mpauth.js) ----------
 const requireUser = mpauth.requireApp(db, 'cleaning');
+// The app shell (app.motherpuppers.net) and The Pack give admins 30 idle minutes, like HR;
+// the cleaning site itself stays at 15 for everyone.
+const SHELL_AUTH = { adminIdleMs: 30 * 60000 };
 
 function requireAdmin(req, res, next) {
   requireUser(req, res, () => {
@@ -24,15 +27,16 @@ function requireAdmin(req, res, next) {
 }
 
 app.post('/api/login', mpauth.loginRoute(db, 'cleaning'));
-app.post('/api/logout', mpauth.logoutRoute(db));
-app.all(['/api/auth/ping', '/api/app/ping'], mpauth.pingRoute(db));
+app.post('/api/logout', mpauth.logoutRoute(db, SHELL_AUTH));
+app.all('/api/auth/ping', mpauth.pingRoute(db));
+app.all('/api/app/ping', mpauth.pingRoute(db, SHELL_AUTH));
 app.get('/api/me', requireUser, (req, res) => res.json(req.user));
 
 // For the app.motherpuppers.net shell (proxied there by nginx): who is signed in and
 // which sites they can open. Works for any active login, whatever their sites.
 app.post('/api/app/login', mpauth.loginRoute(db, null));
 app.get('/api/app/session', (req, res) => {
-  const u = mpauth.userFrom(req, res, db);
+  const u = mpauth.userFrom(req, res, db, SHELL_AUTH);
   if (!u) return res.status(401).json({ error: 'Not signed in' });
   res.set('Cache-Control', 'no-store').json(u);
 });
