@@ -9,6 +9,8 @@ const COOKIE = 'mp_auth';
 // Signed out after 15 minutes with no taps or typing. Only the pages' activity pings
 // (POST /api/auth/ping) renew the cookie; their automatic refreshes don't.
 const IDLE_MS = 15 * 60000;
+// A site can give admins longer by passing { adminIdleMs } (the HR portal: 30 minutes).
+const idleFor = (u, opts) => (u && u.is_admin && opts && opts.adminIdleMs) || IDLE_MS;
 // The sites a login can be given; admins always get all of them.
 // Dog walks is paused (2026-11-17) until PawPartner has an API; add 'walks' back here,
 // in public/admin.js + admin.html, and the app shell tab to bring it back.
@@ -64,15 +66,15 @@ function parseApps(value, isAdmin) {
 }
 
 // The signed-in user (without pass_hash, with .apps), or null.
-function userFrom(req, res, usersDb) {
-  const u = signedIn(req, usersDb);
+function userFrom(req, res, usersDb, opts) {
+  const u = signedIn(req, usersDb, opts);
   if (!u) return null;
   const { pass_hash: _, signed_out_at: __, issued_at: ___, apps, ...user } = u;
   return { ...user, apps: parseApps(apps, u.is_admin) };
 }
 
 // The users row behind a valid, not-idle cookie (with .issued_at), or null.
-function signedIn(req, usersDb) {
+function signedIn(req, usersDb, opts) {
   const raw = readCookie(req, COOKIE);
   if (!raw) return null;
   const [body, mac] = raw.split('.');
@@ -81,9 +83,10 @@ function signedIn(req, usersDb) {
   if (mac.length !== good.length || !crypto.timingSafeEqual(Buffer.from(mac), Buffer.from(good))) return null;
   let t;
   try { t = JSON.parse(Buffer.from(body, 'base64url').toString()); } catch { return null; }
-  if (!t || !t.t || Date.now() - t.t > IDLE_MS) return null;
+  if (!t || !t.t || Date.now() - t.t > IDLE_MS && !(opts && opts.adminIdleMs)) return null;
   const u = usersDb.prepare('SELECT id, name, username, color, is_admin, pass_hash, apps, signed_out_at FROM users WHERE id = ? AND active = 1').get(t.u);
   if (!u || passTag(u.pass_hash) !== t.p) return null;
+  if (Date.now() - t.t > idleFor(u, opts)) return null;
   // Signed out since this cookie was issued (on this or any other phone or browser).
   if (u.signed_out_at && t.t <= u.signed_out_at) return null;
   return { ...u, issued_at: t.t };
@@ -91,23 +94,24 @@ function signedIn(req, usersDb) {
 
 // /api/auth/ping: POST when someone taps or types (restarts the 15 minutes), GET just
 // checks. Pages use the 401 to switch to their sign-in screen.
-function pingRoute(usersDb) {
+function pingRoute(usersDb, opts) {
   return (req, res) => {
     res.set('Cache-Control', 'no-store');
-    const u = signedIn(req, usersDb);
+    const u = signedIn(req, usersDb, opts);
     if (!u) return res.status(401).json({ error: 'Not signed in' });
     const at = req.method === 'POST' ? Date.now() : u.issued_at;
     if (req.method === 'POST') issue(res, u);
     // How long until the idle sign-out, so the page can warn a minute before.
-    res.json({ ok: true, idle_ms: IDLE_MS, left_ms: Math.max(0, at + IDLE_MS - Date.now()) });
+    const idle = idleFor(u, opts);
+    res.json({ ok: true, idle_ms: idle, left_ms: Math.max(0, at + idle - Date.now()) });
   };
 }
 
 // Middleware: 401 when signed out, or when this login isn't allowed on this site
 // (with a message, which the page shows on its sign-in form).
-function requireApp(usersDb, app) {
+function requireApp(usersDb, app, opts) {
   return (req, res, next) => {
-    const u = userFrom(req, res, usersDb);
+    const u = userFrom(req, res, usersDb, opts);
     if (!u) return res.status(401).json({ error: 'Not signed in' });
     if (!u.apps.includes(app)) return res.status(401).json({ error: `You don't have access to ${APP_NAMES[app]}. Ask an admin.`, no_access: true });
     req.user = u;
@@ -162,9 +166,9 @@ function loginRoute(usersDb, app) {
 // cookies apart from the browser, so clearing this cookie alone would leave them signed in there.
 // walks and schedules open the users table read-only, so this uses its own writable handle.
 let writer = null;
-function logoutRoute(usersDb) {
+function logoutRoute(usersDb, opts) {
   return (req, res) => {
-    const u = userFrom(req, null, usersDb);
+    const u = userFrom(req, null, usersDb, opts);
     if (u) {
       if (!writer) {
         writer = usersDb.readonly ? new Database(usersDb.name, { fileMustExist: true, timeout: 5000 }) : usersDb;

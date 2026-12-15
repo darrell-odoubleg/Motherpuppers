@@ -16,6 +16,8 @@ const express = require('express');
 const multer = require('multer');
 const Database = require('better-sqlite3');
 const mpauth = require('../../shared/mpauth');
+// Admins (Darrell, Tammie) are signed out after 30 idle minutes here; everyone else after 15.
+const AUTH = { adminIdleMs: 30 * 60000 };
 const pawpartner = require('./pawpartner');
 const signedCopies = require('./signed');
 const mw4Forms = require('./mw4');
@@ -206,7 +208,7 @@ app.use((req, res, next) => {
 app.use('/api', (req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
 
 function requireUser(req, res, next) {
-  const u = mpauth.userFrom(req, res, users);
+  const u = mpauth.userFrom(req, res, users, AUTH);
   if (!u) return res.status(401).json({ error: 'Not signed in' });
   if (!u.apps.includes('hr')) return res.status(401).json({ error: "You don't have access to the HR portal. Ask an admin.", no_access: true });
   req.user = u;
@@ -280,8 +282,8 @@ const removeStored = (file) => { try { fs.unlinkSync(path.join(FILE_DIR, file));
 
 // ---- sign-in ---------------------------------------------------------------------
 app.post('/api/login', mpauth.loginRoute(users, 'hr'));
-app.post('/api/logout', mpauth.logoutRoute(users));
-app.all('/api/auth/ping', mpauth.pingRoute(users));
+app.post('/api/logout', mpauth.logoutRoute(users, AUTH));
+app.all('/api/auth/ping', mpauth.pingRoute(users, AUTH));
 
 app.put('/api/me/email', requireUser, h((req, res) => {
   const e = cleanEmail((req.body || {}).email);
