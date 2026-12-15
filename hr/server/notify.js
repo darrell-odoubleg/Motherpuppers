@@ -35,6 +35,20 @@ async function notifyMw4({ name, userId, signedAt, tz, replaced }) {
   });
 }
 
+// Someone filled out the exit feedback form (2026-12-15): tell Tammie, no answers in the email.
+async function notifyExit({ name, userId, at, tz }) {
+  if (!ready()) throw new Error('Email is not set up (NOTIFY_TO / NOTIFY_FROM / SMTP_HOST)');
+  const when = new Date(at).toLocaleString('en-US', { timeZone: tz, weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const link = `${process.env.PUBLIC_URL || 'https://hr.motherpuppers.net'}/#staff/${userId}`;
+  const text = [`${name} filled out their exit feedback form on ${when}.`, '', `Read it in the HR portal: ${link}`].join('\n');
+  const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.5;color:#2a2a2a;max-width:560px">
+<h2 style="color:#7357a4;margin:0 0 10px">Exit feedback: ${esc(name)}</h2>
+<p style="margin:0">${esc(name)} filled out their exit feedback form on ${esc(when)}.</p>
+<p><a href="${esc(link)}" style="display:inline-block;background:#7357a4;color:#fff;padding:10px 16px;border-radius:8px;text-decoration:none;font-weight:bold">Read it in the HR portal</a></p>
+</div>`;
+  await transport().sendMail({ from: { name: 'Mother Puppers HR', address: process.env.NOTIFY_FROM }, to: process.env.NOTIFY_TO, subject: `Exit feedback: ${name}`, text, html });
+}
+
 // Same email when someone signs Section 1 of their I-9 (2026-12-09): an owner has to do Section 2.
 async function notifyI9({ name, userId, signedAt, tz, replaced }) {
   if (!ready()) throw new Error('Email is not set up (NOTIFY_TO / NOTIFY_FROM / SMTP_HOST)');
@@ -92,14 +106,15 @@ async function sendStaff({ to, subject, text, html }) {
 
 // "Hi Jane, you have 2 things to sign…" with a button to the portal.
 async function remindToSign({ to, name, items }) {
-  const link = `${process.env.PUBLIC_URL || 'https://hr.motherpuppers.net'}/#policies`;
   const n = items.length;
-  const subject = n === 1 ? `Please sign: ${items[0]}` : `You have ${n} documents to sign`;
-  const text = [`Hi ${name},`, '', `You have ${n === 1 ? 'a document' : `${n} documents`} to read and sign in the Mother Puppers HR portal:`, ...items.map((t) => `  • ${t}`), '',
+  const link = `${process.env.PUBLIC_URL || 'https://hr.motherpuppers.net'}/#${items.every((t) => /to fill out\)$/.test(t)) ? 'exit' : 'policies'}`;
+  const subject = n === 1 ? (/to fill out\)$/.test(items[0]) ? `Please fill out: ${items[0].replace(/ \(to fill out\)$/, '')}` : `Please sign: ${items[0]}`) : `You have ${n} documents to sign`;
+  const what = items.every((t) => /to fill out\)$/.test(t)) ? 'to fill out' : 'to read and sign';
+  const text = [`Hi ${name},`, '', `You have ${n === 1 ? 'a document' : `${n} documents`} ${what} in the Mother Puppers HR portal:`, ...items.map((t) => `  • ${t}`), '',
     `Sign in here: ${link}`, '(Use your usual Mother Puppers login, or the HR tab in the Mother Puppers app.)', '', 'Thank you!', 'Mother Puppers'].join('\n');
   const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.5;color:#2a2a2a;max-width:560px">
 <h2 style="color:#7357a4;margin:0 0 10px">Hi ${esc(name)} 🐾</h2>
-<p style="margin:0 0 6px">You have ${n === 1 ? 'a document' : `${n} documents`} to read and sign in the Mother Puppers HR portal:</p>
+<p style="margin:0 0 6px">You have ${n === 1 ? 'a document' : `${n} documents`} ${what} in the Mother Puppers HR portal:</p>
 <ul style="margin:0 0 14px;padding-left:22px">${items.map((t) => `<li><b>${esc(t)}</b></li>`).join('')}</ul>
 <p><a href="${esc(link)}" style="display:inline-block;background:#7357a4;color:#fff;padding:10px 16px;border-radius:8px;text-decoration:none;font-weight:bold">Open the HR portal</a></p>
 <p style="color:#777;font-size:13px">Sign in with your usual Mother Puppers login, or use the HR tab in the Mother Puppers app.</p>
@@ -107,4 +122,4 @@ async function remindToSign({ to, name, items }) {
   await sendStaff({ to, subject, text, html });
 }
 
-module.exports = { notifyMw4, notifyI9, ready, transport, staffReady, remindToSign };
+module.exports = { notifyMw4, notifyI9, notifyExit, ready, transport, staffReady, remindToSign };

@@ -291,3 +291,18 @@ table.t td label.check { margin: 0; }
 /* Work schedule tab: the schedules site in a frame, full width */
 body.wide main { max-width: none; padding-bottom: 0; }
 .schedframe { display: block; width: 100%; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+
+/* Exit Feedback Form (2026-12-15) */
+.exit-sec { background: #b4a5d0; color: #fff; border-radius: 6px; padding: 7px 12px; margin: 22px 0 6px; font-size: 15px; }
+.exit-q { font-weight: 700; margin: 14px 0 6px; font-size: 15px; display: block; }
+.exit-fs { border: 0; padding: 0; margin: 0; min-width: 0; }
+.exit-fs legend { padding: 0; }
+.exit-fs label.check { margin: 4px 0; font-weight: 400; }
+.exit-other { display: flex !important; align-items: center; gap: 8px; }
+.exit-other input { flex: 1; }
+.exit-rate td, .exit-rate th { text-align: center; }
+.exit-rate td:first-child { text-align: left; }
+.exit-rate input { width: 18px; height: 18px; }
+.exit-a { white-space: pre-wrap; background: var(--box); border-radius: 8px; padding: 8px 12px; }
+.exit-picked { margin: 0; padding-left: 4px; list-style: none; }
+.exit-closing { text-align: center; font-weight: 700; color: var(--accent); margin: 22px 0 8px; }

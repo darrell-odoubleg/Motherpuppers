@@ -90,6 +90,7 @@ async function start() {
   $('login').classList.add('hidden');
   $('app').classList.remove('hidden');
   $('meName').textContent = me.name;
+  $('exitTab').classList.toggle('hidden', !me.exit);
   document.body.classList.toggle('admin', me.is_admin);
   route();
 }
@@ -142,6 +143,7 @@ VIEWS.home = { async render(v) {
   for (const d of h.to_sign) alerts.push(`<div class="alert warn">Please read and sign <a href="#policies">${esc(d.title)}</a>.</div>`);
   for (const f of h.my_expiring) alerts.push(`<div class="alert warn">Your <b>${esc(f.title)}</b> ${f.expires < me.today ? 'expired' : 'expires'} ${fmtD(f.expires)}. Upload the new one on <a href="#myinfo">My info</a>.</div>`);
   if (!me.email) alerts.push('<div class="alert">Add your email on <a href="#myinfo">My files</a> so we can let you know when there’s something to sign.</div>');
+  if (h.exit_open) alerts.push('<div class="alert warn">Please fill out the <a href="#exit">Exit Feedback Form</a>. Thank you for your honest feedback!</div>');
   if (h.mw4_missing) alerts.push('<div class="alert warn">Please fill out and sign your <a href="#mw4">Montana MW-4</a> (state tax withholding form).</div>');
   if (h.i9_docs) alerts.push('<div class="alert warn">For your <a href="#i9">Form I-9</a>: please get a <b>copy of your documents to Tammie</b>, and bring the originals for Tammie to see, within 3 business days of your first day.</div>');
   if (h.i9_missing) alerts.push('<div class="alert warn">Please fill out and sign <a href="#i9">Section 1 of your Form I-9</a> (employment eligibility) by your first day of work.</div>');
@@ -151,6 +153,8 @@ VIEWS.home = { async render(v) {
     for (const r of h.admin.i9_section2) alerts.push(r.mine ? '<div class="alert">Your I-9 Section 1 is signed: the other owner needs to do Section 2.</div>'
       : `<div class="alert warn"><b>${esc(r.name)}</b> signed Section 1 of their I-9 — Section 2 is due within 3 business days of their first day. <a class="btn sm primary" href="#i9/review-${r.id}">Do Section 2</a></div>`);
     for (const r of h.admin.i9_auth_ending) alerts.push(`<div class="alert warn"><a href="#staff/${r.user_id}">${esc(r.name)}</a>: work authorization on their I-9 ${r.auth_exp < me.today ? 'ended' : 'ends'} ${fmtD(r.auth_exp)} — reverify before then. <a class="btn sm" href="#i9/review-${r.id}">Supplement B</a></div>`);
+    for (const r of h.admin.exit_done) alerts.push(`<div class="alert"><b>${esc(r.name)}</b> filled out their exit feedback form ${fmtTs(r.submitted_at)}. <a class="btn sm" href="#staff/${r.user_id}">Read it</a></div>`);
+    for (const r of h.admin.exit_open) alerts.push(`<div class="alert">Exit feedback form not filled out yet: <a href="#staff/${r.user_id}">${esc(r.name)}</a> (given ${fmtTs(r.assigned_at)})</div>`);
     for (const d of h.admin.unsigned) alerts.push(`<div class="alert">Not signed yet: <a href="#policies">${esc(d.title)}</a> — ${esc(d.missing.join(', '))}</div>`);
     for (const f of h.admin.expiring) alerts.push(`<div class="alert warn"><a href="#staff/${f.user_id}">${esc(f.name)}</a>: ${esc(f.title)} ${f.expires < me.today ? 'expired' : 'expires'} ${fmtD(f.expires)}</div>`);
   }
@@ -669,7 +673,7 @@ VIEWS.staff = { admin: true, async render(v, arg) {
   const list = await api('/api/admin/staff');
   const on = list.filter((s) => s.active), off = list.filter((s) => !s.active);
   const row = (s) => {
-    const needs = s.hr ? [s.unsigned && `${s.unsigned} to sign`, s.mw4_missing && 'MW-4', s.i9_missing && 'I-9', s.i9_section2 && 'I-9 Section 2', s.expiring && `${s.expiring} expiring`].filter(Boolean) : [];
+    const needs = s.hr ? [s.unsigned && `${s.unsigned} to sign`, s.mw4_missing && 'MW-4', s.i9_missing && 'I-9', s.i9_section2 && 'I-9 Section 2', s.exit_open && 'Exit form', s.expiring && `${s.expiring} expiring`].filter(Boolean) : [];
     return `<tr class="click" data-id="${s.id}"><td><span class="dot" style="background:${esc(s.color)}"></span><b>${esc(s.name)}</b>${s.is_admin ? ' <span class="pill">Admin</span>' : ''}${s.active && s.hr && !s.email ? ' <span class="pill pending" title="No email: they won’t get “documents to sign” emails">no email</span>' : ''}</td>
       <td>${accessChips(s)}</td>
       <td>${s.next_shift ? `${fmtD(s.next_shift.start_date, false)} ${fmtT(s.next_shift.start_time)}–${fmtT(s.next_shift.end_time)}` : s.grooming ? '<span class="meta">groomer</span>' : s.pawpartner ? '<span class="meta">none scheduled</span>' : '<span class="meta">not in PawPartner</span>'}</td>
@@ -749,6 +753,7 @@ async function staffDetail(v, id) {
           ${fileList(r.files, { admin: true, canDelete: () => true })}</div>
       </div>
     </div>
+    ${exitCard(r, id)}
     <div class="card"><h2>Signed documents</h2>
       ${r.signed.length ? `<ul class="list">${r.signed.map((a) => `<li class="doc"><span class="ic">✍️</span><div class="grow"><b>${esc(a.title)}</b>${a.archived ? ' <span class="pill">Archived</span>' : ''}
         <div class="meta">Version ${a.version}${a.version !== a.current_version ? ` (now version ${a.current_version})` : ''} · signed ${fmtTs(a.at)} as “${esc(a.typed_name)}”${a.initials ? ` · every page initialed “${esc(a.initials)}”` : ''}</div>
@@ -788,9 +793,138 @@ async function staffDetail(v, id) {
   $('editLogin').onclick = () => loginDialog(r.user);
   if ($('remindOne')) $('remindOne').onclick = () => sendReminder({ user_ids: [id] });
   $('aUp').onclick = () => uploadDialog(`/api/admin/staff/${id}/files`, { admin: true });
+  wireExitCard(v, r, id);
   wireCountersign(v, (b) => { const a = r.signed.find((x) => x.doc_id === Number(b.dataset.csign)); return { docId: a.doc_id, userId: id, title: a.title, name: r.user.name, initialPages: a.initial_pages, statement: a.sign_statement }; });
   wireDeletes(v);
 }
+
+// ================= Exit Feedback Form (2026-12-15) =================
+// Owners give it to someone from their staff page; that person fills it in on the Exit form tab.
+const exitPdf = (id, dl) => `/api/exit/${id}/pdf${dl ? '?dl=1' : ''}`;
+function exitCard(r, id) {
+  const rows = r.exit || [];
+  const open = rows.find((x) => !x.submitted_at);
+  const noAccess = !(r.user.is_admin || (r.user.apps || []).includes('hr')) || !r.user.active;
+  return `<div class="card"><div class="row"><h2>Exit feedback form</h2><span class="spacer"></span>${open ? '' : '<button class="btn small" id="exitGive">Give exit form</button>'}</div>
+    ${noAccess && !rows.length ? '<p class="help">They need an active login with HR portal access to fill it out.</p>' : ''}
+    ${rows.length ? `<ul class="list">${rows.map((x) => `<li class="doc"><span class="ic">📝</span><div class="grow">
+      ${x.submitted_at ? `<b>Filled out ${fmtTs(x.submitted_at)}</b><div class="meta">Name given: “${esc(x.name)}” · given ${fmtTs(x.assigned_at)} by ${esc(x.assigned_by_name)}</div>`
+        : `<b class="unsigned">Not filled out yet</b><div class="meta">Given ${fmtTs(x.assigned_at)} by ${esc(x.assigned_by_name)}</div>`}
+      ${x.note ? `<div class="meta">Note: ${esc(x.note)}</div>` : ''}</div>
+      <div class="row">${x.submitted_at ? `<button class="btn sm primary" data-exitview="${x.id}">Read answers</button><a class="btn sm" href="${exitPdf(x.id)}" target="_blank" rel="noopener">PDF</a><a class="btn sm" href="${exitPdf(x.id, 1)}">⬇</a>`
+        : `${r.email_ready && r.user.email ? '<button class="btn sm" data-exitremind>Email a reminder</button>' : ''}<button class="btn sm danger" data-exittake="${x.id}">Take back</button>`}</div></li>`).join('')}</ul>`
+      : '<p class="empty">Not given. Give it to someone who is leaving; they fill it out on an Exit form tab in the HR portal.</p>'}</div>`;
+}
+function wireExitCard(v, r, id) {
+  if ($('exitGive')) $('exitGive').onclick = () => dialog({
+    title: `Give ${r.user.name} the exit feedback form`,
+    html: `<p>${esc(r.user.name)} gets an <b>Exit form</b> tab and a reminder on their Home page. You and Tammie can read the answers here once they send it.</p>
+      <div class="f"><label>Note for owners (optional, e.g. last day)</label><input type="text" name="note" maxlength="300"></div>
+      ${r.user.email && r.email_ready ? `<label class="check"><input type="checkbox" name="email" checked> Email ${esc(r.user.name)} that it’s waiting</label>` : `<p class="help">${r.user.email ? 'Staff email isn’t set up, so' : 'They have no email on file, so'} no email will be sent: let them know in person.</p>`}`,
+    ok: 'Give exit form',
+    async onOk(f) {
+      const out = await send('POST', `/api/admin/staff/${id}/exit`, { note: val(f, 'note'), email: !!(f.elements.email && f.elements.email.checked) });
+      toast(out.no_access ? 'Given, but they can’t sign in to the HR portal yet' : out.emailed && out.emailed.sent.length ? 'Given and emailed' : 'Given');
+      reload();
+    },
+  });
+  for (const b of v.querySelectorAll('[data-exittake]')) b.onclick = async () => {
+    if (!confirm(`Take the exit form back from ${r.user.name}? Their tab and reminder go away.`)) return;
+    try { await send('DELETE', `/api/admin/exit/${b.dataset.exittake}`); toast('Taken back'); reload(); } catch (err) { fail(err); }
+  };
+  for (const b of v.querySelectorAll('[data-exitremind]')) b.onclick = () => sendReminder({ user_ids: [id] });
+  for (const b of v.querySelectorAll('[data-exitview]')) b.onclick = async () => {
+    try {
+      const x = r.exit.find((e) => e.id === Number(b.dataset.exitview));
+      const { form } = await api('/api/exit');
+      dialog({ title: `Exit feedback: ${r.user.name}`, html: `<p class="meta">Filled out ${fmtTs(x.submitted_at)} · Name: “${esc(x.name)}”</p>${exitAnswersHtml(form, x.answers)}
+        <div class="row"><a class="btn sm" href="${exitPdf(x.id)}" target="_blank" rel="noopener">Open as PDF</a></div>`, ok: null, cancel: 'Close' });
+      wide(true);
+    } catch (err) { fail(err); }
+  };
+}
+// Read-only answers, in the paper form's order.
+function exitAnswersHtml(form, a) {
+  a = a || {};
+  const blank = '<span class="meta">(no answer)</span>';
+  const textA = (t) => (t ? `<div class="exit-a">${esc(t)}</div>` : `<div class="exit-a">${blank}</div>`);
+  return form.sections.map((s) => `<h3 class="exit-sec">${esc(s.title)}</h3>${s.items.map((it) => {
+    const q = `<div class="exit-q">${it.n}. ${esc(it.q)}${it.hint ? ` <span class="meta">${esc(it.hint)}</span>` : ''}</div>`;
+    if (it.type === 'text') return q + textA(a[it.key]);
+    if (it.type === 'reasons') {
+      const picked = [...(a.reasons || []), ...(a.other ? [`Other: ${a.other}`] : [])];
+      return q + (picked.length ? `<ul class="exit-picked">${picked.map((t) => `<li>☑ ${esc(t)}</li>`).join('')}</ul>` : `<div class="exit-a">${blank}</div>`);
+    }
+    if (it.type === 'ratings') return q + `<div class="scroll"><table class="t exit-rate"><tr><th></th>${[1, 2, 3, 4, 5].map((n) => `<th>${n}</th>`).join('')}</tr>
+      ${form.ratings.map(([k, label]) => `<tr><td>${esc(label)}</td>${[1, 2, 3, 4, 5].map((n) => `<td>${(a.ratings || {})[k] === n ? '●' : '<span class="meta">○</span>'}</td>`).join('')}</tr>`).join('')}</table></div>`;
+    if (it.type === 'yesno') return q + `<div class="exit-a">${a.recommend ? (a.recommend === 'yes' ? 'Yes' : 'No') : blank}</div>`;
+    return '';
+  }).join('')}`).join('');
+}
+
+VIEWS.exit = { async render(v) {
+  const r = await api('/api/exit');
+  const F = r.form;
+  if (!r.open) {
+    v.innerHTML = `<div class="card"><h2>${esc(F.title)}</h2>${r.mine.length
+      ? `<p>Thank you — your feedback was sent${r.mine.length === 1 ? ` on ${fmtTs(r.mine[0].submitted_at)}` : ''}. ${esc(F.closing)}</p>
+        <ul class="list">${r.mine.map((x) => `<li class="doc"><span class="ic">📝</span><div class="grow"><b>Sent ${fmtTs(x.submitted_at)}</b></div><a class="btn sm" href="${exitPdf(x.id)}" target="_blank" rel="noopener">My copy (PDF)</a></li>`).join('')}</ul>`
+      : '<p class="empty">There’s no exit form for you to fill out.</p>'}</div>`;
+    return;
+  }
+  const KEY = `hr_exit_draft_${me.id}_${r.open.id}`;
+  let draft = {};
+  try { draft = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch {}
+  const d = (k, dflt = '') => (draft[k] != null ? draft[k] : dflt);
+  const ta = (k) => `<textarea name="${k}" class="short" maxlength="4000">${esc(d(k))}</textarea>`;
+  const item = (it) => {
+    const q = `<label class="exit-q" ${it.type === 'text' ? `for="ex_${it.key}"` : ''}>${it.n}. ${esc(it.q)}${it.hint ? ` <span class="meta">${esc(it.hint)}</span>` : ''}</label>`;
+    if (it.type === 'text') return q + ta(it.key).replace('<textarea ', `<textarea id="ex_${it.key}" `);
+    if (it.type === 'reasons') return `<fieldset class="exit-fs"><legend class="exit-q">${it.n}. ${esc(it.q)} <span class="meta">${esc(it.hint)}</span></legend>
+      ${F.reasons.map((t) => `<label class="check"><input type="checkbox" name="reasons" value="${esc(t)}" ${(d('reasons', []) || []).includes(t) ? 'checked' : ''}> ${esc(t)}</label>`).join('')}
+      <label class="check exit-other"><span>Other:</span><input type="text" name="other" maxlength="300" value="${esc(d('other'))}"></label></fieldset>`;
+    if (it.type === 'ratings') return `<fieldset class="exit-fs"><legend class="exit-q">${it.n}. ${esc(it.q)} <span class="meta">${esc(it.hint)}</span></legend>
+      <div class="scroll"><table class="t exit-rate"><tr><th></th>${[1, 2, 3, 4, 5].map((n) => `<th>${n}</th>`).join('')}</tr>
+      ${F.ratings.map(([k, label]) => `<tr><td>${esc(label)}</td>${[1, 2, 3, 4, 5].map((n) => `<td><input type="radio" name="rate_${k}" value="${n}" aria-label="${esc(label)}: ${n}" ${Number((d('ratings', {}) || {})[k]) === n ? 'checked' : ''}></td>`).join('')}</tr>`).join('')}
+      </table></div></fieldset>`;
+    if (it.type === 'yesno') return `<fieldset class="exit-fs"><legend class="exit-q">${it.n}. ${esc(it.q)}</legend>
+      <div class="row">${[['yes', 'Yes'], ['no', 'No']].map(([val, label]) => `<label class="check"><input type="radio" name="recommend" value="${val}" ${d('recommend') === val ? 'checked' : ''}> ${label}</label>`).join('')}</div></fieldset>`;
+    return '';
+  };
+  v.innerHTML = `<div class="card exit-form"><h2>${esc(F.title)}</h2><p>${esc(F.intro)}</p>
+    <form class="f" id="exitForm" autocomplete="off">
+      <label for="ex_name">Name</label><input type="text" id="ex_name" name="name" maxlength="120" required value="${esc(d('name', r.prefill_name))}">
+      ${F.sections.map((s) => `<h3 class="exit-sec">${esc(s.title)}</h3>${s.items.map(item).join('')}`).join('')}
+      <p class="exit-closing">${esc(F.closing)}</p>
+      <p class="help">Every question is optional. Only Mother Puppers’ owners will see your answers. Your answers are kept on this device until you send them, in case you need to come back.</p>
+      <div class="err" id="exitErr"></div>
+      <button class="btn primary" type="submit" id="exitSend">Send my feedback</button>
+    </form></div>`;
+  const f = $('exitForm');
+  const collect = () => ({
+    name: f.elements.name.value,
+    reasons: [...f.querySelectorAll('input[name="reasons"]:checked')].map((c) => c.value),
+    other: f.elements.other.value,
+    ratings: Object.fromEntries(F.ratings.map(([k]) => [k, Number((f.querySelector(`input[name="rate_${k}"]:checked`) || {}).value) || null]).filter(([, n]) => n)),
+    recommend: (f.querySelector('input[name="recommend"]:checked') || {}).value || '',
+    ...Object.fromEntries(F.sections.flatMap((s) => s.items).filter((it) => it.type === 'text').map((it) => [it.key, f.elements[it.key].value])),
+  });
+  f.addEventListener('input', () => { try { localStorage.setItem(KEY, JSON.stringify(collect())); } catch {} });
+  f.addEventListener('change', () => { try { localStorage.setItem(KEY, JSON.stringify(collect())); } catch {} });
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    $('exitErr').textContent = '';
+    if (!confirm('Send your feedback? You can’t change it after it’s sent.')) return;
+    $('exitSend').disabled = true;
+    try {
+      await send('POST', '/api/exit', collect());
+      try { localStorage.removeItem(KEY); } catch {}
+      toast('Thank you!');
+      me.exit = 'done';
+      reload();
+    } catch (err) { if (err.message !== 'Not signed in') $('exitErr').textContent = err.message; $('exitSend').disabled = false; }
+  };
+} };
 
 // ================= Montana MW-4 (state withholding), added 2026-12-08 =================
 const MW4_INFO = 'https://revenue.mt.gov/publications/montana-employees-withholding-allowance-and-exemption-certificate-form-mw-4';

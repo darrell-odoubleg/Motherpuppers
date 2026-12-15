@@ -20,6 +20,7 @@ const pawpartner = require('./pawpartner');
 const signedCopies = require('./signed');
 const mw4Forms = require('./mw4');
 const i9Forms = require('./i9');
+const exitForms = require('./exitform');
 const notify = require('./notify');
 
 const PORT = Number(process.env.PORT) || 5300;
@@ -180,6 +181,8 @@ const mw4NotNeeded = () => { try { return new Set(JSON.parse(getSetting('mw4_not
 const mw4Missing = (uid) => mw4.enabled() && !mw4NotNeeded().has(uid) && !mw4.latest(uid);
 
 const i9 = i9Forms({ db, tz: TZ, getSetting, setSetting, fileDir: FILE_DIR });
+const exitf = exitForms({ db, tz: TZ });   // Exit Feedback Form (2026-12-15)
+const EXIT_ITEM = 'Exit Feedback Form (to fill out)';
 // Staff an admin marked as not needing an I-9 here (contractors, or a paper I-9 already on file).
 const i9NotNeeded = () => { try { return new Set(JSON.parse(getSetting('i9_not_needed') || '[]')); } catch { return new Set(); } };
 // Missing = none yet, or an owner asked for a brand-new one (rehired 3+ years later) that isn't in yet.
@@ -288,7 +291,8 @@ app.put('/api/me/email', requireUser, h((req, res) => {
 }));
 app.get('/api/me', requireUser, (req, res) => {
   const u = req.user;
-  res.json({ id: u.id, name: u.name, username: u.username, color: u.color, is_admin: !!u.is_admin, today: today(), email: emailOf(u.id) });
+  res.json({ id: u.id, name: u.name, username: u.username, color: u.color, is_admin: !!u.is_admin, today: today(), email: emailOf(u.id),
+    exit: exitf.open(u.id) ? 'open' : exitf.rows(u.id).length ? 'done' : null });
 });
 
 // ---- who a document is for ------------------------------------------------------------
@@ -332,7 +336,7 @@ const docsToSign = (uid) => db.prepare(`
 
 // ---- "you have documents to sign" emails (2026-12-08) ----
 // Everything someone still has to sign: documents, plus their MW-4 if it's missing.
-const signTodo = (uid) => [...docsToSign(uid).map((d) => d.title), ...(mw4Missing(uid) ? ['Montana MW-4 (state tax withholding form)'] : []), ...(i9Missing(uid) ? ['Form I-9, Section 1 (employment eligibility)'] : [])];
+const signTodo = (uid) => [...docsToSign(uid).map((d) => d.title), ...(mw4Missing(uid) ? ['Montana MW-4 (state tax withholding form)'] : []), ...(i9Missing(uid) ? ['Form I-9, Section 1 (employment eligibility)'] : []), ...(exitf.open(uid) ? [EXIT_ITEM] : [])];
 // Who currently has a given document to sign.
 const needingDoc = (docId) => new Set(staffList().filter((s) => docsToSign(s.id).some((x) => x.id === docId)).map((s) => s.id));
 // Email each person their whole to-sign list. Never throws: the result says who got one.
@@ -379,6 +383,7 @@ app.get('/api/home', requireUser, (req, res) => {
     my_source: scheduleSource(req.user.id),
     mw4_missing: mw4Missing(req.user.id),
     i9_missing: i9Missing(req.user.id),
+    exit_open: !!exitf.open(req.user.id),
     i9_docs: (() => { const l = i9.enabled() && !i9NotNeeded().has(req.user.id) && i9.latest(req.user.id); return !!l && !l.s2_at; })(),   // Section 1 signed, Section 2 not done
   };
   if (req.user.is_admin) {
@@ -393,6 +398,8 @@ app.get('/api/home', requireUser, (req, res) => {
       countersign: db.prepare(`SELECT a.doc_id, a.user_id, a.version, a.at, d.title, d.initial_pages, d.sign_statement FROM acks a JOIN documents d ON d.id = a.doc_id
         WHERE d.admin_sign = 1 AND d.archived = 0 AND a.admin_at IS NULL AND a.version = d.version ORDER BY a.at`).all()
         .map((a) => ({ ...a, name: userName(a.user_id), mine: a.user_id === req.user.id })),
+      exit_open: exitf.allOpen().map((r) => ({ id: r.id, user_id: r.user_id, name: userName(r.user_id), assigned_at: r.assigned_at })),
+      exit_done: exitf.recent(Date.now() - 14 * 864e5).map((r) => ({ id: r.id, user_id: r.user_id, name: userName(r.user_id), submitted_at: r.submitted_at })),
       i9_section2: i9.enabled() ? i9.pendingS2().map((r) => ({ id: r.id, user_id: r.user_id, name: userName(r.user_id), s1_at: r.s1_at, mine: r.user_id === req.user.id })) : [],
       i9_auth_ending: i9.enabled() ? i9.authEnding(addDays(t, 90)).filter((r) => staffList().some((x) => x.id === r.user_id))
         .map((r) => ({ id: r.id, user_id: r.user_id, name: userName(r.user_id), auth_exp: r.auth_exp })) : [],
@@ -752,6 +759,7 @@ app.get('/api/admin/staff', requireAdmin, (req, res) => {
       unsigned: docsToSign(s.id).length,
       mw4_missing: s.active && s.apps.includes('hr') && mw4Missing(s.id),
       i9_missing: s.active && s.apps.includes('hr') && i9Missing(s.id),
+      exit_open: !!exitf.open(s.id),
       i9_section2: s.active && i9.enabled() && (() => { const l = i9.latest(s.id); return !!(l && !l.s2_at); })(),
       pawpartner: personFor(s.id),
       grooming: isGroomer(s.id),
@@ -777,6 +785,7 @@ app.get('/api/admin/staff/:id', requireAdmin, (req, res) => {
     mw4_not_needed: mw4NotNeeded().has(id),
     i9: i9.rows(id).map(i9.summary),
     i9_not_needed: i9NotNeeded().has(id),
+    exit: exitf.rows(id).map((r) => ({ ...r, ip: undefined, assigned_by_name: userName(r.assigned_by) })),
     signed: db.prepare(`SELECT a.doc_id, a.version, a.typed_name, a.initials, a.at, a.admin_at, a.admin_typed, d.admin_sign, d.initial_pages, d.sign_statement, d.title, d.version AS current_version, d.archived
       FROM acks a JOIN documents d ON d.id = a.doc_id WHERE a.user_id = ? ORDER BY a.at DESC`).all(id),
     pawpartner: personFor(id),
@@ -1020,6 +1029,46 @@ app.post('/api/admin/schedule/refresh', requireAdmin, h(async (req, res) => {
 }));
 
 // ---- Montana MW-4 (state withholding) ----------------------------------------------------------
+// ---- Exit Feedback Form (2026-12-15): owners assign it, the person fills it in ----------------
+app.get('/api/exit', requireUser, (req, res) => {
+  const o = exitf.open(req.user.id);
+  res.json({ form: exitf.FORM, open: o ? { id: o.id, assigned_at: o.assigned_at } : null, prefill_name: req.user.name,
+    mine: exitf.rows(req.user.id).filter((r) => r.submitted_at).map((r) => ({ id: r.id, submitted_at: r.submitted_at, name: r.name })) });
+});
+app.post('/api/exit', requireUser, h((req, res) => {
+  const r = exitf.submit(req.user.id, req.body || {}, req.ip);
+  log(req.user.id, 'exit', 'Filled out their exit feedback form');
+  notify.notifyExit({ name: req.user.name, userId: req.user.id, at: r.submitted_at, tz: TZ })
+    .catch((err) => { console.error('Exit form email failed:', err.message); log(req.user.id, 'exit', `Email to Tammie about this exit form failed: ${err.message}`.slice(0, 300)); });
+  res.json({ ok: true, id: r.id });
+}));
+app.get('/api/exit/:id/pdf', requireUser, h(async (req, res) => {
+  const r = exitf.byId(Number(req.params.id));
+  if (!r || !r.submitted_at || (r.user_id !== req.user.id && !req.user.is_admin)) throw httpErr(404, 'Not found');
+  const buf = await exitf.pdf(r);
+  if (r.user_id !== req.user.id) log(req.user.id, 'exit', `Opened ${userName(r.user_id)}'s exit feedback form`);
+  const fname = `Exit Feedback Form - ${userName(r.user_id)}.pdf`.replace(/[^\w .-]/g, '');
+  res.set('Content-Type', 'application/pdf');
+  res.set('Cache-Control', 'private, no-store');
+  res.set('Content-Disposition', `${req.query.dl === '1' ? 'attachment' : 'inline'}; filename="${fname}"`);
+  res.send(buf);
+}));
+app.post('/api/admin/staff/:id/exit', requireAdmin, h(async (req, res) => {
+  const id = staffId(req, res); if (id == null) return;
+  const u = allLogins().find((x) => x.id === id);
+  if (!u) throw httpErr(404, 'Not found');
+  exitf.assign(id, req.user.id, (req.body || {}).note);
+  log(req.user.id, 'exit', `Gave ${u.name} the exit feedback form`);
+  const hasHr = u.is_admin || u.apps.includes('hr');
+  const emailed = req.body && req.body.email === false || !hasHr || !u.active ? null : await remind([id], req.user.id, 'exit feedback form');
+  res.json({ ok: true, emailed, no_access: !hasHr || !u.active });
+}));
+app.delete('/api/admin/exit/:id', requireAdmin, (req, res) => {
+  const r = exitf.unassign(Number(req.params.id));
+  log(req.user.id, 'exit', `Took back the exit feedback form from ${userName(r.user_id)}`);
+  res.json({ ok: true });
+});
+
 app.get('/api/mw4', requireUser, h((req, res) => {
   res.json({
     enabled: mw4.enabled(), form_version: mw4.FORM_VERSION, not_needed: mw4NotNeeded().has(req.user.id),
