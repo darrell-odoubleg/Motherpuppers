@@ -300,9 +300,10 @@ body.wide main { max-width: none; padding-bottom: 0; }
 .exit-fs label.check { margin: 4px 0; font-weight: 400; }
 .exit-other { display: flex !important; align-items: center; gap: 8px; }
 .exit-other input { flex: 1; }
-.exit-rate td, .exit-rate th { text-align: center; }
-.exit-rate td:first-child { text-align: left; }
-.exit-rate input { width: 18px; height: 18px; }
+table.t.exit-rate th, table.t.exit-rate td { text-align: center; vertical-align: middle; letter-spacing: 0; padding-left: 4px; padding-right: 4px; }
+table.t.exit-rate th:not(:first-child), table.t.exit-rate td:not(:first-child) { width: 44px; }
+table.t.exit-rate td:first-child { text-align: left; padding-left: 8px; }
+.exit-rate input { width: 18px; height: 18px; margin: 0; vertical-align: middle; }
 .exit-a { white-space: pre-wrap; background: var(--box); border-radius: 8px; padding: 8px 12px; }
 .exit-picked { margin: 0; padding-left: 4px; list-style: none; }
 .exit-closing { text-align: center; font-weight: 700; color: var(--accent); margin: 22px 0 8px; }
