@@ -36,7 +36,7 @@ let areaId = null;
 async function loadTasks() {
   areas = await api('/api/admin/tasks');
   if (!areas.some((a) => a.id === areaId)) areaId = areas[0] && areas[0].id;
-  $('areaPick').innerHTML = areas.map((a) => `<option value="${a.id}" ${a.id === areaId ? 'selected' : ''}>${esc(a.name)}</option>`).join('');
+  $('areaPick').innerHTML = areas.map((a) => `<option value="${a.id}" ${a.id === areaId ? 'selected' : ''}>${esc(a.name)}${a.groomers_only ? ' (groomers only)' : ''}</option>`).join('');
   renderEditor();
 }
 

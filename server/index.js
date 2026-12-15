@@ -44,7 +44,12 @@ function seasonActive(season, month, settings) {
   return months.includes(month);
 }
 
-function buildBoard(periods, settings) {
+// Who sees which areas (2026-12-15): groomers only the groomers-only areas (the Grooming list),
+// everyone else never sees those, admins see everything.
+const isGroomer = (uid) => !!(db.prepare('SELECT grooming FROM users WHERE id = ?').get(uid) || {}).grooming;
+const areaVisible = (area, user) => (user.is_admin ? true : isGroomer(user.id) ? !!area.groomers_only : !area.groomers_only);
+
+function buildBoard(periods, settings, user) {
   const keys = { daily: periods.daily.key, weekly: periods.weekly.key, monthly: periods.monthly.key };
   const checks = db.prepare(`
     SELECT c.task_id, c.box, c.period_key, c.checked_at, u.id user_id, u.name, u.color
@@ -57,7 +62,7 @@ function buildBoard(periods, settings) {
   const sections = db.prepare('SELECT * FROM sections ORDER BY sort, id').all();
   const tasks = db.prepare('SELECT * FROM tasks ORDER BY sort, id').all();
 
-  return areas.map((a) => ({
+  return areas.filter((a) => areaVisible(a, user)).map((a) => ({
     id: a.id,
     name: a.name,
     sections: sections
@@ -94,16 +99,20 @@ app.get('/api/board', requireUser, (req, res) => {
     readOnly = true;
   }
   // The color key: people who use the cleaning lists (not, say, groomers with HR only).
-  const staff = db.prepare('SELECT id, name, color, is_admin, apps FROM users WHERE active = 1 ORDER BY name').all()
-    .filter((u) => mpauth.parseApps(u.apps, u.is_admin).includes('cleaning')).map(({ id, name, color }) => ({ id, name, color }));
-  res.json({ me: req.user, periods, today: today.date, timezone: settings.timezone, readOnly, staff, areas: buildBoard(periods, settings) });
+  // Groomers see the groomers (and owners); everyone else sees everyone but the groomers.
+  const meGroomer = !req.user.is_admin && isGroomer(req.user.id);
+  const staff = db.prepare('SELECT id, name, color, is_admin, apps, grooming FROM users WHERE active = 1 ORDER BY name').all()
+    .filter((u) => mpauth.parseApps(u.apps, u.is_admin).includes('cleaning'))
+    .filter((u) => req.user.is_admin || u.is_admin || !!u.grooming === meGroomer)
+    .map(({ id, name, color }) => ({ id, name, color }));
+  res.json({ me: req.user, periods, today: today.date, timezone: settings.timezone, readOnly, staff, areas: buildBoard(periods, settings, req.user) });
 });
 
 app.post('/api/check', requireUser, (req, res) => {
   const taskId = Number(req.body && req.body.task_id);
   const box = String((req.body && req.body.box) || '');
-  const task = db.prepare('SELECT t.boxes, s.period FROM tasks t JOIN sections s ON s.id = t.section_id WHERE t.id = ?').get(taskId);
-  if (!task || task.period === 'info' || !JSON.parse(task.boxes).includes(box)) return res.status(400).json({ error: 'Unknown task' });
+  const task = db.prepare('SELECT t.boxes, s.period, a.groomers_only FROM tasks t JOIN sections s ON s.id = t.section_id JOIN areas a ON a.id = s.area_id WHERE t.id = ?').get(taskId);
+  if (!task || task.period === 'info' || !JSON.parse(task.boxes).includes(box) || !areaVisible(task, req.user)) return res.status(400).json({ error: 'Unknown task' });
   // The period is always decided by the server clock, so a stale page can't check into yesterday.
   const pk = periodsAt(getSettings().timezone)[task.period].key;
   const r = db.prepare('INSERT OR IGNORE INTO checks (task_id, box, period_key, user_id) VALUES (?, ?, ?, ?)').run(taskId, box, pk, req.user.id);

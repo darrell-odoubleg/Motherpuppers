@@ -62,6 +62,10 @@ db.exec(`
 // Which Mother Puppers sites each login can open (JSON list; NULL = all). See shared/mpauth.js.
 if (!db.prepare('PRAGMA table_info(users)').all().some((c) => c.name === 'apps')) db.exec('ALTER TABLE users ADD COLUMN apps TEXT');
 if (!db.prepare('PRAGMA table_info(users)').all().some((c) => c.name === 'signed_out_at')) db.exec('ALTER TABLE users ADD COLUMN signed_out_at INTEGER');
+// users.grooming is set on the HR portal (Groomers card); areas.groomers_only = the Grooming list (2026-12-15):
+// groomers see only those areas, everyone else never sees them, admins see all.
+if (!db.prepare('PRAGMA table_info(users)').all().some((c) => c.name === 'grooming')) db.exec('ALTER TABLE users ADD COLUMN grooming INTEGER NOT NULL DEFAULT 0');
+if (!db.prepare('PRAGMA table_info(areas)').all().some((c) => c.name === 'groomers_only')) db.exec('ALTER TABLE areas ADD COLUMN groomers_only INTEGER NOT NULL DEFAULT 0');
 
 const DEFAULT_SETTINGS = {
   timezone: process.env.TZ_DEFAULT || 'America/Denver',
