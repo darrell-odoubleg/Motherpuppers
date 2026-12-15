@@ -590,10 +590,13 @@ async function whoSigned(id) {
     const r = await api(`/api/admin/documents/${id}/acks`);
     dialog({
       title: `${r.admin_sign ? 'Admin signature: ' : ''}${r.title} (v${r.version})`,
-      html: `<p class="help">${r.assign_all ? 'For everyone.' : 'For certain employees only.'}${r.initial_pages ? ' Every page initialed.' : ''}</p>
-        <div class="scroll"><table class="t"><tr><th>Staff</th><th>Signed</th>${r.admin_sign ? '<th>Mother Puppers</th>' : ''}<th></th></tr>${r.staff.map((s) => {
+      html: `<p class="help">${r.assign_all ? 'For everyone.' : 'For certain employees only.'}${r.initial_pages ? ' Every page initialed.' : ''} “Opened” counts from Dec 15, 2026; earlier opens weren’t recorded.</p>
+        <div class="scroll"><table class="t"><tr><th>Staff</th><th>Opened</th><th>Signed</th>${r.admin_sign ? '<th>Mother Puppers</th>' : ''}<th></th></tr>${r.staff.map((s) => {
           const a = s.signed || s.earlier;
-          return `<tr><td>${esc(s.name)}${s.assigned ? '' : ' <span class="pill">No longer assigned</span>'}</td><td>${s.signed
+          const o = s.opened;
+          return `<tr><td>${esc(s.name)}${s.assigned ? '' : ' <span class="pill">No longer assigned</span>'}</td>
+          <td>${o ? `<span class="signed">✓ ${fmtTs(o.first_at)}</span>${o.count > 1 ? `<div class="meta">${o.count} times · last ${fmtTs(o.last_at)}</div>` : ''}`
+            : `<span class="${s.signed ? 'meta' : 'unsigned'}">Not opened</span>${s.opened_earlier ? `<div class="meta">opened v${s.opened_earlier.version} ${fmtTs(s.opened_earlier.first_at)}</div>` : ''}`}</td><td>${s.signed
           ? `<span class="signed">✓ ${fmtTs(s.signed.at)}</span><div class="meta">as “${esc(s.signed.typed_name)}”${s.signed.initials ? ` · initials “${esc(s.signed.initials)}”` : ''}</div>`
           : `<span class="unsigned">Not yet</span>${s.earlier ? `<div class="meta">signed v${s.earlier.version} ${fmtTs(s.earlier.at)}</div>` : ''}`}</td>
           ${r.admin_sign ? `<td>${!a ? '' : a.admin_at ? `<span class="signed">✓ ${esc(a.admin_name)}</span><div class="meta">${fmtTs(a.admin_at)}</div>`

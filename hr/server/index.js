@@ -164,6 +164,11 @@ db.exec(`CREATE TABLE IF NOT EXISTS page_initials (   -- one row per page initia
   initials TEXT NOT NULL, ip TEXT, at INTEGER NOT NULL,
   PRIMARY KEY (doc_id, user_id, version, page)
 )`);
+db.exec(`CREATE TABLE IF NOT EXISTS doc_views (   -- when each person opened a document they were given (since 2026-12-15)
+  doc_id INTEGER NOT NULL, user_id INTEGER NOT NULL, version INTEGER NOT NULL,
+  first_at INTEGER NOT NULL, last_at INTEGER NOT NULL, count INTEGER NOT NULL DEFAULT 1,
+  PRIMARY KEY (doc_id, user_id, version)
+)`);
 db.exec(`INSERT OR IGNORE INTO doc_versions (doc_id, version, file, orig_name, size, created_at)
   SELECT id, version, file, orig_name, size, COALESCE(updated_at, created_at) FROM documents`);
 const getSetting = (k) => (db.prepare('SELECT value FROM settings WHERE key = ?').get(k) || {}).value || null;
@@ -424,9 +429,24 @@ app.get('/api/documents', requireUser, (req, res) => {
   }));
 });
 
+// Note that someone opened a document meant for them (admins looking at other people's documents aren't counted).
+// Page pictures (initial every page) count once per minute, so stepping through pages isn't many opens.
+function noteView(d, uid, { quiet = false } = {}) {
+  if (!docFor(d, uid)) return;
+  const now = Date.now();
+  const row = db.prepare('SELECT first_at, last_at FROM doc_views WHERE doc_id = ? AND user_id = ? AND version = ?').get(d.id, uid, d.version);
+  if (!row) {
+    db.prepare('INSERT INTO doc_views (doc_id, user_id, version, first_at, last_at) VALUES (?, ?, ?, ?, ?)').run(d.id, uid, d.version, now, now);
+    log(uid, 'document', `Opened “${d.title}”${d.version > 1 ? ` (v${d.version})` : ''}`);
+  } else if (!quiet || now - row.last_at > 60000) {
+    db.prepare('UPDATE doc_views SET last_at = ?, count = count + 1 WHERE doc_id = ? AND user_id = ? AND version = ?').run(now, d.id, uid, d.version);
+  }
+}
+
 app.get('/api/documents/:id/file', requireUser, (req, res) => {
   const d = db.prepare('SELECT * FROM documents WHERE id = ?').get(Number(req.params.id));
   if (!d || (!req.user.is_admin && (d.archived || !docFor(d, req.user.id)))) return res.status(404).json({ error: 'Not found' });
+  if (!d.archived) noteView(d, req.user.id);
   sendStored(res, d, req.query.dl === '1');
 });
 
@@ -449,6 +469,7 @@ app.get('/api/documents/:id/pages', requireUser, h(async (req, res) => {
   const d = signable(req);
   const pages = await signer.pageCount(currentFile(d).file);
   if (!pages) throw httpErr(400, 'This file can’t be shown page by page — ask an admin to upload it as a PDF.');
+  noteView(d, req.user.id, { quiet: true });
   res.json({ pages, version: d.version, initialed: myInitials(d, req.user.id, d.version) });
 }));
 app.get('/api/documents/:id/pages/:n', requireUser, h(async (req, res) => {
@@ -685,7 +706,10 @@ app.get('/api/admin/documents/:id/acks', requireAdmin, (req, res) => {
   res.json({ id: d.id, title: d.title, version: d.version, assign_all: d.assign_all, admin_sign: d.admin_sign, initial_pages: d.initial_pages, sign_statement: d.sign_statement, staff: staffList().filter((s) => forIds.has(s.id) || signedIds.has(s.id)).map((s) => {
     const cur = acks.find((a) => a.user_id === s.id && a.version === d.version);
     const old = acks.find((a) => a.user_id === s.id && a.version !== d.version);
-    return { id: s.id, name: s.name, assigned: forIds.has(s.id), signed: cur || null, earlier: old || null, has_email: !!emailOf(s.id) };
+    const views = db.prepare('SELECT version, first_at, last_at, count FROM doc_views WHERE doc_id = ? AND user_id = ? ORDER BY version DESC').all(d.id, s.id);
+    const opened = views.find((x) => x.version === d.version) || null;
+    return { id: s.id, name: s.name, assigned: forIds.has(s.id), signed: cur || null, earlier: old || null, has_email: !!emailOf(s.id),
+      opened, opened_earlier: !opened && views[0] ? views[0] : null };
   }), email_ready: notify.staffReady() });
 });
 
