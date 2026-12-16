@@ -234,11 +234,15 @@ const BLOCKS = {
   </section>`;
   },
 
-  // Shown straight away, as on the WordPress Contact page (no "Show the map" click).
+  // As on the WordPress Contact page: a Google Maps JavaScript API map with the Mother Puppers
+  // paw logo as the pin, shown straight away. Without a key (or if Google refuses it), the plain
+  // Google map embed is used instead.
   map: (b, s) => {
-    const q = encodeURIComponent(`Mother Puppers, ${s.street}, ${s.city}, ${s.state} ${s.zip}`);
+    const addr = `${s.street}, ${s.city}, ${s.state} ${s.zip}`;
+    const embed = `https://maps.google.com/maps?q=${encodeURIComponent(`Mother Puppers, ${addr}`)}&z=16&output=embed`;
+    const key = process.env.GOOGLE_MAPS_KEY || '';
     return `<section class="block map">
-    <iframe class="map-frame" src="https://maps.google.com/maps?q=${q}&amp;z=16&amp;output=embed" title="Map to Mother Puppers" height="400" loading="lazy" referrerpolicy="no-referrer-when-downgrade" allowfullscreen></iframe>
+    <div class="map-frame" data-map-key="${esc(key)}" data-map-address="${esc(addr)}" data-map-title="${esc(s.business_name || 'Mother Puppers')}" data-map-icon="/wp-content/uploads/2026/03/Mother-Puppers-M.png" data-map-zoom="17" data-map-embed="${esc(embed)}" role="region" aria-label="Map to Mother Puppers"></div>
   </section>`;
   },
 

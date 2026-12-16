@@ -97,8 +97,8 @@ app.use((req, res, next) => {
   res.set('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
   res.set('Content-Security-Policy', [
-    "default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data: https:", "font-src 'self'",
-    "frame-src https://www.facebook.com https://maps.google.com https://www.google.com", "connect-src 'self'",
+    "default-src 'self'", "script-src 'self' https://maps.googleapis.com https://maps.gstatic.com", "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com", "img-src 'self' data: blob: https:", "font-src 'self' https://fonts.gstatic.com",
+    "frame-src https://www.facebook.com https://maps.google.com https://www.google.com", "connect-src 'self' https://maps.googleapis.com https://*.googleapis.com https://maps.gstatic.com", "worker-src blob:",
     "frame-ancestors 'self'", "form-action 'self'", "base-uri 'self'", "object-src 'none'",
   ].join('; '));
   if (!isLive(req)) res.set('X-Robots-Tag', 'noindex, nofollow');

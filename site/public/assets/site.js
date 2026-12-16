@@ -243,4 +243,44 @@
       }
     });
   }
+
+  // ---- Google map with the paw pin (Contact page) ----
+  const mapBox = $('.map-frame[data-map-key]');
+  if (mapBox) {
+    const plain = () => {
+      if (mapBox.dataset.done === 'embed') return;
+      mapBox.dataset.done = 'embed';
+      mapBox.innerHTML = '';
+      const f = document.createElement('iframe');
+      f.src = mapBox.dataset.mapEmbed; f.title = 'Map to Mother Puppers'; f.loading = 'lazy';
+      f.referrerPolicy = 'no-referrer-when-downgrade';
+      mapBox.append(f);
+    };
+    const key = mapBox.dataset.mapKey;
+    if (!key) plain();
+    else {
+      window.gm_authFailure = plain; // Google calls this when it refuses the key
+      window.mpInitMap = () => {
+        const g = window.google.maps;
+        const map = new g.Map(mapBox, { zoom: Number(mapBox.dataset.mapZoom) || 17, center: { lat: 47.4917, lng: -111.2350 }, streetViewControl: true, mapTypeControl: true, fullscreenControl: true });
+        new g.Geocoder().geocode({ address: mapBox.dataset.mapAddress }, (res, status) => {
+          if (status !== 'OK' || !res[0]) { plain(); return; }
+          const pos = res[0].geometry.location;
+          map.setCenter(pos);
+          new g.Marker({ map, position: pos, title: mapBox.dataset.mapTitle, icon: { url: mapBox.dataset.mapIcon, scaledSize: new g.Size(50, 50) } });
+        });
+      };
+      const load = () => {
+        const sc = document.createElement('script');
+        sc.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(key)}&callback=mpInitMap&loading=async`;
+        sc.async = true; sc.onerror = plain;
+        document.head.append(sc);
+      };
+      // Load when the map is about to scroll into view.
+      if ('IntersectionObserver' in window) {
+        const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) { io.disconnect(); load(); } }, { rootMargin: '400px' });
+        io.observe(mapBox);
+      } else load();
+    }
+  }
 })();
