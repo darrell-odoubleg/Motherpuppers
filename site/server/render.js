@@ -234,14 +234,11 @@ const BLOCKS = {
   </section>`;
   },
 
+  // Shown straight away, as on the WordPress Contact page (no "Show the map" click).
   map: (b, s) => {
     const q = encodeURIComponent(`Mother Puppers, ${s.street}, ${s.city}, ${s.state} ${s.zip}`);
     return `<section class="block map">
-    <div class="embed map-embed" data-consent-embed="https://maps.google.com/maps?q=${q}&z=16&output=embed" data-title="Map to Mother Puppers" data-height="420">
-      <p>The map shows here once you allow Google Maps.</p>
-      <button class="btn" type="button" data-consent-accept>Show the map</button>
-      <p class="small"><a href="${esc(s.maps_url)}" target="_blank" rel="noopener">Or open directions in Google Maps</a></p>
-    </div>
+    <iframe class="map-frame" src="https://maps.google.com/maps?q=${q}&amp;z=16&amp;output=embed" title="Map to Mother Puppers" height="400" loading="lazy" referrerpolicy="no-referrer-when-downgrade" allowfullscreen></iframe>
   </section>`;
   },
 
@@ -389,7 +386,7 @@ ${body}
 </footer>
 <div class="consent" hidden role="dialog" aria-labelledby="consent-title">
   <h2 id="consent-title">Your Privacy Matters</h2>
-  <p>This site uses no tracking cookies. The map on this page comes from Google, which may set its own cookies. Show the map?</p>
+  <p>This site uses no tracking cookies. Facebook posts on this page come from Facebook, which may set its own cookies. Show them?</p>
   <div class="consent-btns"><button type="button" class="btn btn-light" data-consent-reject>No thanks</button><button type="button" class="btn" data-consent-accept>Allow</button></div>
 </div>
 <div class="lightbox" hidden><button type="button" class="lb-close" aria-label="Close">${icon('close')}</button><button type="button" class="lb-prev" aria-label="Previous">${icon('left')}</button><img alt=""><button type="button" class="lb-next" aria-label="Next">${icon('right')}</button></div>

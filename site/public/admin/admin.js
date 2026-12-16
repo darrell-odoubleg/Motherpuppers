@@ -67,7 +67,7 @@
     brand: { name: 'Brand page top (logo, title, text)', fields: { image: I('Logo'), alt: T('Logo description'), heading: T('Title'), text: R('Text') } },
     reviews: { name: 'Reviews', note: 'Reviews are edited on the Reviews tab.', fields: { image: I('Banner picture'), image_alt: T('Banner description') } },
     facebook: { name: 'Facebook posts', note: 'Shows the latest posts from the Facebook page (its address is on the Business info tab) as sliding cards. They update by themselves every 3 hours.', action: ['Update Facebook posts now', '/api/admin/facebook/refresh'], fields: { heading: T('Heading') } },
-    map: { name: 'Google map', note: 'A map of the address in Business info, once a visitor allows Google Maps.', fields: {} },
+    map: { name: 'Google map', note: 'A Google map of the address in Business info.', fields: {} },
     contact: { name: 'Contact details + form', note: 'Messages are emailed to Tammie and kept on the Messages tab.', fields: { heading: T('Title'), subheading: T('Subtitle'), text: R('Text') } },
   };
   const EMPTY = { list: [], lines: [], bool: false, select: null };
