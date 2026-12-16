@@ -25,6 +25,7 @@ const i9Forms = require('./i9');
 const exitForms = require('./exitform');
 const notify = require('./notify');
 const timeoffMod = require('./timeoff');
+const noticesMod = require('./notices');
 
 const PORT = Number(process.env.PORT) || 5300;
 const TZ = process.env.TZ_NAME || 'America/Denver';
@@ -340,6 +341,8 @@ const docsToSign = (uid) => db.prepare(`
 // ---- "you have documents to sign" emails (2026-12-08) ----
 // Time-off requests (2026-12-15): see server/timeoff.js.
 const timeoff = timeoffMod({ db, tz: TZ, userName, emailOf, notify, log, str, httpErr, optDate, today, addDays });
+// Notices (2026-12-15): see server/notices.js. Read on The Pack, written on the Notices tab.
+const notices = noticesMod({ db, users, userName, notify, log, str, httpErr });
 
 // Everything someone still has to sign: documents, plus their MW-4 if it's missing.
 const signTodo = (uid) => [...docsToSign(uid).map((d) => d.title), ...(mw4Missing(uid) ? ['Montana MW-4 (state tax withholding form)'] : []), ...(i9Missing(uid) ? ['Form I-9, Section 1 (employment eligibility)'] : []), ...(exitf.open(uid) ? [EXIT_ITEM] : [])];
@@ -1058,6 +1061,24 @@ app.post('/api/admin/timeoff/:id/email', requireAdmin, h(async (req, res) => {  
   if (!r || !['approved', 'denied'].includes(r.status)) throw httpErr(400, 'Nothing to send');
   res.json({ ok: true, ...(await timeoff.tellStaff(r.id, req.user.id)) });
 }));
+
+// ---- notices ----------------------------------------------------------------------------
+// /api/notices/* is also reached from thepack.motherpuppers.net (nginx proxies it here), so it
+// works for any signed-in login, HR access or not.
+function requireLogin(req, res, next) {
+  const u = mpauth.userFrom(req, res, users, AUTH);
+  if (!u) return res.status(401).json({ error: 'Not signed in' });
+  req.user = u;
+  next();
+}
+app.get('/api/notices', requireLogin, (req, res) => res.json(notices.mine(req.user.id)));
+app.post('/api/notices/:id/open', requireLogin, h((req, res) => { notices.open(Number(req.params.id), req.user.id); res.json({ ok: true }); }));
+app.post('/api/notices/:id/ack', requireLogin, h((req, res) => { notices.ack(Number(req.params.id), req.user, req.ip); res.json({ ok: true, ...notices.mine(req.user.id) }); }));
+app.get('/api/admin/notices', requireAdmin, (req, res) => res.json({ notices: notices.adminList(), staff: notices.staff(), email_ready: notify.ready() }));
+app.post('/api/admin/notices', requireAdmin, h((req, res) => res.json({ ok: true, id: notices.create(req.body || {}, req.user) })));
+app.put('/api/admin/notices/:id', requireAdmin, h((req, res) => { notices.update(Number(req.params.id), req.body || {}, req.user); res.json({ ok: true }); }));
+app.put('/api/admin/notices/:id/archive', requireAdmin, h((req, res) => { notices.archive(Number(req.params.id), !!(req.body && req.body.archived), req.user); res.json({ ok: true }); }));
+app.delete('/api/admin/notices/:id', requireAdmin, h((req, res) => { notices.remove(Number(req.params.id), req.user); res.json({ ok: true }); }));
 
 app.get('/api/exit', requireUser, (req, res) => {
   const o = exitf.open(req.user.id);

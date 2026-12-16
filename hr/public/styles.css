@@ -312,3 +312,17 @@ table.t.exit-rate td:first-child { text-align: left; padding-left: 8px; }
 .to-note { font-size: 14px; margin-top: 4px; white-space: pre-wrap; }
 .list > li.past { opacity: .6; }
 #toTimes input[type=time], #toForm input[type=date] { width: 100%; }
+
+/* Notices (2026-12-15) */
+.notice .notice-body { white-space: pre-wrap; margin: 10px 0 12px; padding: 10px 12px; background: var(--box); border-radius: 8px; }
+.notice.archived { opacity: .7; }
+.notice.focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+.ackbar { height: 8px; background: var(--box); border: 1px solid var(--line); border-radius: 5px; overflow: hidden; margin-bottom: 6px; }
+.ackbar span { display: block; height: 100%; background: #1f7a4d; }
+.ack-people { list-style: none; margin: 8px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 4px 16px; }
+.ack-people li { padding: 3px 0; }
+.ack-people li .meta { display: block; margin-left: 16px; }
+.ack-people li.yes .meta { color: #1f7a4d; }
+.ack-people li.no .meta { color: var(--warn); }
+/* Wide screens: tabs wrap to a second line instead of hiding off the edge (2026-12-15). */
+@media (min-width: 700px) { .tabs { flex-wrap: wrap; overflow-x: visible; } }

@@ -922,6 +922,75 @@ VIEWS.timeoff = { async render(v) {
   wireTimeoff(v, [...r.mine, ...(a ? [...a.pending, ...a.decided] : [])]);
 } };
 
+// ================= Notices (2026-12-15) =================
+// Owners write notices here; staff read and acknowledge them on The Pack
+// (thepack.motherpuppers.net). Every acknowledgment emails Tammie.
+const PACK_URL = 'https://thepack.motherpuppers.net/';
+function noticeDialog(n, staff) {
+  const some = !!(n && !n.assign_all);
+  const chosen = new Set(n ? n.picked : []);
+  const f = dialog({
+    title: n ? 'Edit notice' : 'New notice',
+    html: `<div class="f">
+      <label for="ntTitle">Title</label><input type="text" id="ntTitle" name="title" maxlength="150" required value="${esc(n ? n.title : '')}" placeholder="Holiday hours">
+      <label for="ntBody">Notice</label><textarea id="ntBody" name="body" maxlength="5000" required rows="8">${esc(n ? n.body : '')}</textarea>
+      <label>For</label>
+      <div class="row assign">
+        <label class="check"><input type="radio" name="assign" value="all" ${some ? '' : 'checked'}> Everyone</label>
+        <label class="check"><input type="radio" name="assign" value="some" ${some ? 'checked' : ''}> Only certain people</label>
+      </div>
+      <div class="picklist ${some ? '' : 'hidden'}" id="ntPick">${staff.map((p) => `<label class="check"><input type="checkbox" name="who" value="${p.id}" ${chosen.has(p.id) ? 'checked' : ''}><span class="dot" style="background:${esc(p.color)}"></span>${esc(p.name)}</label>`).join('')}</div>
+      <p class="help">It shows on The Pack for every active login${some ? '' : ''} except the owners. They open it and click <b>Acknowledge</b>; Tammie gets an email each time.${n ? ' <b>Changing the title or wording asks everyone to acknowledge again.</b>' : ''}</p>
+    </div>`,
+    ok: n ? 'Save' : 'Post notice',
+    async onOk(form) {
+      const all = form.querySelector('input[name="assign"]:checked').value === 'all';
+      const body = { title: val(form, 'title'), body: val(form, 'body'), assign_all: all, user_ids: [...form.querySelectorAll('input[name="who"]:checked')].map((c) => Number(c.value)) };
+      await send(n ? 'PUT' : 'POST', n ? `/api/admin/notices/${n.id}` : '/api/admin/notices', body);
+      toast(n ? 'Saved' : 'Posted on The Pack');
+      reload();
+    },
+  });
+  for (const r of f.querySelectorAll('input[name="assign"]')) r.onchange = () => $('ntPick').classList.toggle('hidden', f.querySelector('input[name="assign"]:checked').value === 'all');
+}
+function noticeCard(n, focus) {
+  const pct = n.total ? Math.round((n.acked / n.total) * 100) : 0;
+  const waiting = n.people.filter((p) => !p.ack_at);
+  return `<div class="card notice${n.archived ? ' archived' : ''}${focus ? ' focus' : ''}" id="notice-${n.id}">
+    <div class="row"><h2>${esc(n.title)}</h2>${n.archived ? '<span class="pill">Taken down</span>' : ''}<span class="spacer"></span>
+      <button class="btn sm" data-ntedit="${n.id}">Edit</button>
+      <button class="btn sm" data-ntarch="${n.id}">${n.archived ? 'Put back' : 'Take down'}</button>
+      <button class="btn sm danger" data-ntdel="${n.id}">Delete</button></div>
+    <div class="meta">Posted by ${esc(n.by)} ${fmtTs(n.created_at)}${n.version > 1 ? ` · wording changed ${fmtTs(n.updated_at)} by ${esc(n.updated_by_name || '')} (version ${n.version})` : ''} · for ${n.assign_all ? 'everyone' : esc(n.people.map((p) => p.name).join(', '))}</div>
+    <div class="notice-body">${esc(n.body)}</div>
+    <div class="ackbar" title="${n.acked} of ${n.total} acknowledged"><span style="width:${pct}%"></span></div>
+    <div class="row"><b>${n.acked} of ${n.total} acknowledged</b>${!n.archived && !waiting.length && n.total ? ' <span class="signed">✓ everyone</span>' : ''}</div>
+    <ul class="ack-people">${n.people.map((p) => `<li class="${p.ack_at ? 'yes' : p.opened_at ? 'opened' : 'no'}"><span class="dot" style="background:${esc(p.color)}"></span><b>${esc(p.name)}</b>
+      <span class="meta">${p.ack_at ? `✓ acknowledged ${fmtTs(p.ack_at)}` : p.opened_at ? `opened ${fmtTs(p.opened_at)}, not acknowledged` : 'not opened yet'}</span></li>`).join('')}</ul>
+  </div>`;
+}
+VIEWS.notices = { admin: true, async render(v, arg) {
+  const r = await api('/api/admin/notices');
+  const live = r.notices.filter((n) => !n.archived), down = r.notices.filter((n) => n.archived);
+  v.innerHTML = `<div class="row" style="margin-bottom:12px"><h2 style="margin:0">Notices</h2><span class="spacer"></span><a class="btn small" href="${PACK_URL}" target="_blank" rel="noopener">Open The Pack</a><button class="btn primary" id="ntNew">+ New notice</button></div>
+    <p class="help" style="margin:-4px 0 14px">Notices show on The Pack with a count of unread ones in the corner. Staff open one and click Acknowledge; Tammie gets an email each time.${r.email_ready ? '' : ' <span class="unsigned">Email isn’t set up on the server, so no emails will go out.</span>'}</p>
+    ${live.map((n) => noticeCard(n, arg === String(n.id))).join('') || '<div class="card"><p class="empty">No notices yet. Click “+ New notice” to post one.</p></div>'}
+    ${down.length ? `<h2 style="margin-top:24px">Taken down</h2>${down.map((n) => noticeCard(n, arg === String(n.id))).join('')}` : ''}`;
+  $('ntNew').onclick = () => noticeDialog(null, r.staff);
+  const find = (id) => r.notices.find((n) => n.id === Number(id));
+  for (const b of v.querySelectorAll('[data-ntedit]')) b.onclick = () => noticeDialog(find(b.dataset.ntedit), r.staff);
+  for (const b of v.querySelectorAll('[data-ntarch]')) b.onclick = async () => {
+    const n = find(b.dataset.ntarch);
+    try { await send('PUT', `/api/admin/notices/${n.id}/archive`, { archived: !n.archived }); toast(n.archived ? 'Back on The Pack' : 'Taken down from The Pack'); reload(); } catch (err) { fail(err); }
+  };
+  for (const b of v.querySelectorAll('[data-ntdel]')) b.onclick = async () => {
+    const n = find(b.dataset.ntdel);
+    if (!confirm(`Delete “${n.title}” and its acknowledgments for good? (Take down keeps the record.)`)) return;
+    try { await send('DELETE', `/api/admin/notices/${n.id}`); toast('Deleted'); reload(); } catch (err) { fail(err); }
+  };
+  if (arg && $(`notice-${arg}`)) $(`notice-${arg}`).scrollIntoView({ block: 'start' });
+} };
+
 // ================= Exit Feedback Form (2026-12-15) =================
 // Owners give it to someone from their staff page; that person fills it in on the Exit form tab.
 const exitPdf = (id, dl) => `/api/exit/${id}/pdf${dl ? '?dl=1' : ''}`;
