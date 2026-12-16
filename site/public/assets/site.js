@@ -34,15 +34,16 @@
   // ---- carousels: scroll a page at a time, dots, autoplay for galleries ----
   $$('[data-carousel]').forEach((car) => {
     const track = $('.car-track', car);
-    const items = [...track.children];
+    const all = [...track.children];
+    const shown = () => all.filter((el) => !el.hidden);
     const dotsBox = $('.car-dots', car);
-    const perView = () => Math.max(1, Math.round(track.clientWidth / (items[0] ? items[0].getBoundingClientRect().width : track.clientWidth)));
-    const pages = () => Math.max(1, Math.ceil(items.length / perView()));
+    const perView = () => Math.max(1, Math.round(track.clientWidth / (shown()[0] ? shown()[0].getBoundingClientRect().width : track.clientWidth)));
+    const pages = () => Math.max(1, Math.ceil(shown().length / perView()));
     const current = () => Math.round(track.scrollLeft / Math.max(1, track.scrollWidth - track.clientWidth) * (pages() - 1)) || 0;
     const go = (i) => {
       const n = pages();
       const target = ((i % n) + n) % n;
-      const item = items[Math.min(items.length - 1, target * perView())];
+      const item = shown()[Math.min(shown().length - 1, target * perView())];
       track.scrollTo({ left: target === n - 1 ? track.scrollWidth : item.offsetLeft - track.offsetLeft - 2, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
     };
     const drawDots = () => {
@@ -62,7 +63,7 @@
     drawDots();
     let timer = null;
     const stop = () => { clearInterval(timer); timer = null; };
-    if (car.closest('.gallery') && !matchMedia('(prefers-reduced-motion: reduce)').matches && items.length > perView()) {
+    if (car.closest('.gallery') && !matchMedia('(prefers-reduced-motion: reduce)').matches && shown().length > perView()) {
       timer = setInterval(() => { if (!document.hidden) go(current() + 1); }, 5000);
       ['pointerdown', 'focusin', 'wheel', 'touchstart'].forEach((ev) => car.addEventListener(ev, stop, { passive: true }));
     }
@@ -122,6 +123,16 @@
     const r = b.closest('.review');
     const open = r.classList.toggle('open');
     b.textContent = open ? 'Hide' : 'Read more';
+  }));
+  // All / Google / Facebook tabs over the reviews.
+  $$('.rv-tabs [data-rv]').forEach((tab) => tab.addEventListener('click', () => {
+    const box = tab.closest('.reviews-box');
+    $$('.rv-tabs [data-rv]', box).forEach((t) => t.setAttribute('aria-selected', String(t === tab)));
+    $$('.review', box).forEach((r) => { r.hidden = tab.dataset.rv !== 'all' && r.dataset.src !== tab.dataset.rv; });
+    const track = $('.car-track', box);
+    track.scrollLeft = 0;
+    track.dispatchEvent(new Event('scroll'));
+    fitReviews();
   }));
   addEventListener('load', fitReviews);
   addEventListener('resize', fitReviews);

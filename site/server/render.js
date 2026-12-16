@@ -147,20 +147,29 @@ const BLOCKS = {
 
   reviews: (b, s, ctx) => {
     const list = ctx.reviews || [];
+    const COLORS = ['#689f38', '#5c6bc0', '#ef6c00', '#00897b', '#8e24aa', '#c2185b', '#3949ab', '#6d4c41'];
+    const color = (n) => COLORS[[...String(n)].reduce((a, c) => a + c.charCodeAt(0), 0) % COLORS.length];
+    const verified = '<svg class="rv-verified" viewBox="0 0 16 16" aria-label="Verified"><circle cx="8" cy="8" r="8" fill="#4285f4"/><path d="m4.6 8.3 2.2 2.2 4.6-4.8" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    const count = (src) => list.filter((r) => r.source === src).length;
     return `<section class="block reviews">
     ${b.image ? `<div class="reviews-banner">${img(b.image, b.image_alt)}</div>` : ''}
     <div class="reviews-box">
       <div class="reviews-head">
-        <div class="reviews-summary"><span class="big">${esc(s.google_rating)}</span> ${stars(5)} <span>${esc(s.google_review_count)} Google reviews</span></div>
-        <div class="reviews-sources"><span>${icon('google')} Google ${esc(s.google_rating)}</span><span class="fb">${icon('facebook')} Facebook ${esc(s.facebook_rating)}</span></div>
+        <div class="rv-tabs" role="tablist" aria-label="Show reviews from">
+          <button type="button" role="tab" aria-selected="true" data-rv="all">All<span class="rv-long"> reviews</span> <b>${esc(s.google_rating)}</b></button>
+          ${count('Google') ? `<button type="button" role="tab" aria-selected="false" data-rv="Google">${icon('google')} Google <b>${esc(s.google_rating)}</b></button>` : ''}
+          ${count('Facebook') ? `<button type="button" role="tab" aria-selected="false" data-rv="Facebook"><span class="rv-fb">${icon('facebook')}</span> Facebook <b>${esc(s.facebook_rating)}</b></button>` : ''}
+        </div>
+        <div class="rv-sum"><b>${esc(s.google_rating)}</b> ${stars(5)} <span>Top Rated Service</span><a class="rv-count" href="${esc(s.google_reviews_url)}" target="_blank" rel="noopener">${esc(s.google_review_count)} Google reviews</a></div>
       </div>
       <div class="carousel reviews-carousel" data-carousel>
         <button class="car-btn car-prev" type="button" aria-label="Previous review">${icon('left')}</button>
-        <div class="car-track" tabindex="0" aria-label="Customer reviews">${list.map((r) => `<article class="review">
-          <header><span class="avatar" aria-hidden="true">${esc((r.name || '?').trim()[0])}</span><span class="review-name">${esc(r.name)}</span><span class="review-src" title="${esc(r.source)}">${icon(r.source === 'Facebook' ? 'facebook' : 'google')}</span></header>
-          ${r.source === 'Facebook' ? '<p class="recommends">Recommends Mother Puppers</p>' : stars(r.stars || 5)}
+        <div class="car-track" tabindex="0" aria-label="Customer reviews">${list.map((r) => `<article class="review" data-src="${esc(r.source)}">
+          <header><span class="avatar" aria-hidden="true" style="background:${color(r.name)}">${esc((r.name || '?').trim()[0].toUpperCase())}</span><span class="review-name">${esc(r.name)}</span><span class="review-src" title="${esc(r.source)}">${r.source === 'Facebook' ? `<span class="rv-fb">${icon('facebook')}</span>` : icon('google')}</span></header>
+          <div class="rv-stars">${r.source === 'Facebook' ? '<span class="recommends">Recommends Mother Puppers</span>' : stars(r.stars || 5)}${verified}</div>
           <p class="review-text">${esc(r.text)}</p>
           <button class="read-more" type="button">Read more</button>
+          <span class="rv-quote" aria-hidden="true">“</span>
         </article>`).join('')}</div>
         <button class="car-btn car-next" type="button" aria-label="Next review">${icon('right')}</button>
       </div>
