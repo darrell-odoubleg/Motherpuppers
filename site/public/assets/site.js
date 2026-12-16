@@ -189,7 +189,8 @@
   $$('[data-consent-open]').forEach((b) => b.addEventListener('click', () => { banner.hidden = false; $('[data-consent-accept]', banner).focus(); }));
   const c = getConsent();
   if (c === 'yes') loadEmbeds();
-  else if (!c && banner) banner.hidden = false;
+  // The banner only appears on pages with something from Google or Facebook (the contact map).
+  else if (!c && banner && embeds.length) banner.hidden = false;
 
   // ---- contact form ----
   const form = $('.contact-form');

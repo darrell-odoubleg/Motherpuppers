@@ -340,7 +340,7 @@ ${body}
 </footer>
 <div class="consent" hidden role="dialog" aria-labelledby="consent-title">
   <h2 id="consent-title">Your Privacy Matters</h2>
-  <p>This site uses no tracking cookies. Our Facebook posts and Google map come from Facebook and Google, which may set their own cookies. Allow them?</p>
+  <p>This site uses no tracking cookies. The map on this page comes from Google, which may set its own cookies. Show the map?</p>
   <div class="consent-btns"><button type="button" class="btn btn-light" data-consent-reject>No thanks</button><button type="button" class="btn" data-consent-accept>Allow</button></div>
 </div>
 <div class="lightbox" hidden><button type="button" class="lb-close" aria-label="Close">${icon('close')}</button><button type="button" class="lb-prev" aria-label="Previous">${icon('left')}</button><img alt=""><button type="button" class="lb-next" aria-label="Next">${icon('right')}</button></div>
