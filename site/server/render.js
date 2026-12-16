@@ -1,7 +1,7 @@
 // Draws the public pages: the shared layout (top bar, header, wave, footer, cookie banner)
 // and one function per block type. Content comes from the database (see index.js).
 const { sanitize, inline, esc } = require('./sanitize');
-const { icon, serviceIcon, featureIcon, bulletIcon } = require('./icons');
+const { icon, serviceIcon, featureIcon, bulletIcon, circleIcon } = require('./icons');
 
 const SITE = 'https://motherpuppers.net';
 const ASSET_V = String(Date.now()).slice(-6); // cache-buster for css/js, new on every restart
@@ -77,7 +77,7 @@ const BLOCKS = {
   features: (b) => `<section class="block features features-${['circle', 'stacked'].includes(b.style) ? b.style : 'plain'}">
     ${b.heading ? `<h2>${esc(b.heading)}</h2>` : ''}
     <div class="feature-grid count-${(b.items || []).length}">${(b.items || []).map((it) => `<div class="feature">
-      ${b.style === 'stacked' ? '' : `<div class="feature-icon">${b.style === 'circle' ? icon(it.icon) : featureIcon(it.icon)}</div>`}
+      ${b.style === 'stacked' ? '' : `<div class="feature-icon">${b.style === 'circle' ? circleIcon(it.icon) : featureIcon(it.icon)}</div>`}
       <h3>${esc(it.title)}</h3>
       <p>${b.style === 'stacked' ? inline(it.text) : lines(it.text)}</p>
     </div>`).join('')}</div>
