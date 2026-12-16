@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Website editor | Mother Puppers</title>
+<link rel="icon" href="/wp-content/uploads/2026/03/Mother-Puppers-M-32x32.png">
+<link rel="stylesheet" href="/admin-assets/admin.css">
+</head>
+<body>
+<div id="login" class="login" hidden>
+  <form class="card" id="login-form">
+    <img src="/wp-content/uploads/2026/03/Mother-Puppers-Logo-2026-300x156.png" alt="Mother Puppers" width="220">
+    <h1>Website editor</h1>
+    <p class="muted">Sign in with your Mother Puppers login. Admins only.</p>
+    <label>Username<input name="username" autocomplete="username" required></label>
+    <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+    <p class="err" id="login-err" role="alert"></p>
+    <button class="btn" type="submit">Sign in</button>
+  </form>
+</div>
+
+<div id="app" hidden>
+  <header class="top">
+    <img src="/wp-content/uploads/2026/03/Mother-Puppers-Logo-2026-300x156.png" alt="Mother Puppers" height="44">
+    <nav class="tabs" role="tablist">
+      <button data-tab="pages" class="on">Pages</button>
+      <button data-tab="business">Business info &amp; hours</button>
+      <button data-tab="reviews">Reviews</button>
+      <button data-tab="photos">Photos</button>
+      <button data-tab="messages">Messages</button>
+      <button data-tab="activity">Activity</button>
+    </nav>
+    <span class="who" id="who"></span>
+    <a class="btn btn-light" href="/" target="_blank" rel="noopener">View site</a>
+    <button class="btn btn-light" id="logout" type="button">Sign out</button>
+  </header>
+  <main id="view"></main>
+</div>
+
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+<dialog id="picker" class="picker">
+  <div class="picker-head"><h2>Choose a photo</h2>
+    <label class="btn">Upload new…<input type="file" accept="image/*" multiple hidden id="picker-upload"></label>
+    <input type="search" placeholder="Search file names" id="picker-search">
+    <button class="btn btn-light" type="button" id="picker-close">Cancel</button></div>
+  <div class="grid" id="picker-grid"></div>
+</dialog>
+<script src="/admin-assets/mp-idle.js"></script>
+<script src="/admin-assets/admin.js"></script>
+</body>
+</html>

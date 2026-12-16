@@ -1,0 +1,6 @@
+/* Self-hosted Google Fonts (latin). Baloo Bhaina 2 and Roboto Slab are variable fonts: one file covers every weight. */
+@font-face{font-family:'Baloo Bhaina 2';font-style:normal;font-weight:400 800;font-display:swap;src:url(/assets/fonts/BalooBhaina2.woff2) format('woff2')}
+@font-face{font-family:'Roboto Slab';font-style:normal;font-weight:100 900;font-display:swap;src:url(/assets/fonts/RobotoSlab.woff2) format('woff2')}
+@font-face{font-family:'Poppins';font-style:normal;font-weight:400;font-display:swap;src:url(/assets/fonts/Poppins-400.woff2) format('woff2')}
+@font-face{font-family:'Poppins';font-style:normal;font-weight:500;font-display:swap;src:url(/assets/fonts/Poppins-500.woff2) format('woff2')}
+@font-face{font-family:'Poppins';font-style:normal;font-weight:600;font-display:swap;src:url(/assets/fonts/Poppins-600.woff2) format('woff2')}

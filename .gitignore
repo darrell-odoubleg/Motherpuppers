@@ -9,3 +9,6 @@ app/android/.kotlin/
 app/android/build/
 app/android/app/build/
 *.jks
+
+# website: uploaded photos are data, like db/
+site/media/
