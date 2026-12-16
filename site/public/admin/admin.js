@@ -81,16 +81,7 @@
     $('#login').hidden = false;
     $('#login-err').textContent = msg || '';
   }
-  $('#login-form').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const f = e.target;
-    $('#login-err').textContent = '';
-    try {
-      await api('POST', '/api/login', { username: f.username.value, password: f.password.value });
-      f.password.value = '';
-      boot();
-    } catch (err) { $('#login-err').textContent = err.message; }
-  });
+  // Signing in happens on the HR portal (same Mother Puppers login); it sends admins back here.
   $('#logout').addEventListener('click', async () => {
     if (current && current.dirty && !confirm('You have unsaved changes. Sign out anyway?')) return;
     await fetch('/api/logout', { method: 'POST' });

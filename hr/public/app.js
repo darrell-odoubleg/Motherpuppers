@@ -85,6 +85,8 @@ function showLogin(msg) {
   $('view').innerHTML = '';
 }
 
+const WEBSITE_EDITOR = 'https://new.motherpuppers.net/admin/';
+
 async function start() {
   try { me = await api('/api/me'); } catch { return; }
   $('login').classList.add('hidden');
@@ -92,6 +94,11 @@ async function start() {
   $('meName').textContent = me.name;
   $('exitTab').classList.toggle('hidden', !me.exit);
   document.body.classList.toggle('admin', me.is_admin);
+  // The website editor sends people here to sign in (?next=website); admins go back to it.
+  if (new URLSearchParams(location.search).get('next') === 'website') {
+    history.replaceState(null, '', location.pathname + location.hash);
+    if (me.is_admin) { location.href = WEBSITE_EDITOR; return; }
+  }
   route();
 }
 

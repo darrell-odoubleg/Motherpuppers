@@ -10,15 +10,13 @@
 </head>
 <body>
 <div id="login" class="login" hidden>
-  <form class="card" id="login-form">
+  <div class="card" id="login-form">
     <img src="/wp-content/uploads/2026/03/Mother-Puppers-Logo-2026-300x156.png" alt="Mother Puppers" width="220">
     <h1>Website editor</h1>
-    <p class="muted">Sign in with your Mother Puppers login. Admins only.</p>
-    <label>Username<input name="username" autocomplete="username" required></label>
-    <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+    <p class="muted">Admins only. Sign in on the HR portal and you'll come straight back here.</p>
     <p class="err" id="login-err" role="alert"></p>
-    <button class="btn" type="submit">Sign in</button>
-  </form>
+    <a class="btn" id="hr-signin" href="https://hr.motherpuppers.net/?next=website">Sign in on the HR portal</a>
+  </div>
 </div>
 
 <div id="app" hidden>
