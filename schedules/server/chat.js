@@ -117,7 +117,7 @@ module.exports = function mountChat(app, h) {
       const days = [];
       const offByDate = timeOffByDate(start_date, end, user);
       for (let d = start_date; d <= end; d = addDays(d, 1)) {
-        const off = (offByDate[d] || []).map(o => ({ person: o.name, ...(o.start_time ? { from: o.start_time, until: o.end_time } : { all_day: true }), ...(o.kind ? { type: o.kind } : {}) }));
+        const off = (offByDate[d] || []).map(o => ({ person: o.name, ...(o.start_time ? { from: o.start_time, until: o.end_time } : { all_day: true }) }));
         days.push({ date: d, day: dayName(d), ...describeDay(rows.filter(r => r.date === d), people), ...(off.length ? { approved_time_off: off } : {}) });
       }
       const weeks = [];

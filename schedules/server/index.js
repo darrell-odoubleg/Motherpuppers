@@ -108,8 +108,8 @@ app.put('/api/people/:id', requireAdmin, (req, res) => {
 });
 
 // ---------- time off (approved in the HR portal, 2026-12-15) ----------
-// { 'YYYY-MM-DD': [{ person_id, name, color, start_time, end_time, kind }] } for people on the
-// schedule. The type (Vacation, Sick…) is only for admins and the person themselves.
+// { 'YYYY-MM-DD': [{ person_id, name, color, start_time, end_time }] } for people on the
+// schedule. (Time off has no types: Mother Puppers doesn't pay time off.)
 function timeOffByDate(from, to, user) {
   const byUser = new Map(listPeople().filter(p => p.user_id).map(p => [p.user_id, p]));
   const out = {};
@@ -118,8 +118,7 @@ function timeOffByDate(from, to, user) {
     if (!p) continue;
     const last = r.end_date < to ? r.end_date : to;
     for (let d = r.start_date > from ? r.start_date : from; d <= last; d = addDays(d, 1)) {
-      (out[d] = out[d] || []).push({ person_id: p.id, name: p.name, color: p.color, start_time: r.start_time, end_time: r.end_time,
-        kind: !user || user.is_admin || p.id === user.person_id ? r.kind : null });
+      (out[d] = out[d] || []).push({ person_id: p.id, name: p.name, color: p.color, start_time: r.start_time, end_time: r.end_time });
     }
   }
   return out;

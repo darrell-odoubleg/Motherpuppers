@@ -6,7 +6,9 @@
 //    on their Home page.
 //  - Approved time off shows on the work schedule (schedules.motherpuppers.net): that site reads
 //    this table straight from hr.db, read-only, so a cancellation disappears there too.
-const KINDS = ['Vacation', 'Sick', 'Personal', 'Unpaid', 'Other'];
+// No types (2026-12-15, Darrell): Mother Puppers doesn't pay time off, so there is no
+// vacation/sick/etc. The kind column stays and is always 'Time off'.
+const KIND = 'Time off';
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 module.exports = function timeoff({ db, tz, userName, emailOf, notify, log, str, httpErr, optDate, today, addDays }) {
@@ -16,7 +18,7 @@ module.exports = function timeoff({ db, tz, userName, emailOf, notify, log, str,
       user_id INTEGER NOT NULL,
       start_date TEXT NOT NULL, end_date TEXT NOT NULL,
       start_time TEXT, end_time TEXT,                 -- part of one day only; NULL = all day
-      kind TEXT NOT NULL, reason TEXT,
+      kind TEXT NOT NULL, reason TEXT,              -- kind: always 'Time off'
       status TEXT NOT NULL DEFAULT 'pending',         -- pending / approved / denied / cancelled
       decided_by INTEGER, decided_at INTEGER, decision_note TEXT,
       cancelled_by INTEGER, cancelled_at INTEGER,
@@ -50,14 +52,14 @@ module.exports = function timeoff({ db, tz, userName, emailOf, notify, log, str,
       if (!TIME_RE.test(st) || !TIME_RE.test(et)) throw httpErr(400, 'Pick the times you need off');
       if (et <= st) throw httpErr(400, 'The end time is before the start time');
     }
-    const kind = KINDS.includes(b.kind) ? b.kind : 'Other';
+    const kind = KIND;
     const reason = str(b.reason, 1000) || null;
     const clash = db.prepare("SELECT id FROM timeoff WHERE user_id = ? AND status IN ('pending','approved') AND start_date <= ? AND end_date >= ?").get(uid, end, start);
     if (clash) throw httpErr(400, 'You already asked for time off on some of those days. Cancel that request first if you need to change it.');
     const id = db.prepare('INSERT INTO timeoff (user_id, start_date, end_date, start_time, end_time, kind, reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
       .run(uid, start, end, st, et, kind, reason, Date.now()).lastInsertRowid;
     const r = get(id);
-    log(uid, 'timeoff', `Asked for time off (${kind}): ${when(r)}`);
+    log(uid, 'timeoff', `Asked for time off: ${when(r)}`);
     tellAdmin(id, 'new');
     return r;
   }
@@ -102,9 +104,9 @@ ${lines.map((l) => `<p style="margin:0 0 8px">${l}</p>`).join('\n')}
     const e = notify.esc;
     const subject = what === 'new' ? `Time off request: ${r.name}` : `Time off cancelled: ${r.name}`;
     const head = what === 'new' ? `${r.name} asked for time off` : `${r.name} cancelled approved time off`;
-    const lines = [`<b>${e(r.kind)}</b>: ${e(when(r))}${r.start_time ? '' : ` (${days(r)} day${days(r) === 1 ? '' : 's'})`}`,
+    const lines = [`<b>${e(when(r))}</b>${r.start_time ? '' : ` (${days(r)} day${days(r) === 1 ? '' : 's'})`}`,
       what === 'new' ? 'Approve or deny it in the HR portal. They get an email with your answer.' : 'It has been taken off the work schedule.'];
-    const text = [`${head}.`, '', `${r.kind}: ${when(r)}`, '', lines[1], '', `HR portal: ${link}`].join('\n');
+    const text = [`${head}.`, '', when(r), '', lines[1], '', `HR portal: ${link}`].join('\n');
     try {
       await notify.sendAdmin({ subject, text, html: box(head, lines, 'Open time off', link) });
       db.prepare('UPDATE timeoff SET admin_emailed_at = ?, admin_email_error = NULL WHERE id = ?').run(Date.now(), id);
@@ -124,7 +126,7 @@ ${lines.map((l) => `<p style="margin:0 0 8px">${l}</p>`).join('\n')}
     const e = notify.esc;
     const link = `${PORTAL()}/#timeoff`;
     const subject = `Time off ${ok ? 'approved' : 'not approved'}: ${when(r)}`;
-    const lines = [`Your ${e(r.kind.toLowerCase())} time off request for <b>${e(when(r))}</b> was <b>${ok ? 'approved' : 'not approved'}</b>${r.decided_by_name ? ` by ${e(r.decided_by_name)}` : ''}.`,
+    const lines = [`Your time off request for <b>${e(when(r))}</b> was <b>${ok ? 'approved' : 'not approved'}</b>${r.decided_by_name ? ` by ${e(r.decided_by_name)}` : ''}.`,
       ...(r.decision_note ? [`Note: ${e(r.decision_note)}`] : []),
       ok ? 'It’s on the work schedule now.' : 'Please talk to Tammie if you have questions.'];
     const text = [`Hi ${r.name},`, '', lines[0].replace(/<[^>]+>/g, ''), ...(r.decision_note ? [`Note: ${r.decision_note}`] : []), '', lines[lines.length - 1], '', `HR portal: ${link}`, '', 'Mother Puppers'].join('\n');
@@ -142,7 +144,7 @@ ${lines.map((l) => `<p style="margin:0 0 8px">${l}</p>`).join('\n')}
   }
 
   return {
-    KINDS, when,
+    when,
     get: (id) => named(get(id)),
     mine: (uid) => db.prepare('SELECT * FROM timeoff WHERE user_id = ? ORDER BY start_date DESC, id DESC LIMIT 200').all(uid).map(named),
     forUser: (uid) => db.prepare('SELECT * FROM timeoff WHERE user_id = ? ORDER BY start_date DESC, id DESC LIMIT 50').all(uid).map(named),

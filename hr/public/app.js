@@ -165,9 +165,9 @@ VIEWS.home = { async render(v) {
     for (const f of h.admin.expiring) alerts.push(`<div class="alert warn"><a href="#staff/${f.user_id}">${esc(f.name)}</a>: ${esc(f.title)} ${f.expires < me.today ? 'expired' : 'expires'} ${fmtD(f.expires)}</div>`);
   }
   const toCards = (h.my_timeoff.length ? `<div class="card"><div class="row"><h2>My time off</h2><span class="spacer"></span><a class="btn small" href="#timeoff">Ask for time off</a></div>
-      <ul class="list">${h.my_timeoff.map((r) => `<li><b>${esc(toWhen(r))}</b> <span class="pill ${r.status}">${TO_STATUS[r.status]}</span> <span class="meta">${esc(r.kind)}</span></li>`).join('')}</ul></div>` : '')
+      <ul class="list">${h.my_timeoff.map((r) => `<li><b>${esc(toWhen(r))}</b> <span class="pill ${r.status}">${TO_STATUS[r.status]}</span></li>`).join('')}</ul></div>` : '')
     + (h.admin && h.admin.off_soon.length ? `<div class="card"><div class="row"><h2>Off in the next 2 weeks</h2><span class="spacer"></span><a class="btn small" href="#timeoff">Time off</a></div>
-      <ul class="list">${h.admin.off_soon.map((r) => `<li><a href="#staff/${r.user_id}"><b>${esc(r.name)}</b></a> · ${esc(toWhen(r))} <span class="meta">${esc(r.kind)}</span></li>`).join('')}</ul></div>` : '');
+      <ul class="list">${h.admin.off_soon.map((r) => `<li><a href="#staff/${r.user_id}"><b>${esc(r.name)}</b></a> · ${esc(toWhen(r))}</li>`).join('')}</ul></div>` : '');
   v.innerHTML = `
     <h2>Hi ${esc(me.name)} 🐾</h2>
     ${alerts.join('') || ''}
@@ -823,7 +823,7 @@ function toItem(r, { admin = false, who = false } = {}) {
   const canCancel = ['pending', 'approved'].includes(r.status) && (admin || (r.user_id === me.id && !past));
   return `<li class="doc${past ? ' past' : ''}"><span class="ic">🌴</span><div class="grow">
     <div>${who ? `<a href="#staff/${r.user_id}"><b>${esc(r.name)}</b></a> · ` : ''}<b>${esc(toWhen(r))}</b> <span class="meta">(${toDays(r)})</span></div>
-    <div class="meta"><span class="pill ${r.status}">${TO_STATUS[r.status]}</span> ${esc(r.kind)} · asked ${fmtTs(r.created_at)}${r.decided_at && r.status !== 'pending' ? ` · ${r.status === 'denied' ? 'answered' : 'approved'} by ${esc(r.decided_by_name || '')} ${fmtTs(r.decided_at)}` : ''}${r.status === 'cancelled' && r.cancelled_by_name ? ` · cancelled by ${esc(r.cancelled_by_name)}` : ''}</div>
+    <div class="meta"><span class="pill ${r.status}">${TO_STATUS[r.status]}</span> asked ${fmtTs(r.created_at)}${r.decided_at && r.status !== 'pending' ? ` · ${r.status === 'denied' ? 'answered' : 'approved'} by ${esc(r.decided_by_name || '')} ${fmtTs(r.decided_at)}` : ''}${r.status === 'cancelled' && r.cancelled_by_name ? ` · cancelled by ${esc(r.cancelled_by_name)}` : ''}</div>
     ${r.reason ? `<div class="to-note">“${esc(r.reason)}”</div>` : ''}
     ${r.decision_note ? `<div class="to-note"><b>${esc(r.decided_by_name || 'Mother Puppers')}:</b> ${esc(r.decision_note)}</div>` : ''}
     ${admin && r.staff_email_error && ['approved', 'denied'].includes(r.status) ? `<div class="unsigned">Email to them failed: ${esc(r.staff_email_error)}</div>` : ''}
@@ -842,7 +842,7 @@ function wireTimeoff(root, rows) {
     const mail = r.email === false ? `<p class="help">${esc(r.name)} has no email on file: they’ll see it on their Home page in the HR portal.</p>` : `<p class="help">${esc(r.name)} gets an email with your answer and this note.</p>`;
     dialog({
       title: `${ok ? 'Approve' : 'Deny'} time off`,
-      html: `<p><b>${esc(r.name)}</b>: ${esc(r.kind)}, ${esc(toWhen(r))} (${toDays(r)})</p>${r.reason ? `<p class="to-note">“${esc(r.reason)}”</p>` : ''}
+      html: `<p><b>${esc(r.name)}</b>: ${esc(toWhen(r))} (${toDays(r)})</p>${r.reason ? `<p class="to-note">“${esc(r.reason)}”</p>` : ''}
         <div class="f"><label>Note to ${esc(r.name)} <span class="meta">(optional)</span></label><textarea name="note" class="short" maxlength="1000" placeholder="${ok ? 'Enjoy!' : 'We’re short that weekend…'}"></textarea></div>
         ${mail}${ok ? '<p class="help">It goes on the work schedule as soon as you approve it.</p>' : ''}`,
       ok: ok ? 'Approve' : 'Deny', okClass: ok ? 'ok' : 'primary',
@@ -884,7 +884,6 @@ VIEWS.timeoff = { async render(v) {
             <div><label for="toFrom">From</label><input type="time" id="toFrom" name="start_time" step="1800"></div>
             <div><label for="toTo">Until</label><input type="time" id="toTo" name="end_time" step="1800"></div>
           </div>
-          <label for="toKind">Type</label><select id="toKind" name="kind">${r.kinds.map((k) => `<option>${k}</option>`).join('')}</select>
           <label for="toReason">Note for Tammie <span class="meta">(optional)</span></label>
           <textarea id="toReason" name="reason" class="short" maxlength="1000"></textarea>
           <p class="help">Tammie gets an email about your request.${r.email ? ' You’ll get an email when it’s approved or not.' : ' Add your email on <a href="#myinfo">My files</a> to get an email with the answer; you’ll also see it here.'}</p>
@@ -915,7 +914,7 @@ VIEWS.timeoff = { async render(v) {
     const btn = f.querySelector('button[type=submit]'); btn.disabled = true;
     try {
       await send('POST', '/api/timeoff', { start_date: val(f, 'start_date'), end_date: val(f, 'end_date'), part_day: f.elements.part_day.checked,
-        start_time: val(f, 'start_time'), end_time: val(f, 'end_time'), kind: val(f, 'kind'), reason: val(f, 'reason') });
+        start_time: val(f, 'start_time'), end_time: val(f, 'end_time'), reason: val(f, 'reason') });
       toast('Request sent to Tammie');
       reload();
     } catch (err) { if (err.message !== 'Not signed in') $('toErr').textContent = err.message; } finally { btn.disabled = false; }

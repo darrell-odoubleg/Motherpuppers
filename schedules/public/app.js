@@ -55,7 +55,7 @@
 
   // ---------- time off (approved in the HR portal, 2026-12-15) ----------
   const fmtHM = t => { const [h, m] = t.split(':').map(Number); return `${((h + 11) % 12) + 1}${m ? ':' + String(m).padStart(2, '0') : ''}${h < 12 ? 'am' : 'pm'}`; };
-  const offText = o => `${o.name} off${o.start_time ? ` ${fmtHM(o.start_time)}–${fmtHM(o.end_time)}` : ''}${o.kind ? ` (${o.kind})` : ''}`;
+  const offText = o => `${o.name} off${o.start_time ? ` ${fmtHM(o.start_time)}–${fmtHM(o.end_time)}` : ''}`;
   // The approved time off that this person has during this half hour, if any.
   function offAt(key, slot, personId) {
     const list = (data && data.timeoff && data.timeoff[key]) || [];
@@ -358,7 +358,7 @@
     if (r.note) { $('#mineList').innerHTML = `<div class="card muted">${esc(r.note)}</div>`; return; }
     const p = byId.get(r.person_id);
     let notesCard = p && p.notes ? `<div class="card person-notes"><h2>Notes</h2><div>${esc(p.notes)}</div></div>` : '';
-    const offCard = r.timeoff && r.timeoff.length ? `<div class="card person-notes"><h2>Time off</h2>${r.timeoff.map(o => `<div>🌴 ${esc(o.day.slice(0, 3))} ${md(o.date)}${o.start_time ? `, ${fmtHM(o.start_time)}–${fmtHM(o.end_time)}` : ''}${o.kind ? ` <span class="muted">· ${esc(o.kind)}</span>` : ''}</div>`).join('')}</div>` : '';
+    const offCard = r.timeoff && r.timeoff.length ? `<div class="card person-notes"><h2>Time off</h2>${r.timeoff.map(o => `<div>🌴 ${esc(o.day.slice(0, 3))} ${md(o.date)}${o.start_time ? `, ${fmtHM(o.start_time)}–${fmtHM(o.end_time)}` : ''}</div>`).join('')}</div>` : '';
     notesCard += offCard;
     if (!r.shifts.length) { $('#mineList').innerHTML = notesCard + '<div class="card muted">No shifts in the next three weeks.</div>'; return; }
     const weeks = new Map();

@@ -145,12 +145,12 @@ function hr() {
   } catch (err) { console.error('Time off: cannot read the HR database:', err.message); hrDb = null; }
   return hrDb;
 }
-// [{ user_id, start_date, end_date, start_time, end_time, kind }] overlapping from..to (inclusive).
+// [{ user_id, start_date, end_date, start_time, end_time }] overlapping from..to (inclusive).
 function approvedTimeOff(from, to) {
   const h = hr();
   if (!h) return [];
   try {
-    return h.prepare("SELECT id, user_id, start_date, end_date, start_time, end_time, kind FROM timeoff WHERE status = 'approved' AND end_date >= ? AND start_date <= ? ORDER BY start_date").all(from, to);
+    return h.prepare("SELECT id, user_id, start_date, end_date, start_time, end_time FROM timeoff WHERE status = 'approved' AND end_date >= ? AND start_date <= ? ORDER BY start_date").all(from, to);
   } catch (err) { console.error('Time off read failed:', err.message); hrDb = null; return []; }
 }
 

@@ -407,7 +407,7 @@ app.get('/api/home', requireUser, (req, res) => {
         WHERE d.admin_sign = 1 AND d.archived = 0 AND a.admin_at IS NULL AND a.version = d.version ORDER BY a.at`).all()
         .map((a) => ({ ...a, name: userName(a.user_id), mine: a.user_id === req.user.id })),
       timeoff_pending: timeoff.pending().length,
-      off_soon: timeoff.offSoon(t, addDays(t, 14)).map(({ id, user_id, name, start_date, end_date, start_time, end_time, kind }) => ({ id, user_id, name, start_date, end_date, start_time, end_time, kind })),
+      off_soon: timeoff.offSoon(t, addDays(t, 14)).map(({ id, user_id, name, start_date, end_date, start_time, end_time }) => ({ id, user_id, name, start_date, end_date, start_time, end_time })),
       exit_open: exitf.allOpen().map((r) => ({ id: r.id, user_id: r.user_id, name: userName(r.user_id), assigned_at: r.assigned_at })),
       exit_done: exitf.recent(Date.now() - 14 * 864e5).map((r) => ({ id: r.id, user_id: r.user_id, name: userName(r.user_id), submitted_at: r.submitted_at })),
       i9_section2: i9.enabled() ? i9.pendingS2().map((r) => ({ id: r.id, user_id: r.user_id, name: userName(r.user_id), s1_at: r.s1_at, mine: r.user_id === req.user.id })) : [],
@@ -1042,7 +1042,7 @@ app.post('/api/admin/schedule/refresh', requireAdmin, h(async (req, res) => {
 // ---- Montana MW-4 (state withholding) ----------------------------------------------------------
 // ---- Exit Feedback Form (2026-12-15): owners assign it, the person fills it in ----------------
 // ---- time off ----------------------------------------------------------------------------
-app.get('/api/timeoff', requireUser, (req, res) => res.json({ kinds: timeoff.KINDS, mine: timeoff.mine(req.user.id), email: !!emailOf(req.user.id) }));
+app.get('/api/timeoff', requireUser, (req, res) => res.json({ mine: timeoff.mine(req.user.id), email: !!emailOf(req.user.id) }));
 app.post('/api/timeoff', requireUser, h((req, res) => res.json({ ok: true, request: timeoff.create(req.user.id, req.body || {}) })));
 app.post('/api/timeoff/:id/cancel', requireUser, h((req, res) => { timeoff.cancel(Number(req.params.id), req.user); res.json({ ok: true }); }));
 app.get('/api/admin/timeoff', requireAdmin, (req, res) => {
