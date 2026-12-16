@@ -9,7 +9,8 @@ const ASSET_V = String(Date.now()).slice(-6); // cache-buster for css/js, new on
 // Navigation: the same menu as the WordPress site. Labels follow each page's name.
 const NAV = [
   { slug: '' }, { slug: 'hours' },
-  { label: 'Services', children: ['boarding', 'daycare', 'grooming', 'retail', 'bubble', 'etta', 'hills', 'petlink'] },
+  // Retail opens its own menu of the brand pages.
+  { label: 'Services', children: ['boarding', 'daycare', 'grooming', { slug: 'retail', children: ['bubble', 'etta', 'hills', 'petlink'] }] },
   { slug: 'contacts' }, { slug: 'about' }, { slug: 'faq' }, { slug: 'pup-perks' },
 ];
 const url = (slug) => (slug ? `/${slug}/` : '/');
@@ -240,9 +241,14 @@ function nav(pages, current) {
   const parentOf = (pages.find((p) => p.slug === current) || {}).parent;
   return NAV.map((n) => {
     if (n.children) {
-      const active = n.children.includes(current) || n.children.includes(parentOf);
+      const flat = n.children.flatMap((c) => (typeof c === 'string' ? [c] : [c.slug, ...c.children]));
+      const active = flat.includes(current) || flat.includes(parentOf);
+      const link = (c) => `<a href="${url(c)}"${c === current ? ' aria-current="page"' : ''}>${esc(name(c))}</a>`;
+      const item = (c) => (typeof c === 'string' ? `<li>${link(c)}</li>`
+        : `<li class="has-sub2"><span class="sub2-row">${link(c.slug)}<button type="button" class="sub2-toggle" aria-expanded="false" aria-label="${esc(name(c.slug))} menu">${icon('right')}</button></span>
+          <ul class="sub2">${c.children.map((k) => `<li>${link(k)}</li>`).join('')}</ul></li>`);
       return `<li class="has-sub${active ? ' active' : ''}"><button type="button" class="sub-toggle" aria-expanded="false">${esc(n.label)} ${icon('chevron')}</button>
-        <ul class="sub">${n.children.map((c) => `<li><a href="${url(c)}"${c === current ? ' aria-current="page"' : ''}>${esc(name(c))}</a></li>`).join('')}</ul></li>`;
+        <ul class="sub">${n.children.map(item).join('')}</ul></li>`;
     }
     return `<li${n.slug === current ? ' class="active"' : ''}><a href="${url(n.slug)}"${n.slug === current ? ' aria-current="page"' : ''}>${esc(name(n.slug))}</a></li>`;
   }).join('');

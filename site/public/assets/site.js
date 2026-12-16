@@ -16,12 +16,18 @@
     const open = li.classList.toggle('open');
     b.setAttribute('aria-expanded', String(open));
   }));
+  $$('.sub2-toggle').forEach((b) => b.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const li = b.closest('.has-sub2');
+    const open = li.classList.toggle('open');
+    b.setAttribute('aria-expanded', String(open));
+  }));
   document.addEventListener('click', (e) => {
     $$('.has-sub.open').forEach((li) => { if (!li.contains(e.target) && !header.classList.contains('menu-open')) { li.classList.remove('open'); $('.sub-toggle', li).setAttribute('aria-expanded', 'false'); } });
   });
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
-    $$('.has-sub.open').forEach((li) => li.classList.remove('open'));
+    $$('.has-sub.open, .has-sub2.open').forEach((li) => li.classList.remove('open'));
     if (header.classList.contains('menu-open')) { header.classList.remove('menu-open'); toggle.setAttribute('aria-expanded', 'false'); toggle.focus(); }
   });
 
