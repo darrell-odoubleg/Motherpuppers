@@ -128,11 +128,21 @@ const BLOCKS = {
     <div class="acc-body rich">${sanitize(it.body)}</div>
   </details>`).join('')}</section>`,
 
-  hours: (b, s) => `<section class="block hours">
-    <div class="hours-card"><h1 class="hours-title">${icon('clock')} Business Hours</h1><ul>${(s.hours_business || []).map((h) => `<li>${esc(h)}</li>`).join('')}</ul></div>
-    <div class="hours-card"><h2 class="hours-title">${icon('dog')} Drop-Off &amp; Pick-Up Hours</h2><ul>${(s.hours_dropoff || []).map((h) => `<li>${esc(h)}</li>`).join('')}</ul></div>
-    <div class="hours-card"><h2 class="hours-title">${icon('calendar')} Holiday Closures</h2><p>${esc(s.holidays_note)}</p><ul>${(s.holidays || []).map((h) => `<li>${esc(h)}</li>`).join('')}</ul></div>
-  </section>`,
+  // Laid out like the WordPress Hours page: two columns of hours with clock icons, then the
+  // holidays in a centered row with paw prints. Lines starting with * are notes.
+  hours: (b, s) => {
+    const clockO = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 6.5V12l3.5 2.3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+    const clockS = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="currentColor"/><path d="M12 6.5V12l3.5 2.3" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/></svg>';
+    const list = (lines, ic) => `<ul class="hours-list">${(lines || []).map((h) => (/^\*/.test(h) ? `<li class="hours-note">${esc(h)}</li>` : `<li><span class="hours-ic">${ic}</span>${esc(h)}</li>`)).join('')}</ul>`;
+    return `<section class="block hours">
+    <div class="hours-cols">
+      <div class="hours-col"><h2>Business Hours</h2>${list(s.hours_business, clockO)}</div>
+      <div class="hours-col"><h2>Drop-Off &amp; Pick-Up Hours</h2>${list(s.hours_dropoff, clockS)}</div>
+    </div>
+    <div class="holidays"><h2>Holiday Closures</h2><p>${esc(s.holidays_note)}</p>
+      <ul>${(s.holidays || []).map((h) => `<li><span class="hours-ic">${icon('paw')}</span>${esc(h)}</li>`).join('')}</ul></div>
+  </section>`;
+  },
 
   brands: (b) => `<section class="block brands">${(b.items || []).map((it) => `<a class="brand-card" href="${esc(it.link || '#')}">
     <div class="brand-logo">${img(it.image, it.alt)}</div>

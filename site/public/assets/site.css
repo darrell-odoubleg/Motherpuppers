@@ -201,13 +201,25 @@ dialog.bio::backdrop { background: rgba(30, 20, 50, .6); }
 .acc-body { padding: 4px 26px 18px; font-size: 18px; }
 .page-faq .acc summary { font-family: var(--head); font-weight: 600; }
 
-/* Hours */
-.hours { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; margin-top: 30px; }
-.hours-card { background: #fff; border-radius: var(--radius); padding: 24px 26px; box-shadow: 0 6px 18px rgba(0,0,0,.08); }
-.hours-title { font-size: 24px; display: flex; align-items: center; gap: 10px; color: var(--purple); }
-.hours-card ul { list-style: none; padding: 0; margin: 0; font-size: 18px; }
-.hours-card li { padding: 4px 0; border-bottom: 1px dashed #ddd; }
-.hours-card li:last-child { border-bottom: 0; }
+/* Hours (as on the WordPress page) */
+.page-hours .text { font-size: 24px; line-height: 1.6; }
+.page-hours .text:first-child { font-style: italic; margin-top: 40px; }
+.page-hours .heading { font-size: clamp(25px, 2.6vw, 32px); margin-top: 40px; }
+.hours { max-width: 1120px; }
+.hours-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 30px; justify-items: center; margin-top: 10px; }
+.hours h2 { font-size: clamp(25px, 2.6vw, 32px); text-align: center; margin-bottom: 26px; }
+.hours-list { list-style: none; margin: 0; padding: 0; font-size: 24px; line-height: 1.65; }
+.hours-list li { display: flex; align-items: center; gap: 12px; }
+.hours-ic { display: inline-flex; width: 23px; height: 23px; flex: none; }
+.hours-ic svg { width: 100%; height: 100%; }
+.hours-note { font-style: italic; font-size: 20px; padding-left: 40px; line-height: 1.4; }
+.holidays { text-align: center; margin-top: 24px; }
+.holidays h2 { margin-bottom: 30px; }
+.holidays p { font-size: 24px; margin-bottom: 18px; }
+.holidays ul { list-style: none; padding: 0; margin: 0 auto; max-width: 820px; display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 18px; font-size: 24px; line-height: 1.65; }
+.holidays li { display: inline-flex; align-items: center; gap: 10px; }
+.holidays .hours-ic { width: 27px; height: 27px; }
+.page-hours .image img { width: 396px; max-width: 100%; border-radius: 10px; }
 
 /* Retail brand cards + brand pages */
 .brands { display: grid; grid-template-columns: 1fr 1fr; gap: 26px; }
@@ -378,7 +390,8 @@ body.inner .site-footer { border-top: 1px solid #bbb; }
   .has-sub2.open > .sub2 { display: block; }
   .sub2-toggle { padding: 12px 8px; font-size: 18px; transition: transform .2s; }
   .has-sub2.open .sub2-toggle { transform: rotate(90deg); }
-  .hours, .brands, .contact { grid-template-columns: 1fr; }
+  .brands, .contact { grid-template-columns: 1fr; }
+  .hours-cols { grid-template-columns: 1fr; }
   .site-footer .wrap { grid-template-columns: 1fr 1fr; }
   .foot-brand { grid-column: 1 / -1; display: flex; flex-direction: column; align-items: center; }
   .reviews-carousel .car-track { grid-auto-columns: calc((100% - 16px) / 2); }
@@ -391,6 +404,11 @@ body.inner .site-footer { border-top: 1px solid #bbb; }
   .join { display: none; }
   .menu-toggle { margin-left: auto; }
   .service-card p { font-size: 19px; }
+  .page-hours .text, .holidays p, .holidays ul { font-size: 19px; }
+  .hours-list { font-size: 17px; }
+  .hours-list li { gap: 9px; }
+  .hours-ic { width: 19px; height: 19px; }
+  .hours-note { font-size: 16px; padding-left: 35px; }
   .reviews-banner { width: 94%; margin: 24px auto 50px; }
   .reviews-banner img { border-radius: 34px; box-shadow: 0 0 26px 18px rgba(255,255,255,.6); }
   .rv-tabs { gap: 4px 14px; padding: 0 14px; font-size: 13.5px; }
