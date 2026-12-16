@@ -171,7 +171,7 @@ const BLOCKS = {
   </div>`).join('')}</section>`,
 
   brand: (b) => `<section class="block brand">
-    <div class="brand-logo">${img(b.image, b.alt, ' loading="eager"').replace(' loading="lazy"', '')}</div>
+    <div class="brand-logo">${b.link ? `<a href="${esc(b.link)}" target="_blank" rel="noopener">` : ''}${img(b.image, b.alt, ' loading="eager"').replace(' loading="lazy"', '')}${b.link ? '</a>' : ''}</div>
     <h1>${esc(b.heading)}</h1>
     <div class="rich">${sanitize(b.text)}</div>
   </section>`,

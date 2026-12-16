@@ -64,7 +64,7 @@
     accordion: { name: 'Questions / fold-out sections', fields: { items: L('Sections', { title: T('Title'), body: R('Text') }, 'section', 'title') } },
     hours: { name: 'Hours (from Business info)', note: 'The hours come from the Business info & hours tab.', fields: {} },
     brands: { name: 'Brand cards', fields: { items: L('Brands', { image: I('Logo'), alt: T('Logo description'), title: T('Title'), text: A('Text'), link: T('Link') }, 'brand', 'title') } },
-    brand: { name: 'Brand page top (logo, title, text)', fields: { image: I('Logo'), alt: T('Logo description'), heading: T('Title'), text: R('Text') } },
+    brand: { name: 'Brand page top (logo, title, text)', fields: { image: I('Logo'), alt: T('Logo description'), link: T('Logo link (the brand\'s website, opens in a new tab)'), heading: T('Title'), text: R('Text') } },
     reviews: { name: 'Reviews', note: 'Reviews are edited on the Reviews tab.', fields: { image: I('Banner picture'), image_alt: T('Banner description') } },
     facebook: { name: 'Facebook posts', note: 'Shows the latest posts from the Facebook page (its address is on the Business info tab) as sliding cards. They update by themselves every 3 hours.', action: ['Update Facebook posts now', '/api/admin/facebook/refresh'], fields: { heading: T('Heading') } },
     map: { name: 'Google map', note: 'A Google map of the address in Business info.', fields: {} },

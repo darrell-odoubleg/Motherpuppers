@@ -228,7 +228,7 @@ const SCHEMA = {
   accordion: { items: LIST({ title: STR(200), body: RICH }) },
   hours: {},
   brands: { items: LIST({ image: IMG, alt: STR(200), title: STR(200), text: STR(600), link: STR(300) }) },
-  brand: { image: IMG, alt: STR(200), heading: STR(200), text: RICH },
+  brand: { image: IMG, alt: STR(200), link: STR(300), heading: STR(200), text: RICH },
   reviews: { image: IMG, image_alt: STR(300) },
   facebook: { heading: STR(200) },
   map: {},
