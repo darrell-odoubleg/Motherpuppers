@@ -1,7 +1,7 @@
 // Draws the public pages: the shared layout (top bar, header, wave, footer, cookie banner)
 // and one function per block type. Content comes from the database (see index.js).
 const { sanitize, inline, esc } = require('./sanitize');
-const { icon } = require('./icons');
+const { icon, serviceIcon } = require('./icons');
 
 const SITE = 'https://motherpuppers.net';
 const ASSET_V = String(Date.now()).slice(-6); // cache-buster for css/js, new on every restart
@@ -35,6 +35,9 @@ const fbEmbed = (b, s) => `<section class="block facebook">
     </div>
   </section>`;
 
+const SHAPE = 'M3.85747 122.642C-10.6791 56.2814 31.4447 -7.84076 83.5423 1.34287L141.444 11.5497C147.873 12.683 154.389 12.683 160.818 11.5497L221.988 0.766826C277.534 1.34278 302.203 50.4246 302.203 119.514L292.324 169.8C289.656 183.385 289.294 197.575 291.264 211.365L298.723 263.557C308.036 328.73 265.288 386.288 215.463 375.662L156.077 362.997C147.167 361.097 138.066 361.389 129.237 363.858L88.0938 375.366C33.5856 390.611 -13.2316 323.07 3.41183 253.2L12.0101 217.104C16.2711 199.216 16.4391 180.078 12.4935 162.065L3.85747 122.642Z';
+const BLOB = 'M3.29569 44.5736C-3.85603 39.0269 2.77645 26.8998 15.8422 21.6331L30.3637 15.7795C31.9761 15.1296 33.5471 14.3446 35.0349 13.4453L49.1908 4.88969C61.0489 -2.27718 74.5577 -0.504032 75.057 8.28485L75.4387 15.0054C75.5419 16.821 76.2344 18.4252 77.4673 19.7043L82.1338 24.5457C87.9609 30.5911 80.8172 42.0715 68.2201 46.9058L53.2056 52.6679C50.953 53.5324 48.7747 54.661 46.7818 55.9962L37.4942 62.2187C25.1897 70.4625 10.19 68.6752 10.3631 58.9858L10.4525 53.9801C10.4969 51.4995 9.48564 49.3745 7.54443 47.8689L3.29569 44.5736Z';
+
 let galleryCount = 0;
 const BLOCKS = {
   intro: (b) => `<section class="block intro${b.small ? ' intro-small' : ''}">
@@ -50,13 +53,19 @@ const BLOCKS = {
 
   image: (b) => (b.src ? `<figure class="block image image-${esc(b.size || 'medium')}">${img(b.src, b.alt)}</figure>` : ''),
 
+  // Cards with the old theme's wavy outline: a near-white shape with a dashed line inside it.
   services: (b) => `<section class="block services band-light">
+    <img class="svc-deco svc-deco-1" src="/wp-content/uploads/2025/03/services_shape01.png" alt="" width="77" height="72" loading="lazy">
+    <img class="svc-deco svc-deco-2" src="/wp-content/uploads/2025/03/choose_shape01.png" alt="" width="107" height="95" loading="lazy">
+    <img class="svc-deco svc-deco-3" src="/wp-content/uploads/2025/03/services_shape03.png" alt="" loading="lazy">
     ${b.heading ? `<h2>${esc(b.heading)}</h2>` : ''}
     <div class="service-grid">${(b.items || []).map((it) => `<div class="service-card">
-      <div class="service-icon">${icon(it.icon)}</div>
-      <h3>${esc(it.title)}</h3>
+      <svg class="svc-shape" viewBox="0 0 303 378" preserveAspectRatio="none" aria-hidden="true"><path d="${SHAPE}"/></svg>
+      <svg class="svc-dash" viewBox="0 0 303 378" preserveAspectRatio="none" aria-hidden="true"><path vector-effect="non-scaling-stroke" d="${SHAPE}"/></svg>
+      <div class="service-icon">${serviceIcon(it.icon)}<svg class="svc-blob" viewBox="0 0 85 68" aria-hidden="true"><path d="${BLOB}"/></svg></div>
+      <h3>${it.link ? `<a href="${esc(it.link)}">${esc(it.title)}</a>` : esc(it.title)}</h3>
       <p>${esc(it.text)}</p>
-      ${it.link ? `<a class="pill" href="${esc(it.link)}">${esc(it.link_label || 'See Details')} ${icon('arrow')}</a>` : ''}
+      ${it.link ? `<a class="pill" href="${esc(it.link)}">${esc(it.link_label || 'See Details')} <svg width="17" height="10" viewBox="0 0 17 10" fill="none" aria-hidden="true"><path d="M10.8 9.5c0-.5.5-1.2 1-1.8.6-.8 1.4-1.4 2.3-2 .7-.4 1.5-.7 2.1-.7m0 0c-.6 0-1.4-.4-2.1-.8-.9-.5-1.7-1.2-2.3-2-.5-.6-1-1.3-1-1.8m5.4 4.6H0" stroke="currentColor" stroke-width="1.8"/></svg></a>` : ''}
     </div>`).join('')}</div>
   </section>`,
 

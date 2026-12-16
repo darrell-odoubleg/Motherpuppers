@@ -93,14 +93,27 @@ p { margin: 0 0 1em; }
 /* Full-width bands on the home page */
 .band-light { background: var(--light-band); margin-left: calc(50% - 50vw); margin-right: calc(50% - 50vw); padding: 36px 20px 50px; }
 .services h2 { text-align: center; }
-.service-grid { max-width: 1400px; margin: 30px auto 0; display: grid; grid-template-columns: repeat(4, 1fr); gap: 26px; }
-.service-card { background: #fff; border: 2px dashed #d2c9e3; border-radius: 60px 30px 60px 30px; padding: 34px 22px 30px; text-align: center; color: #4a5978; transition: transform .25s, box-shadow .25s; }
-.service-card:hover { transform: translateY(-6px); box-shadow: 0 16px 30px rgba(113,87,162,.18); }
-.service-icon { font-size: 46px; color: var(--purple); display: inline-flex; width: 76px; height: 76px; align-items: center; justify-content: center; border-radius: 50%; background: #f1ecf8; margin-bottom: 10px; }
-.service-card h3 { color: var(--purple); font-size: 22px; margin-bottom: 10px; }
-.service-card p { font-size: 19px; line-height: 1.55; }
-.pill { display: inline-flex; align-items: center; gap: 6px; border: 2px solid var(--purple); color: var(--purple); border-radius: 999px; padding: 7px 20px; font: 600 14px var(--ui); text-decoration: none; }
-.pill:hover { background: var(--purple); color: #fff; }
+.services { position: relative; z-index: 0; overflow: hidden; padding-top: 30px; padding-bottom: 40px; }
+.svc-deco { position: absolute; z-index: -1; pointer-events: none; }
+.svc-deco-1 { left: 5%; bottom: 15%; }
+.svc-deco-2 { top: 17%; right: 44%; }
+.svc-deco-3 { top: 16%; right: 0; }
+.service-grid { max-width: 1600px; margin: 30px auto 0; display: grid; grid-template-columns: repeat(4, 1fr); gap: 30px; }
+.service-card { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; text-align: center; padding: 45px 45px 50px; transition: filter .2s ease-out; }
+.service-card:hover { filter: drop-shadow(10px 10px 0 #ded8de); }
+.svc-shape, .svc-dash { position: absolute; z-index: -1; overflow: visible; }
+.svc-shape { inset: 0; width: 100%; height: 100%; fill: #fbfbfb; }
+.svc-dash { inset: 8px; width: calc(100% - 16px); height: calc(100% - 16px); fill: none; stroke: #dac1dc; stroke-width: 1.5; stroke-dasharray: 6 5; }
+.service-card:hover .svc-dash { animation: svc-dash .5s linear infinite; }
+@keyframes svc-dash { to { stroke-dashoffset: -11; } }
+.service-icon { position: relative; z-index: 0; font-size: 82px; line-height: 0; color: #894b8d; margin-bottom: 25px; }
+.svc-blob { position: absolute; z-index: -1; width: 85px; height: 68px; left: 50%; bottom: -10px; transform: translateX(-50%); fill: #f2e5f3; }
+.service-card h3 { font-size: 22px; line-height: 1; margin-bottom: 8px; color: #7157a2; }
+.service-card h3 a { text-decoration: none; color: inherit; }
+.service-card p { font: 500 22px/1.5 'Plus Jakarta Sans', var(--ui); color: #445374; margin-bottom: 15px; }
+.pill { margin-top: auto; display: inline-flex; align-items: center; gap: 8px; border: 1px solid #894b8d; color: #7157a2; background: transparent; border-radius: 100px; padding: 15px 22px 12px; font: 600 16px/1 var(--head); text-decoration: none; transition: background .3s, color .3s; }
+.pill svg { transform: translateY(-2px); }
+.pill:hover { background: #894b8d; color: #fff; }
 
 .features { text-align: center; padding-top: 20px; }
 .features h2 { margin-bottom: 28px; }
@@ -317,7 +330,8 @@ body.inner .site-footer { border-top: 1px solid #bbb; }
 /* ---- phones and tablets ---- */
 @media (max-width: 1100px) {
   .menu { gap: 14px; font-size: 15px; }
-  .service-grid { grid-template-columns: repeat(2, 1fr); }
+  .service-grid { grid-template-columns: repeat(2, 1fr); max-width: 760px; }
+  .svc-deco-2 { display: none; }
   .feature-grid { grid-template-columns: repeat(2, 1fr); }
   .car-track { grid-auto-columns: calc((100% - 2 * 20px) / 3); }
 }
@@ -352,6 +366,9 @@ body.inner .site-footer { border-top: 1px solid #bbb; }
   .topbar .wrap > a:nth-child(2), .topbar-rating { display: none; }
   .join { display: none; }
   .menu-toggle { margin-left: auto; }
+  .service-card p { font-size: 19px; }
+  .svc-deco-1 { width: 50px; left: 2%; bottom: 2%; }
+  .svc-deco-3 { width: 60px; top: 2%; }
   .service-grid, .feature-grid, .feature-grid.count-3, .feature-grid.count-6 { grid-template-columns: 1fr; }
   .car-track, .gallery-tall .car-track, .reviews-carousel .car-track, .fb-carousel .car-track { grid-auto-columns: 85%; }
   .carousel { padding: 0 30px; }

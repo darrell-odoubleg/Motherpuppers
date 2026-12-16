@@ -31,6 +31,17 @@ const ICONS = {
   menu: S('<path d="M3.5 6.5h17M3.5 12h17M3.5 17.5h17"/>'),
   close: S('<path d="M5 5l14 14M19 5 5 19"/>'),
 };
+// Larger line drawings for the "Everything Your Pup Needs" cards (64×64, purple outline,
+// in the style of the old theme's pet-care icons).
+const L = (body) => `<svg viewBox="0 0 64 64" width="1em" height="1em" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
+const SERVICE = {
+  dog: L('<path d="M20 14c-6-2-12 2-13 9-1 6 1 12 5 13 3 1 5-2 6-5"/><path d="M44 14c6-2 12 2 13 9 1 6-1 12-5 13-3 1-5-2-6-5"/><path d="M18 22c3-6 8-9 14-9s11 3 14 9c2 5 2 11 1 16-2 9-8 15-15 15s-13-6-15-15c-1-5-1-11 1-16z"/><path d="M24 30c1.5-1.5 3.5-1.5 5 0M35 30c1.5-1.5 3.5-1.5 5 0"/><path d="M29 38h6l-3 3z" fill="currentColor"/><path d="M32 41v3c-1 2-4 3-6 1M32 44c1 2 4 3 6 1"/>'),
+  paw: L('<path d="M20 44c0-8 6-15 12-15s12 7 12 15c0 6-4 9-8 8-2.6-.6-5.4-.6-8 0-4 1-8-2-8-8z"/><ellipse cx="17" cy="27" rx="4.5" ry="6" transform="rotate(-20 17 27)"/><ellipse cx="26" cy="16" rx="4.5" ry="6.2" transform="rotate(-6 26 16)"/><ellipse cx="38" cy="16" rx="4.5" ry="6.2" transform="rotate(6 38 16)"/><ellipse cx="47" cy="27" rx="4.5" ry="6" transform="rotate(20 47 27)"/>'),
+  grooming: L('<circle cx="13" cy="52" r="4.5"/><circle cx="23" cy="52" r="4.5"/><path d="M15.5 48 22 12M20.5 48 14 12"/><path d="M33 8c3 0 5 2 5 5v14c0 3-2 5-5 5s-5-2-5-5V13c0-3 2-5 5-5z"/><path d="M31 14v12M35 14v12"/><path d="M33 32v22"/><path d="M44 8h8v40h-8z"/><path d="M48 13h4M48 18h4M48 23h4M48 28h4M48 33h4M48 38h4M48 43h4"/><circle cx="48" cy="54" r="5"/><circle cx="48" cy="54" r="1.4" fill="currentColor"/>'),
+  bag: L('<path d="M14 22h36l-3 30c-.3 2.5-2.4 4-5 4H22c-2.6 0-4.7-1.5-5-4z"/><path d="M24 22v-5a8 8 0 0 1 16 0v5"/><path d="M24 38c2.4 3 5 4.5 8 4.5s5.6-1.5 8-4.5"/>'),
+};
+const serviceIcon = (name) => SERVICE[name] || ICONS[name] || ICONS.paw;
+
 // The paw used as a list bullet on service pages.
 ICONS.pawlist = ICONS.paw;
 
@@ -38,4 +49,4 @@ const icon = (name) => ICONS[name] || ICONS.paw;
 // The icons someone can pick on the admin page.
 const CHOOSABLE = ['dog', 'paw', 'grooming', 'bag', 'dollar', 'shield', 'pin', 'heart', 'star', 'ruler', 'calendar', 'gem', 'check', 'phone', 'mail', 'clock'];
 
-module.exports = { icon, ICONS, CHOOSABLE };
+module.exports = { icon, serviceIcon, ICONS, CHOOSABLE };
