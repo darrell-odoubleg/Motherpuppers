@@ -1071,7 +1071,7 @@ function requireLogin(req, res, next) {
   req.user = u;
   next();
 }
-app.get('/api/notices', requireLogin, (req, res) => res.json(notices.mine(req.user.id)));
+app.get('/api/notices', requireLogin, (req, res) => res.json(req.user.is_admin ? notices.ownerView() : notices.mine(req.user.id)));
 app.post('/api/notices/:id/open', requireLogin, h((req, res) => { notices.open(Number(req.params.id), req.user.id); res.json({ ok: true }); }));
 app.post('/api/notices/:id/ack', requireLogin, h((req, res) => { notices.ack(Number(req.params.id), req.user, req.ip); res.json({ ok: true, ...notices.mine(req.user.id) }); }));
 app.get('/api/admin/notices', requireAdmin, (req, res) => res.json({ notices: notices.adminList(), staff: notices.staff(), email_ready: notify.ready() }));

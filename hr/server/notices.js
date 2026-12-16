@@ -154,5 +154,16 @@ module.exports = function notices({ db, users, userName, notify, log, str, httpE
     log(admin.id, 'notice', `Deleted notice “${n.title}”`);
   }
 
-  return { staff, mine, open, ack, adminList, create, update, archive, remove };
+  // Owners on The Pack (2026-12-15): they don't get notices themselves, so they see every notice
+  // with its progress; the corner count is notices not everyone has acknowledged yet.
+  function ownerView() {
+    const list = live().map((n) => {
+      const p = people(n);
+      return { id: n.id, title: n.title, posted_at: n.created_at, updated_at: n.version > 1 ? n.updated_at : null, from: userName(n.created_by),
+        acked: p.filter((x) => x.ack_at).length, total: p.length };
+    });
+    return { owner: true, unread: list.filter((n) => n.acked < n.total).length, notices: list };
+  }
+
+  return { staff, mine, ownerView, open, ack, adminList, create, update, archive, remove };
 };

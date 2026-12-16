@@ -43,6 +43,13 @@
   /* Notices (2026-12-15): read here, written by the owners on the HR portal's Notices tab. */
   .notices { position: relative; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px 12px; margin-bottom: 20px; }
   .notices h2 { margin: 0 0 8px; font-size: 20px; color: var(--accent); }
+  .nhead { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; padding-right: 18px; }
+  .nhead h2 { flex: 1; }
+  .post { color: #fff; background: #7357a4; border-radius: 8px; padding: 6px 12px; font-weight: 700; font-size: 14px; text-decoration: none; }
+  .nlist a.row { display: flex; gap: 10px; align-items: center; padding: 11px 4px; color: inherit; text-decoration: none; }
+  .nlist a.row:hover { background: var(--soft); }
+  .prog { font-size: 13px; font-weight: 700; white-space: nowrap; color: var(--err); }
+  .prog.all { color: #1f7a4d; }
   .count { position: absolute; top: -10px; right: -10px; min-width: 30px; height: 30px; padding: 0 8px; border-radius: 15px; background: #d92d20; color: #fff; font-weight: 800; font-size: 15px; line-height: 30px; text-align: center; box-shadow: 0 2px 6px rgba(0,0,0,.25); }
   .count.zero { background: #1f7a4d; }
   .nlist { list-style: none; margin: 0; padding: 0; }
@@ -97,7 +104,7 @@
     <h1 id="hi"></h1>
     <section class="notices hidden" id="notices" aria-labelledby="nHead">
       <span class="count" id="nCount" role="status"></span>
-      <h2 id="nHead">Notices</h2>
+      <div class="nhead"><h2 id="nHead">Notices</h2><a class="post hidden" id="nPost" href="https://hr.motherpuppers.net/#notices">+ Post a notice</a></div>
       <ul class="nlist" id="nList"></ul>
     </section>
     <div class="tiles">
@@ -166,12 +173,22 @@ async function loadNotices() {
 function render(r) {
   notes = r.notices;
   const unread = r.unread;
-  $('notices').classList.toggle('hidden', !notes.length);
+  // Always shown, even with nothing in it (Darrell 2026-12-15).
+  $('notices').classList.remove('hidden');
+  $('nPost').classList.toggle('hidden', !r.owner);
   const c = $('nCount');
-  c.textContent = unread;
+  c.textContent = unread || '✓';
   c.classList.toggle('zero', !unread);
-  c.title = c.ariaLabel = unread ? `${unread} unread notice${unread === 1 ? '' : 's'}` : 'All notices read';
-  if (!unread) c.textContent = '✓';
+  c.title = c.ariaLabel = r.owner
+    ? (unread ? `${unread} notice${unread === 1 ? '' : 's'} not acknowledged by everyone yet` : 'Everyone has acknowledged every notice')
+    : (unread ? `${unread} unread notice${unread === 1 ? '' : 's'}` : 'All notices read');
+  if (!notes.length) { $('nList').innerHTML = `<li><p class="empty">${r.owner ? 'No notices posted yet.' : 'No notices right now.'}</p></li>`; return; }
+  if (r.owner) {   // owners: every notice with how many have acknowledged; opens it on the HR Notices tab
+    $('nList').innerHTML = notes.map((n) => `<li><a class="row" href="https://hr.motherpuppers.net/#notices/${n.id}">
+      <span class="t"><b>${escH(n.title)}</b><small>${escH(n.from)} · ${fmtDay(n.updated_at || n.posted_at)}${n.updated_at ? ' (updated)' : ''}</small></span>
+      <span class="prog${n.acked >= n.total ? ' all' : ''}">${n.acked} of ${n.total} acknowledged</span></a></li>`).join('');
+    return;
+  }
   // Every notice, always (Darrell 2026-12-15): unread first, then the rest, newest first.
   $('nList').innerHTML = notes.map((n) => `<li class="${n.ack_at ? 'read' : ''}"><button type="button" data-id="${n.id}">
     <span class="t"><b>${escH(n.title)}</b><small>${escH(n.from)} · ${fmtDay(n.updated_at || n.posted_at)}${n.updated_at ? ' (updated)' : ''}</small></span>
