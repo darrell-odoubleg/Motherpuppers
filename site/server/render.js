@@ -1,7 +1,7 @@
 // Draws the public pages: the shared layout (top bar, header, wave, footer, cookie banner)
 // and one function per block type. Content comes from the database (see index.js).
 const { sanitize, inline, esc } = require('./sanitize');
-const { icon, serviceIcon, featureIcon } = require('./icons');
+const { icon, serviceIcon, featureIcon, bulletIcon } = require('./icons');
 
 const SITE = 'https://motherpuppers.net';
 const ASSET_V = String(Date.now()).slice(-6); // cache-buster for css/js, new on every restart
@@ -40,14 +40,19 @@ const BLOB = 'M3.29569 44.5736C-3.85603 39.0269 2.77645 26.8998 15.8422 21.6331L
 
 let galleryCount = 0;
 const BLOCKS = {
-  intro: (b) => `<section class="block intro${b.small ? ' intro-small' : ''}">
+  // style 'side': title, framed photo and italic subtitle side by side (the Daycare page top).
+  intro: (b) => (b.style === 'side' ? `<section class="block intro-side">
+    <h1>${esc(b.heading)}</h1>
+    ${b.image ? `<div class="side-frame">${img(b.image, b.image_alt, ' fetchpriority="high" loading="eager"').replace(' loading="lazy"', '')}</div>` : ''}
+    ${b.subheading ? `<p class="side-sub">${esc(b.subheading)}</p>` : ''}
+  </section>` : `<section class="block intro${b.small ? ' intro-small' : ''}">
     <h1>${esc(b.heading)}</h1>
     ${b.image ? `<div class="intro-img">${img(b.image, b.image_alt, ' fetchpriority="high" loading="eager"').replace(' loading="lazy"', '')}</div>` : ''}
     ${b.subheading ? `<h2>${esc(b.subheading)}</h2>` : ''}
     <div class="rich">${sanitize(b.text)}</div>
-  </section>`,
+  </section>`),
 
-  heading: (b) => { const l = Math.min(Math.max(Number(b.level) || 2, 1), 4); return b.text ? `<h${l} class="block heading heading-${l}">${esc(b.text)}</h${l}>` : ''; },
+  heading: (b) => { const l = Math.min(Math.max(Number(b.level) || 2, 1), 4); return b.text ? `<h${l} class="block heading heading-${l}${b.style === 'sub' ? ' heading-sub' : ''}${b.align === 'left' ? ' left' : ''}">${esc(b.text)}</h${l}>` : ''; },
 
   text: (b) => `<div class="block rich text${b.align === 'center' ? ' center' : ''}">${sanitize(b.html)}</div>`,
 
@@ -69,19 +74,33 @@ const BLOCKS = {
     </div>`).join('')}</div>
   </section>`,
 
-  features: (b) => `<section class="block features features-${b.style === 'circle' ? 'circle' : 'plain'}">
+  features: (b) => `<section class="block features features-${['circle', 'stacked'].includes(b.style) ? b.style : 'plain'}">
     ${b.heading ? `<h2>${esc(b.heading)}</h2>` : ''}
     <div class="feature-grid count-${(b.items || []).length}">${(b.items || []).map((it) => `<div class="feature">
-      <div class="feature-icon">${b.style === 'circle' ? icon(it.icon) : featureIcon(it.icon)}</div>
+      ${b.style === 'stacked' ? '' : `<div class="feature-icon">${b.style === 'circle' ? icon(it.icon) : featureIcon(it.icon)}</div>`}
       <h3>${esc(it.title)}</h3>
-      <p>${lines(it.text)}</p>
+      <p>${b.style === 'stacked' ? inline(it.text) : lines(it.text)}</p>
     </div>`).join('')}</div>
   </section>`,
 
-  list: (b) => `<section class="block list">
+  // Bullets as on the WordPress pages: outline paws, bones, dogs, green check boxes, plain dots
+  // or numbers. An item may start with [clock], [calendar], [bone], [dog] or [paw] for its own icon.
+  list: (b) => {
+    const kind = !b.icon || b.icon === 'paw' ? 'pawline' : b.icon === 'check' ? 'checkbox' : b.icon;
+    const plain = kind === 'bullet' || kind === 'number';
+    const tag = kind === 'number' ? 'ol' : 'ul';
+    const OWN = { clock: 'clocksolid', calendar: 'calendaralt', dog: 'dogsolid', paw: 'pawline', bone: 'bone' };
+    const item = (t) => {
+      const m = /^\[(clock|calendar|bone|dog|paw)\]\s*/.exec(t);
+      const ic = m ? OWN[m[1]] : (kind === 'dog' ? 'dogsolid' : kind);
+      const body = m ? t.slice(m[0].length) : t;
+      return plain ? `<li>${inline(body)}</li>` : `<li><span class="li-icon">${bulletIcon(ic)}</span><span>${inline(body)}</span></li>`;
+    };
+    return `<section class="block list${b.heading ? '' : ' list-noh'}">
     ${b.heading ? `<h2 class="list-heading">${esc(b.heading)}</h2>` : ''}
-    <ul class="icon-list ${b.icon === 'check' ? 'checks' : 'paws'}">${(b.items || []).map((t) => `<li><span class="li-icon">${icon(b.icon === 'check' ? 'check' : 'paw')}</span><span>${inline(t)}</span></li>`).join('')}</ul>
-  </section>`,
+    <${tag} class="icon-list list-${esc(kind)}">${(b.items || []).map(item).join('')}</${tag}>
+  </section>`;
+  },
 
   prices: (b) => `<section class="block prices">
     ${(b.items || []).map((p) => `<div class="price-row"><span class="price-name">${esc(p.name)}</span><span class="price-dots"></span><span class="price-value">${esc(p.price)}</span></div>`).join('')}
@@ -94,7 +113,7 @@ const BLOCKS = {
     const id = `g${++galleryCount}`;
     const imgs = (b.images || []).filter((i) => i && i.src);
     if (!imgs.length) return '';
-    return `<section class="block gallery${b.tall ? ' gallery-tall' : ''}">
+    return `<section class="block gallery${b.tall ? ' gallery-tall' : ''}${imgs.length <= 3 ? ' gallery-few' : ''}">
     ${b.heading ? `<h2>${esc(b.heading)}</h2>` : ''}
     <div class="carousel" data-carousel id="${id}">
       <button class="car-btn car-prev" type="button" aria-label="Previous picture">${icon('left')}</button>
@@ -144,10 +163,12 @@ const BLOCKS = {
   </section>`;
   },
 
-  brands: (b) => `<section class="block brands">${(b.items || []).map((it) => `<a class="brand-card" href="${esc(it.link || '#')}">
-    <div class="brand-logo">${img(it.image, it.alt)}</div>
-    <div><h2>${esc(it.title)}</h2><p>${esc(it.text)}</p><span class="more">Click for more info.</span></div>
-  </a>`).join('')}</section>`,
+  // Brands one under another, as on the WordPress Retail page: logo, title, text and a link.
+  brands: (b) => `<section class="block brands">${(b.items || []).map((it) => `<div class="brand-row">
+    <a class="brand-logo" href="${esc(it.link || '#')}">${img(it.image, it.alt)}</a>
+    <h2>${esc(it.title)}</h2>
+    <p>${esc(it.text)} ${it.link ? `<a class="more" href="${esc(it.link)}">Click for more info.</a>` : ''}</p>
+  </div>`).join('')}</section>`,
 
   brand: (b) => `<section class="block brand">
     <div class="brand-logo">${img(b.image, b.alt, ' loading="eager"').replace(' loading="lazy"', '')}</div>

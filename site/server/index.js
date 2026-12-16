@@ -214,8 +214,8 @@ A.get('/state', (req, res) => {
 const STR = (n) => ['str', n], RICH = ['rich'], IMG = ['img'], NUM = ['num'], BOOL = ['bool'];
 const LIST = (fields) => ['list', fields], LINES = ['lines'];
 const SCHEMA = {
-  intro: { heading: STR(200), image: IMG, image_alt: STR(300), subheading: STR(200), text: RICH, small: BOOL },
-  heading: { text: STR(300), level: NUM },
+  intro: { heading: STR(200), image: IMG, image_alt: STR(300), subheading: STR(200), text: RICH, small: BOOL, style: STR(10) },
+  heading: { text: STR(300), level: NUM, style: STR(10), align: STR(10) },
   text: { html: RICH, align: STR(10) },
   image: { src: IMG, alt: STR(300), size: STR(10) },
   services: { heading: STR(200), items: LIST({ icon: STR(20), title: STR(100), text: STR(600), link: STR(300), link_label: STR(40) }) },

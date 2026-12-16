@@ -51,6 +51,16 @@ const SOLID = {
   heart: FA('0 0 512 512', 'M462.3 62.6C407.5 15.9 326 24.3 275.7 76.2L256 96.5l-19.7-20.3C186.1 24.3 104.5 15.9 49.7 62.6c-62.8 53.6-66.1 149.8-9.9 207.9l193.5 199.8c12.5 12.9 32.8 12.9 45.3 0l193.5-199.8c56.3-58.1 53-154.3-9.8-207.9z'),
   pin: '<svg viewBox="0 0 32 32" width="1em" height="1em" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M16 30.5c-.6 0-9.5-11.2-9.5-18a9.5 9.5 0 0 1 19 0c0 6.8-8.9 18-9.5 18z"/><circle cx="16" cy="12.5" r="4"/></svg>',
 };
+const BULLETS = {
+  // List bullets from the WordPress pages (Font Awesome Free) and the theme's outline paw.
+  bone: FA('0 0 640 512', 'M598.88 244.56c25.2-12.6 41.12-38.36 41.12-66.53v-7.64C640 129.3 606.7 96 565.61 96c-32.02 0-60.44 20.49-70.57 50.86-7.68 23.03-11.6 45.14-38.11 45.14H183.06c-27.38 0-31.58-25.54-38.11-45.14C134.83 116.49 106.4 96 74.39 96 33.3 96 0 129.3 0 170.39v7.64c0 28.17 15.92 53.93 41.12 66.53 9.43 4.71 9.43 18.17 0 22.88C15.92 280.04 0 305.8 0 333.97v7.64C0 382.7 33.3 416 74.38 416c32.02 0 60.44-20.49 70.57-50.86 7.68-23.03 11.6-45.14 38.11-45.14h273.87c27.38 0 31.58 25.54 38.11 45.14C505.17 395.51 533.6 416 565.61 416c41.08 0 74.38-33.3 74.38-74.39v-7.64c0-28.18-15.92-53.93-41.12-66.53-9.42-4.71-9.42-18.17.01-22.88z'),
+  dogsolid: FA('0 0 576 512', 'M298.06,224,448,277.55V496a16,16,0,0,1-16,16H368a16,16,0,0,1-16-16V384H192V496a16,16,0,0,1-16,16H112a16,16,0,0,1-16-16V282.09C58.84,268.84,32,233.66,32,192a32,32,0,0,1,64,0,32.06,32.06,0,0,0,32,32ZM544,112v32a64,64,0,0,1-64,64H448v35.58L320,197.87V48c0-14.25,17.22-21.39,27.31-11.31L374.59,64h53.63c10.91,0,23.75,7.92,28.62,17.69L464,96h64A16,16,0,0,1,544,112Zm-112,0a16,16,0,1,0-16,16A16,16,0,0,0,432,112Z'),
+  clocksolid: FA('0 0 512 512', 'M256,8C119,8,8,119,8,256S119,504,256,504,504,393,504,256,393,8,256,8Zm92.49,313h0l-20,25a16,16,0,0,1-22.49,2.5h0l-67-49.72a40,40,0,0,1-15-31.23V112a16,16,0,0,1,16-16h32a16,16,0,0,1,16,16V256l58,42.5A16,16,0,0,1,348.49,321Z'),
+  calendaralt: FA('0 0 448 512', 'M148 288h-40c-6.6 0-12-5.4-12-12v-40c0-6.6 5.4-12 12-12h40c6.6 0 12 5.4 12 12v40c0 6.6-5.4 12-12 12zm108-12v-40c0-6.6-5.4-12-12-12h-40c-6.6 0-12 5.4-12 12v40c0 6.6 5.4 12 12 12h40c6.6 0 12-5.4 12-12zm96 0v-40c0-6.6-5.4-12-12-12h-40c-6.6 0-12 5.4-12 12v40c0 6.6 5.4 12 12 12h40c6.6 0 12-5.4 12-12zm-96 96v-40c0-6.6-5.4-12-12-12h-40c-6.6 0-12 5.4-12 12v40c0 6.6 5.4 12 12 12h40c6.6 0 12-5.4 12-12zm-96 0v-40c0-6.6-5.4-12-12-12h-40c-6.6 0-12 5.4-12 12v40c0 6.6 5.4 12 12 12h40c6.6 0 12-5.4 12-12zm192 0v-40c0-6.6-5.4-12-12-12h-40c-6.6 0-12 5.4-12 12v40c0 6.6 5.4 12 12 12h40c6.6 0 12-5.4 12-12zm96-260v352c0 26.5-21.5 48-48 48H48c-26.5 0-48-21.5-48-48V112c0-26.5 21.5-48 48-48h48V12c0-6.6 5.4-12 12-12h40c6.6 0 12 5.4 12 12v52h128V12c0-6.6 5.4-12 12-12h40c6.6 0 12 5.4 12 12v52h48c26.5 0 48 21.5 48 48zm-48 346V160H48v298c0 3.3 2.7 6 6 6h340c3.3 0 6-2.7 6-6z'),
+  pawline: '<svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><ellipse cx="5.6" cy="10.2" rx="1.9" ry="2.5" transform="rotate(-18 5.6 10.2)"/><ellipse cx="9.4" cy="5.6" rx="1.9" ry="2.6" transform="rotate(-6 9.4 5.6)"/><ellipse cx="14.6" cy="5.6" rx="1.9" ry="2.6" transform="rotate(6 14.6 5.6)"/><ellipse cx="18.4" cy="10.2" rx="1.9" ry="2.5" transform="rotate(18 18.4 10.2)"/><path d="M7.2 17.4c0-3.3 2.4-6.4 4.8-6.4s4.8 3.1 4.8 6.4c0 2.3-1.6 3.3-3.1 2.9-1.1-.3-2.3-.3-3.4 0-1.5.4-3.1-.6-3.1-2.9z"/></svg>',
+  checkbox: '<svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" focusable="false"><rect x="1.5" y="1.5" width="21" height="21" rx="4" fill="#5eb342"/><path d="m6.5 12.3 3.6 3.6 7.4-7.8" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+};
+const bulletIcon = (name) => BULLETS[name] || ICONS[name] || BULLETS.pawline;
 const featureIcon = (name) => SOLID[name] || ICONS[name] || ICONS.paw;
 
 // The paw used as a list bullet on service pages.
@@ -60,4 +70,4 @@ const icon = (name) => ICONS[name] || ICONS.paw;
 // The icons someone can pick on the admin page.
 const CHOOSABLE = ['dog', 'paw', 'grooming', 'bag', 'dollar', 'shield', 'pin', 'heart', 'star', 'ruler', 'calendar', 'gem', 'check', 'phone', 'mail', 'clock'];
 
-module.exports = { icon, serviceIcon, featureIcon, ICONS, CHOOSABLE };
+module.exports = { bulletIcon, icon, serviceIcon, featureIcon, ICONS, CHOOSABLE };

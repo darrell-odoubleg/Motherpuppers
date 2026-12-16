@@ -78,7 +78,7 @@ p { margin: 0 0 1em; }
 .rich ul, .rich ol { padding-left: 1.3em; }
 .rich h2 { margin-top: 1.2em; }
 .center { text-align: center; }
-.text { max-width: 1060px; }
+.text { max-width: 1140px; }
 .lead { font-size: 20px; }
 .heading { text-align: center; margin-top: 10px; }
 .heading-1 { margin-top: 30px; }
@@ -155,8 +155,8 @@ p { margin: 0 0 1em; }
 
 .image { text-align: center; }
 .image img { margin: 0 auto; border-radius: 12px; }
-.image-small img { max-width: 420px; }
-.image-medium img { max-width: 640px; }
+.image-small img { max-width: min(420px, 100%); }
+.image-medium img { max-width: min(640px, 100%); }
 .image-large img { max-width: 100%; }
 
 /* Carousels: native horizontal scrolling with buttons and dots */
@@ -199,7 +199,6 @@ dialog.bio::backdrop { background: rgba(30, 20, 50, .6); }
 .acc-icon { color: var(--purple); font-size: 28px; display: inline-flex; transition: transform .25s; }
 .acc[open] .acc-icon { transform: rotate(45deg); }
 .acc-body { padding: 4px 26px 18px; font-size: 18px; }
-.page-faq .acc summary { font-family: var(--head); font-weight: 600; }
 
 /* Hours (as on the WordPress page) */
 .page-hours .text { font-size: 24px; line-height: 1.6; }
@@ -221,16 +220,20 @@ dialog.bio::backdrop { background: rgba(30, 20, 50, .6); }
 .holidays .hours-ic { width: 27px; height: 27px; }
 .page-hours .image img { width: 396px; max-width: 100%; border-radius: 10px; }
 
-/* Retail brand cards + brand pages */
-.brands { display: grid; grid-template-columns: 1fr 1fr; gap: 26px; }
-.brand-card { display: flex; gap: 20px; align-items: center; background: #fff; border-radius: var(--radius); padding: 22px; text-decoration: none; box-shadow: 0 6px 18px rgba(0,0,0,.08); transition: transform .2s; }
-.brand-card:hover { transform: translateY(-4px); }
-.brand-card .brand-logo { flex: 0 0 150px; }
-.brand-card h2 { font-size: 22px; }
-.brand-card p { font-size: 16px; margin-bottom: .4em; }
-.brand-card .more { color: var(--purple); font-weight: 600; }
-.brand { text-align: center; max-width: 900px; padding-top: 24px; }
-.brand .brand-logo img { max-width: 260px; margin: 0 auto 18px; }
+/* Retail brands (one under another) + brand pages */
+.brands { max-width: 1140px; text-align: center; }
+.brand-row { margin-bottom: 44px; }
+.brand-row .brand-logo { display: inline-block; }
+.brand-row .brand-logo img { max-height: 235px; max-width: 270px; width: auto; margin: 0 auto 10px; }
+.brand-row h2 { font-size: 28px; margin-bottom: 8px; }
+.brand-row p { font-size: 20px; line-height: 1.6; margin: 0; }
+.more { color: var(--purple); text-decoration: none; }
+.more:hover { text-decoration: underline; }
+.brand { max-width: 1140px; padding-top: 24px; }
+.brand .brand-logo { text-align: center; }
+.brand .brand-logo img { max-width: 260px; margin: 0 auto 30px; }
+.brand h1 { font-size: 32px; text-align: left; }
+.brand .rich { font-size: 24px; line-height: 1.5; }
 
 /* Reviews */
 .reviews-banner { width: 73%; max-width: 775px; margin: 40px auto 80px; }
@@ -364,6 +367,69 @@ body.inner .site-footer { border-top: 1px solid #bbb; }
 .notfound { text-align: center; padding: 60px 0; }
 
 /* ---- phones and tablets ---- */
+/* ---- Inner pages: sizes and layouts measured on the WordPress pages ---- */
+body.inner main h1 { font-size: 32px; }
+body.inner .heading-2, body.inner .list-heading, body.inner .gallery h2, body.inner .team h2, body.inner .features h2, body.inner .intro h2, body.inner .rich h2 { font-size: 28px; }
+.heading.left { text-align: left; }
+.heading-sub { font: italic 400 24px/1.4 var(--body); }
+body.inner .text, body.inner .intro .rich { font-size: 24px; line-height: 1.6; }
+body.page-boarding .text, body.page-privacy-policy .text, body.page-faq .text { font-size: 20px; }
+body.page-contacts .text { font-size: 18px; }
+body.page-boarding .heading + .text { border-bottom: 1px solid #999; padding-bottom: 12px; }
+body.page-boarding .text p:first-child, body.page-faq .text { font-size: 22px; }
+.page-privacy-policy .rich h2 { margin-top: 1em; }
+.text + .list { margin-top: 36px; }
+.icon-list { margin-top: 18px; }
+.icon-list li { gap: 12px; font-size: 24px; line-height: 1.75; margin: 0; }
+.li-icon { font-size: 22px; margin-top: .4em; color: #222; }
+.list-checkbox .li-icon { font-size: 22px; margin-top: .35em; }
+.list-clocksolid .li-icon, .list-noh .li-icon { color: #000; }
+.list-noh { margin-top: 30px; }
+.list-bullet, .list-number { padding-left: 1.2em; }
+.list-bullet { list-style: disc; }
+.list-number { list-style: decimal; }
+.list-bullet li, .list-number li { display: list-item; padding-left: 4px; }
+.price-row { font-size: 24px; }
+.page-boarding .price-note, .price-note { font-size: 22px; font-style: italic; text-align: center; }
+.accordion { max-width: 825px; }
+.acc summary { font: 400 24px/1.2 var(--body); color: #333; padding: 9px 14px; }
+.acc-body { font-size: 20px; line-height: 1.6; }
+.features-circle h3, body.inner .feature h3 { font-size: 28px; }
+body.inner .features-circle .feature p { font-size: 24px; line-height: 1.75; }
+.role { font-size: 18px; }
+/* "Why shop" on Retail: titles in purple, one under another, between two lines */
+.features-stacked { border-top: 1px solid #999; border-bottom: 1px solid #999; padding: 18px 0 20px; }
+.features-stacked h2 { margin-bottom: 16px; }
+.features-stacked .feature-grid { display: block; }
+.features-stacked .feature h3 { font-size: 24px; color: #7157a2; margin: 0 0 6px; }
+.features-stacked .feature p { font-size: 20px; line-height: 1.6; margin: 0 0 18px; }
+/* Up to three photos: all shown, no arrows */
+.gallery-few .carousel { padding: 0; }
+.gallery-few .car-track { grid-auto-columns: calc((100% - 2 * 25px) / 3); gap: 25px; }
+.gallery-few .car-item { aspect-ratio: 8 / 7; border-radius: 10px; }
+.gallery-few .car-btn, .gallery-few .car-dots { display: none; }
+/* Daycare top: title, purple-framed photo, italic subtitle side by side */
+.intro-side { max-width: 1250px; display: grid; grid-template-columns: 1fr 410px 1fr; gap: 20px 30px; padding-top: 50px; margin-bottom: 40px; }
+.intro-side h1 { font-size: 40px !important; font-weight: 600; text-align: center; align-self: start; margin-top: 10px; }
+.side-frame { background: #7157a2; border-radius: 34px; padding: 32px 70px; box-shadow: 0 6px 18px rgba(0,0,0,.18); }
+.side-frame img { width: 100%; border-radius: 30px; box-shadow: 8px 10px 18px rgba(0,0,0,.45); }
+.side-sub { font: italic 400 28px/1.2 var(--body); text-align: center; align-self: end; margin: 0 0 40px; }
+
+/* About: bigger circle icons and Bio buttons, divider lines as on WordPress */
+.page-about .features-circle .feature-icon { font-size: 54px; }
+.page-about .person .btn-small { font-size: 18px; padding: 9px 26px; }
+.page-about .intro h1 { border-bottom: 1px solid #999; padding-bottom: 14px; margin-left: calc(50% - 50vw); margin-right: calc(50% - 50vw); }
+.page-about .features + .team { border-top: 1px solid #999; padding-top: 22px; max-width: 1060px; }
+.acc-icon { font-size: 30px; }
+
+/* Photo carousels on inner pages: edge to edge, arrows over the photos (as on WordPress) */
+body.inner .gallery .carousel { padding: 0; }
+body.inner .gallery .car-prev { left: 6px; } body.inner .gallery .car-next { right: 6px; }
+body.inner .gallery .car-btn { color: #fff; filter: drop-shadow(0 1px 2px rgba(0,0,0,.7)); }
+.gallery-tall .car-track { gap: 15px; grid-auto-columns: calc((100% - 2 * 15px) / 3); }
+.gallery-tall .car-item { aspect-ratio: 8 / 7; border-radius: 10px; }
+.gallery-tall .car-item img { object-fit: cover; object-position: top; }
+
 @media (max-width: 1100px) {
   .menu { gap: 14px; font-size: 15px; }
   .service-grid { grid-template-columns: repeat(2, 1fr); max-width: 760px; }
@@ -424,11 +490,23 @@ body.inner .site-footer { border-top: 1px solid #bbb; }
   .car-track, .gallery-tall .car-track, .reviews-carousel .car-track, .fb-carousel .car-track { grid-auto-columns: 85%; }
   .carousel { padding: 0 30px; }
   .icon-list li, .price-row { font-size: 18px; }
+  body.inner .text, body.inner .intro .rich, .brand .rich, body.inner .features-circle .feature p { font-size: 18px; }
+  body.page-boarding .text p:first-child, body.page-faq .text, .heading-sub, .price-note { font-size: 18px; }
+  .acc summary { font-size: 19px; }
+  .acc-body, .brand-row p, .features-stacked .feature p { font-size: 17px; }
+  body.inner main h1, .brand h1 { font-size: 28px; }
+  body.inner .heading-2, body.inner .list-heading, body.inner .gallery h2, body.inner .team h2, body.inner .features h2, body.inner .rich h2, .brand-row h2, .features-circle h3, body.inner .feature h3 { font-size: 24px; }
+  .li-icon { font-size: 16px; }
+  .gallery-few .car-track { grid-auto-columns: 85%; }
+  .gallery-few .carousel { padding: 0 30px; }
+  .gallery-few .car-btn, .gallery-few .car-dots { display: revert; }
+  .intro-side { grid-template-columns: 1fr; padding-top: 24px; }
+  .intro-side h1 { font-size: 30px !important; margin: 0; }
+  .side-frame { padding: 22px 40px; max-width: 360px; margin: 0 auto; }
+  .side-sub { font-size: 22px; margin: 0; }
   .price-row { flex-wrap: wrap; }
   .price-dots { display: none; }
   .price-value { margin-left: auto; font-weight: 600; }
-  .brand-card { flex-direction: column; text-align: center; }
-  .brand-card .brand-logo { flex-basis: auto; width: 160px; }
   .contact-form .row2 { grid-template-columns: 1fr; gap: 0; }
   .contact-list li { font-size: 19px; }
   .btn-big { font-size: 18px; padding: 14px 20px; }
