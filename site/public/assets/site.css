@@ -221,6 +221,29 @@ dialog.bio::backdrop { background: rgba(30, 20, 50, .6); }
 .reviews-links { text-align: center; font-family: var(--ui); font-size: 14px; color: #fff; margin-top: 10px; }
 .reviews-links a { color: #fff; }
 
+/* Facebook posts carousel */
+.fb-page-row { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 0 0 14px; font-family: var(--ui); font-size: 15px; }
+.fb-page-row img { width: 40px; height: 40px; border-radius: 50%; background: #fff; }
+.fb-follow-btn { display: inline-flex; align-items: center; gap: 6px; background: var(--purple); color: #fff; text-decoration: none; font: 600 13px var(--ui); padding: 6px 14px; border-radius: 6px; }
+.fb-follow-btn:hover { background: var(--purple-dark); }
+.fb-carousel .car-track { grid-auto-columns: calc((100% - 3 * 14px) / 4); gap: 14px; align-items: stretch; }
+.fb-post { scroll-snap-align: start; background: #fff; border-radius: 6px; overflow: hidden; display: flex; flex-direction: column; font-family: var(--ui); font-size: 13px; box-shadow: 0 4px 14px rgba(0,0,0,.15); }
+.fb-photo { position: relative; display: block; aspect-ratio: 1; background: #eee; overflow: hidden; }
+.fb-photo img { width: 100%; height: 100%; object-fit: cover; }
+.fb-nophoto { display: flex; width: 100%; height: 100%; align-items: center; justify-content: center; font-size: 60px; color: var(--purple); background: #f1ecf8; }
+.fb-play { position: absolute; inset: 0; margin: auto; width: 54px; height: 54px; border-radius: 50%; background: rgba(0,0,0,.55); color: #fff; display: flex; align-items: center; justify-content: center; font-size: 22px; }
+.fb-body { padding: 10px 12px 12px; display: flex; flex-direction: column; flex: 1; }
+.fb-body header { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.fb-body header img { width: 30px; height: 30px; border-radius: 50%; }
+.fb-body header > span:nth-child(2) { flex: 1; min-width: 0; line-height: 1.25; }
+.fb-body header b { display: block; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fb-body header small { color: #777; font-size: 11px; }
+.fb-mark { color: #1877f2; font-size: 18px; display: inline-flex; }
+.fb-counts { display: flex; gap: 14px; margin: 0 0 6px; color: #333; }
+.fb-text { margin: 0 0 6px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; color: #222; line-height: 1.45; }
+.fb-read { color: #888; font-size: 12px; text-decoration: none; margin-top: auto; }
+.fb-read:hover { text-decoration: underline; }
+
 /* Embeds (Facebook, Google Maps) wait for the visitor's OK */
 .facebook h2 { text-align: center; color: #000; }
 .embed { background: rgba(255,255,255,.85); border-radius: var(--radius); padding: 30px 20px; text-align: center; max-width: 520px; margin: 0 auto; }
@@ -321,6 +344,7 @@ body.inner .site-footer { border-top: 1px solid #bbb; }
   .site-footer .wrap { grid-template-columns: 1fr 1fr; }
   .foot-brand { grid-column: 1 / -1; display: flex; flex-direction: column; align-items: center; }
   .reviews-carousel .car-track { grid-auto-columns: calc((100% - 16px) / 2); }
+  .fb-carousel .car-track { grid-auto-columns: calc((100% - 14px) / 2); }
   .gallery-tall .car-track { grid-auto-columns: calc((100% - 20px) / 2); }
 }
 @media (max-width: 600px) {
@@ -329,7 +353,7 @@ body.inner .site-footer { border-top: 1px solid #bbb; }
   .join { display: none; }
   .menu-toggle { margin-left: auto; }
   .service-grid, .feature-grid, .feature-grid.count-3, .feature-grid.count-6 { grid-template-columns: 1fr; }
-  .car-track, .gallery-tall .car-track, .reviews-carousel .car-track { grid-auto-columns: 85%; }
+  .car-track, .gallery-tall .car-track, .reviews-carousel .car-track, .fb-carousel .car-track { grid-auto-columns: 85%; }
   .carousel { padding: 0 30px; }
   .icon-list li, .price-row { font-size: 18px; }
   .price-row { flex-wrap: wrap; }

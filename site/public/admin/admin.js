@@ -66,7 +66,7 @@
     brands: { name: 'Brand cards', fields: { items: L('Brands', { image: I('Logo'), alt: T('Logo description'), title: T('Title'), text: A('Text'), link: T('Link') }, 'brand', 'title') } },
     brand: { name: 'Brand page top (logo, title, text)', fields: { image: I('Logo'), alt: T('Logo description'), heading: T('Title'), text: R('Text') } },
     reviews: { name: 'Reviews', note: 'Reviews are edited on the Reviews tab.', fields: { image: I('Banner picture'), image_alt: T('Banner description') } },
-    facebook: { name: 'Facebook posts', note: 'Shows the Facebook page’s latest posts once a visitor allows Facebook content.', fields: { heading: T('Heading') } },
+    facebook: { name: 'Facebook posts', note: 'Shows the latest posts from the Facebook page (its address is on the Business info tab) as sliding cards. They update by themselves every 3 hours.', action: ['Update Facebook posts now', '/api/admin/facebook/refresh'], fields: { heading: T('Heading') } },
     map: { name: 'Google map', note: 'A map of the address in Business info, once a visitor allows Google Maps.', fields: {} },
     contact: { name: 'Contact details + form', note: 'Messages are emailed to Tammie and kept on the Messages tab.', fields: { heading: T('Title'), subheading: T('Subtitle'), text: R('Text') } },
   };
@@ -252,6 +252,11 @@
       h('button', { class: 'btn btn-danger btn-small', text: 'Remove', onclick: () => { if (!confirm(`Remove this ${t.name.toLowerCase()} section?`)) return; blocks.splice(i, 1); current.dirty = true; redraw(); } })));
     const body = h('div', { class: 'block-body' });
     if (t.note) body.append(h('p', { class: 'note', text: t.note }));
+    if (t.action) body.append(h('p', {}, h('button', { class: 'btn btn-light btn-small', type: 'button', text: t.action[0], onclick: async (e) => {
+      e.target.disabled = true;
+      try { const r = await api('POST', t.action[1]); toast(`Updated: ${r.posts} posts`); } catch (err) { toast(err.message, true); }
+      e.target.disabled = false;
+    } })));
     for (const [k, f] of Object.entries(t.fields)) body.append(field(b, k, f, dirty));
     box.append(body);
     return box;

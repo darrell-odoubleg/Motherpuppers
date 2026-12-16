@@ -16,6 +16,7 @@ const { renderPage, render404, url, SITE } = require('./render');
 const { sanitize, esc, safeHref } = require('./sanitize');
 const { CHOOSABLE } = require('./icons');
 const mail = require('./mail');
+const fbfeed = require('./fbfeed');
 
 const PORT = Number(process.env.PORT) || 5800;
 const ROOT = path.join(__dirname, '..');
@@ -436,6 +437,10 @@ A.delete('/media', (req, res) => {
   res.json({ ok: true });
 });
 
+A.post('/facebook/refresh', async (req, res) => {
+  try { const f = await fbfeed.refresh({ db, mediaDir: MEDIA_DIR, pageUrl: getSettings().facebook_url }); res.json({ ok: true, posts: f.posts.length }); }
+  catch (e) { res.status(502).json({ error: `Couldn't read the Facebook posts: ${e.message}` }); }
+});
 A.get('/messages', (req, res) => res.json({ messages: db.prepare('SELECT id, at, name, email, phone, subject, message, emailed, error FROM messages ORDER BY at DESC LIMIT 300').all() }));
 A.delete('/messages/:id', (req, res) => { db.prepare('DELETE FROM messages WHERE id = ?').run(req.params.id); res.json({ ok: true }); });
 A.get('/activity', (req, res) => res.json({ activity: db.prepare('SELECT at, who, what FROM activity ORDER BY at DESC LIMIT 300').all() }));
@@ -472,3 +477,5 @@ app.use((err, req, res, next) => {
 });
 
 app.listen(PORT, '127.0.0.1', () => console.log(`motherpuppers-site on ${PORT}`));
+// Facebook posts for the home page, refreshed every 3 hours.
+fbfeed.start(() => ({ db, mediaDir: MEDIA_DIR, pageUrl: getSettings().facebook_url }));

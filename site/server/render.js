@@ -26,6 +26,15 @@ function buttons(s, b = {}) {
   </div>`;
 }
 
+const fbEmbed = (b, s) => `<section class="block facebook">
+    ${b.heading ? `<h2>${esc(b.heading)}</h2>` : ''}
+    <div class="embed fb-embed" data-consent-embed="https://www.facebook.com/plugins/page.php?href=${encodeURIComponent(s.facebook_url)}&tabs=timeline&width=500&height=1100&small_header=false&adapt_container_width=false&hide_cover=true&show_facepile=false" data-title="Mother Puppers on Facebook" data-height="1100" data-fb-url="${esc(s.facebook_url)}" data-fb-name="${esc(s.business_name)}">
+      <p>Our latest Facebook posts show here once you allow Facebook content.</p>
+      <button class="btn" type="button" data-consent-accept>Show Facebook posts</button>
+      <p class="small"><a href="${esc(s.facebook_url)}" target="_blank" rel="noopener">Or open our Facebook page</a></p>
+    </div>
+  </section>`;
+
 let galleryCount = 0;
 const BLOCKS = {
   intro: (b) => `<section class="block intro${b.small ? ' intro-small' : ''}">
@@ -151,14 +160,30 @@ const BLOCKS = {
   </section>`;
   },
 
-  facebook: (b, s) => `<section class="block facebook">
+  facebook: (b, s) => {
+    const feed = s.fb_feed;
+    if (!feed || !feed.posts || !feed.posts.length) return fbEmbed(b, s);
+    const date = (t) => new Date(t).toLocaleDateString('en-US', { timeZone: 'America/Denver', month: 'long', day: 'numeric', year: 'numeric' });
+    const avatar = feed.avatar || '/wp-content/uploads/2026/03/Mother-Puppers-M-192x192.png';
+    return `<section class="block facebook">
     ${b.heading ? `<h2>${esc(b.heading)}</h2>` : ''}
-    <div class="embed fb-embed" data-consent-embed="https://www.facebook.com/plugins/page.php?href=${encodeURIComponent(s.facebook_url)}&tabs=timeline&width=500&height=1100&small_header=false&adapt_container_width=false&hide_cover=true&show_facepile=false" data-title="Mother Puppers on Facebook" data-height="1100" data-fb-url="${esc(s.facebook_url)}" data-fb-name="${esc(s.business_name)}">
-      <p>Our latest Facebook posts show here once you allow Facebook content.</p>
-      <button class="btn" type="button" data-consent-accept>Show Facebook posts</button>
-      <p class="small"><a href="${esc(s.facebook_url)}" target="_blank" rel="noopener">Or open our Facebook page</a></p>
+    <div class="fb-page-row"><img src="${esc(avatar)}" alt="" width="40" height="40"><b>${esc(feed.page_name)}</b><a class="fb-follow-btn" href="${esc(s.facebook_url)}" target="_blank" rel="noopener">${icon('facebook')} Follow</a></div>
+    <div class="carousel fb-carousel" data-carousel>
+      <button class="car-btn car-prev" type="button" aria-label="Previous post">${icon('left')}</button>
+      <div class="car-track" tabindex="0" aria-label="Latest Facebook posts">${feed.posts.map((p) => `<article class="fb-post">
+        <a class="fb-photo" href="${esc(s.facebook_url)}" target="_blank" rel="noopener" tabindex="-1">${p.photo ? img(p.photo, p.message ? p.message.split('\n')[0].slice(0, 120) : 'Facebook post photo') : `<span class="fb-nophoto">${icon('paw')}</span>`}${p.video ? `<span class="fb-play" aria-hidden="true">▶</span>` : ''}</a>
+        <div class="fb-body">
+          <header><img src="${esc(avatar)}" alt="" width="30" height="30" loading="lazy"><span><b>${esc(feed.page_name)}</b><small>${esc(date(p.created))}</small></span><span class="fb-mark">${icon('facebook')}</span></header>
+          <p class="fb-counts"><span>♡ ${p.reactions}</span><span>💬 ${p.comments}</span></p>
+          <p class="fb-text">${lines(p.message)}</p>
+          <a class="fb-read" href="${esc(s.facebook_url)}" target="_blank" rel="noopener">Read more</a>
+        </div>
+      </article>`).join('')}</div>
+      <button class="car-btn car-next" type="button" aria-label="Next post">${icon('right')}</button>
+      <div class="car-dots" aria-hidden="true"></div>
     </div>
-  </section>`,
+  </section>`;
+  },
 
   map: (b, s) => {
     const q = encodeURIComponent(`Mother Puppers, ${s.street}, ${s.city}, ${s.state} ${s.zip}`);
