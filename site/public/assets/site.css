@@ -93,6 +93,7 @@ p { margin: 0 0 1em; }
 /* Full-width bands on the home page */
 .band-light { background: var(--light-band); margin-left: calc(50% - 50vw); margin-right: calc(50% - 50vw); padding: 36px 20px 50px; }
 .services h2 { text-align: center; }
+.services > h2, .features-plain > h2 { font-size: clamp(25px, 2.7vw, 37px); }
 .services { position: relative; z-index: 0; overflow: hidden; padding-top: 30px; padding-bottom: 40px; }
 .svc-deco { position: absolute; z-index: -1; pointer-events: none; }
 .svc-deco-1 { left: 5%; bottom: 15%; }
@@ -122,7 +123,17 @@ p { margin: 0 0 1em; }
 .feature-icon { font-size: 44px; color: var(--purple); display: inline-flex; margin-bottom: 6px; }
 .features-circle .feature-icon { width: 92px; height: 92px; border-radius: 50%; background: var(--purple); color: #fff; align-items: center; justify-content: center; font-size: 44px; }
 .feature h3 { font-size: 21px; margin-bottom: 10px; }
-.features-plain .feature p { font-size: 16px; color: #111; }
+.features-plain { padding-top: 30px; }
+.features-plain h2 { margin-bottom: 30px; }
+.features-plain .feature-grid { display: flex; flex-wrap: wrap; justify-content: center; gap: 24px 56px; }
+/* Column widths as on the WordPress page (a narrow second column, wider third and fourth). */
+.features-plain .feature { flex: 0 1 215px; }
+.features-plain .feature:nth-child(2) { flex-basis: 185px; }
+.features-plain .feature:nth-child(3) { flex-basis: 280px; }
+.features-plain .feature:nth-child(4) { flex-basis: 270px; }
+.features-plain .feature-icon { font-size: 46px; color: #7157a2; margin-bottom: 0; line-height: 1; }
+.features-plain .feature h3 { font-size: 24px; line-height: 1.2; margin: 6px 0 4px; color: #000; }
+.features-plain .feature p { font: 400 18px/1.75 'Roboto Slab', var(--body); color: #000; margin: 0; }
 .features-circle .feature p { font-size: 18px; }
 
 .list { max-width: 1170px; }
@@ -367,6 +378,7 @@ body.inner .site-footer { border-top: 1px solid #bbb; }
   .join { display: none; }
   .menu-toggle { margin-left: auto; }
   .service-card p { font-size: 19px; }
+  .features-plain .feature, .features-plain .feature:nth-child(n) { flex-basis: 100%; }
   .svc-deco-1 { width: 50px; left: 2%; bottom: 2%; }
   .svc-deco-3 { width: 60px; top: 2%; }
   .service-grid, .feature-grid, .feature-grid.count-3, .feature-grid.count-6 { grid-template-columns: 1fr; }
