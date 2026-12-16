@@ -53,6 +53,18 @@
     return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.4 ? '#111' : '#fff';
   }
 
+  // ---------- time off (approved in the HR portal, 2026-12-15) ----------
+  const fmtHM = t => { const [h, m] = t.split(':').map(Number); return `${((h + 11) % 12) + 1}${m ? ':' + String(m).padStart(2, '0') : ''}${h < 12 ? 'am' : 'pm'}`; };
+  const offText = o => `${o.name} off${o.start_time ? ` ${fmtHM(o.start_time)}–${fmtHM(o.end_time)}` : ''}${o.kind ? ` (${o.kind})` : ''}`;
+  // The approved time off that this person has during this half hour, if any.
+  function offAt(key, slot, personId) {
+    const list = (data && data.timeoff && data.timeoff[key]) || [];
+    const o = list.find(x => x.person_id === personId);
+    if (!o || !o.start_time) return o || null;
+    const m = data.firstSlotMin + slot * 30, toMin = t => { const [h, mm] = t.split(':').map(Number); return h * 60 + mm; };
+    return m < toMin(o.end_time) && m + 30 > toMin(o.start_time) ? o : null;
+  }
+
   // ---------- auth ----------
   function showLogin(msg) {
     if (msg) $('#loginErr').textContent = msg;
@@ -123,7 +135,9 @@
     const head = `<thead><tr><th class="time"></th>${days.map(d => {
       const isToday = d.date === todayKey;
       const sub = /^\d{4}-/.test(d.date) ? md(d.date) : '';
-      return `<th colspan="${lanes}" class="${isToday ? 'today' : ''}">${esc(d.name.slice(0, 3))}<span class="d">${sub}</span></th>`;
+      const off = (data.timeoff && data.timeoff[d.date]) || [];
+      const chips = off.map(o => `<span class="off" style="border-color:${esc(o.color)}" title="${esc(offText(o))} — approved in the HR portal">🌴 ${esc(o.name)}${o.start_time ? ` <small>${fmtHM(o.start_time)}–${fmtHM(o.end_time)}</small>` : ''}</span>`).join('');
+      return `<th colspan="${lanes}" class="${isToday ? 'today' : ''}">${esc(d.name.slice(0, 3))}<span class="d">${sub}</span>${chips ? `<span class="offs">${chips}</span>` : ''}</th>`;
     }).join('')}</tr></thead>`;
     let body = '<tbody>';
     for (let s = 0; s < slots; s++) {
@@ -142,9 +156,10 @@
     const p = c && c.p ? byId.get(c.p) : null;
     const style = p ? `background:${p.color};color:${textColor(p.color)}` : '';
     const dim = $('#onlyMe').checked && view === 'week' && me.person_id && (!p || p.id !== me.person_id);
-    const cls = ['c', `l${lane}`, lane === data.lanes - 1 ? 'last' : '', isToday ? 'today' : '', p && p.is_open ? 'open' : '', dim ? 'dim' : ''].join(' ');
+    const off = p && !p.is_open && view === 'week' ? offAt(key, slot, p.id) : null;
+    const cls = ['c', `l${lane}`, lane === data.lanes - 1 ? 'last' : '', isToday ? 'today' : '', p && p.is_open ? 'open' : '', dim ? 'dim' : '', off ? 'offclash' : ''].join(' ');
     const label = c && c.n ? c.n : (p && p.is_open ? 'OPEN' : '');
-    const title = `${p ? p.name : 'Nobody'} · ${slotLabel(slot, data.firstSlotMin)}–${slotLabel(slot, data.firstSlotMin, true)}${c && c.n ? ` · ${c.n}` : ''}`;
+    const title = `${p ? p.name : 'Nobody'} · ${slotLabel(slot, data.firstSlotMin)}–${slotLabel(slot, data.firstSlotMin, true)}${c && c.n ? ` · ${c.n}` : ''}${off ? ` · ⚠ ${offText(off)}` : ''}`;
     return `<td class="${cls}" data-key="${esc(key)}" data-slot="${slot}" data-lane="${lane}" style="${style}" title="${esc(title)}">${esc(label)}</td>`;
   }
 
@@ -205,6 +220,8 @@
       // Dragging past a half hour they already work in another column just skips it.
       if (onElsewhere(item.key, item.slot, item.lane, tool.id)) return;
       item.person_id = tool.id; setLocal(item.key, item.slot, item.lane, tool.id);
+      const off = view === 'week' && offAt(item.key, item.slot, tool.id);
+      if (off && !stroke.warned) { stroke.warned = true; banner(`Heads up: ${offText(off)} on ${longDate(item.key)} (approved time off).`, true); }
     } else { item.person_id = null; item.note = ''; setLocal(item.key, item.slot, item.lane, null, ''); }
     stroke.items.push(item);
   }
@@ -340,7 +357,9 @@
     const r = await api('/api/shifts' + (pid ? `?person_id=${pid}` : ''));
     if (r.note) { $('#mineList').innerHTML = `<div class="card muted">${esc(r.note)}</div>`; return; }
     const p = byId.get(r.person_id);
-    const notesCard = p && p.notes ? `<div class="card person-notes"><h2>Notes</h2><div>${esc(p.notes)}</div></div>` : '';
+    let notesCard = p && p.notes ? `<div class="card person-notes"><h2>Notes</h2><div>${esc(p.notes)}</div></div>` : '';
+    const offCard = r.timeoff && r.timeoff.length ? `<div class="card person-notes"><h2>Time off</h2>${r.timeoff.map(o => `<div>🌴 ${esc(o.day.slice(0, 3))} ${md(o.date)}${o.start_time ? `, ${fmtHM(o.start_time)}–${fmtHM(o.end_time)}` : ''}${o.kind ? ` <span class="muted">· ${esc(o.kind)}</span>` : ''}</div>`).join('')}</div>` : '';
+    notesCard += offCard;
     if (!r.shifts.length) { $('#mineList').innerHTML = notesCard + '<div class="card muted">No shifts in the next three weeks.</div>'; return; }
     const weeks = new Map();
     for (const s of r.shifts) {

@@ -122,4 +122,10 @@ async function remindToSign({ to, name, items }) {
   await sendStaff({ to, subject, text, html });
 }
 
-module.exports = { notifyMw4, notifyI9, notifyExit, ready, transport, staffReady, remindToSign };
+// Time off (2026-12-15): a plain email to the owners (NOTIFY_TO) by the direct-MX route above.
+async function sendAdmin({ subject, text, html }) {
+  if (!ready()) throw new Error('Email is not set up (NOTIFY_TO / NOTIFY_FROM / SMTP_HOST)');
+  await transport().sendMail({ from: { name: 'Mother Puppers HR', address: process.env.NOTIFY_FROM }, to: process.env.NOTIFY_TO, subject, text, html });
+}
+
+module.exports = { notifyMw4, notifyI9, notifyExit, ready, transport, staffReady, remindToSign, sendStaff, sendAdmin, esc };

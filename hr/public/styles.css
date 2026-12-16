@@ -307,3 +307,8 @@ table.t.exit-rate td:first-child { text-align: left; padding-left: 8px; }
 .exit-a { white-space: pre-wrap; background: var(--box); border-radius: 8px; padding: 8px 12px; }
 .exit-picked { margin: 0; padding-left: 4px; list-style: none; }
 .exit-closing { text-align: center; font-weight: 700; color: var(--accent); margin: 22px 0 8px; }
+
+/* Time off (2026-12-15) */
+.to-note { font-size: 14px; margin-top: 4px; white-space: pre-wrap; }
+.list > li.past { opacity: .6; }
+#toTimes input[type=time], #toForm input[type=date] { width: 100%; }

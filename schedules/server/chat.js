@@ -16,7 +16,7 @@ const TOOLS = [
   },
   {
     name: 'get_schedule',
-    description: `Real schedule for a date range (at most ${MAX_DAYS} days). Per day: each person's shifts as time ranges with hours and cell notes, open shifts, and the times nobody is scheduled. Also weekly hour totals per person.`,
+    description: `Real schedule for a date range (at most ${MAX_DAYS} days). Per day: each person's shifts as time ranges with hours and cell notes, open shifts, the times nobody is scheduled, and approved_time_off (people off that day, from the HR portal; anyone off should not be scheduled then). Also weekly hour totals per person.`,
     input_schema: {
       type: 'object',
       properties: {
@@ -49,7 +49,7 @@ const TOOLS = [
 ];
 
 module.exports = function mountChat(app, h) {
-  const { requireUser, listPeople, today, addDays, mondayOf, templateWeekFor, slotLabel, DAY_NAMES, isDate, toUTC } = h;
+  const { requireUser, listPeople, timeOffByDate, today, addDays, mondayOf, templateWeekFor, slotLabel, DAY_NAMES, isDate, toUTC } = h;
   const dayName = date => DAY_NAMES[(toUTC(date).getUTCDay() + 6) % 7];
 
   // Admins see everyone's notes; staff see only their own.
@@ -115,8 +115,10 @@ module.exports = function mountChat(app, h) {
       const people = new Map(listPeople({ includeInactive: true }).map(p => [p.id, p]));
       const rows = db.prepare('SELECT date, slot, lane, person_id, note FROM cells WHERE date BETWEEN ? AND ?').all(start_date, end);
       const days = [];
+      const offByDate = timeOffByDate(start_date, end, user);
       for (let d = start_date; d <= end; d = addDays(d, 1)) {
-        days.push({ date: d, day: dayName(d), ...describeDay(rows.filter(r => r.date === d), people) });
+        const off = (offByDate[d] || []).map(o => ({ person: o.name, ...(o.start_time ? { from: o.start_time, until: o.end_time } : { all_day: true }), ...(o.kind ? { type: o.kind } : {}) }));
+        days.push({ date: d, day: dayName(d), ...describeDay(rows.filter(r => r.date === d), people), ...(off.length ? { approved_time_off: off } : {}) });
       }
       const weeks = [];
       for (let m = mondayOf(start_date); m <= end; m = addDays(m, 7)) {

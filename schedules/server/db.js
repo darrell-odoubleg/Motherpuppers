@@ -134,4 +134,24 @@ function seed() {
 }
 seed();
 
-module.exports = { db, users, getSettings, FIRST_SLOT_MIN, SLOT_COUNT, LANES };
+// Approved time off (2026-12-15) comes from the HR portal's timeoff table, read-only, so a
+// cancellation there disappears here too. Only people linked to a login can match.
+let hrDb = null;
+function hr() {
+  if (hrDb) return hrDb;
+  try {
+    hrDb = new Database(process.env.HR_DB || path.join(__dirname, '..', '..', 'hr', 'db', 'hr.db'), { readonly: true, fileMustExist: true });
+    hrDb.prepare('SELECT 1 FROM timeoff LIMIT 1').get();
+  } catch (err) { console.error('Time off: cannot read the HR database:', err.message); hrDb = null; }
+  return hrDb;
+}
+// [{ user_id, start_date, end_date, start_time, end_time, kind }] overlapping from..to (inclusive).
+function approvedTimeOff(from, to) {
+  const h = hr();
+  if (!h) return [];
+  try {
+    return h.prepare("SELECT id, user_id, start_date, end_date, start_time, end_time, kind FROM timeoff WHERE status = 'approved' AND end_date >= ? AND start_date <= ? ORDER BY start_date").all(from, to);
+  } catch (err) { console.error('Time off read failed:', err.message); hrDb = null; return []; }
+}
+
+module.exports = { db, users, getSettings, FIRST_SLOT_MIN, SLOT_COUNT, LANES, approvedTimeOff };

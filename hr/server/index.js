@@ -2,7 +2,7 @@
 // app's logins (shared/mpauth.js); any active login can use it. Cleaning admins
 // (is_admin) are HR admins.
 //
-// Staff: handbook/policies with sign-off, their own
+// Staff: time-off requests (2026-12-15), handbook/policies with sign-off, their own
 // contact + emergency info, their certificates, and a staff directory.
 // Admins also: upload policies and see who
 // has signed, and keep employee records (position, hire date, pay, private notes, files).
@@ -24,6 +24,7 @@ const mw4Forms = require('./mw4');
 const i9Forms = require('./i9');
 const exitForms = require('./exitform');
 const notify = require('./notify');
+const timeoffMod = require('./timeoff');
 
 const PORT = Number(process.env.PORT) || 5300;
 const TZ = process.env.TZ_NAME || 'America/Denver';
@@ -337,6 +338,9 @@ const docsToSign = (uid) => db.prepare(`
   ORDER BY d.title COLLATE NOCASE`).all(uid, uid);
 
 // ---- "you have documents to sign" emails (2026-12-08) ----
+// Time-off requests (2026-12-15): see server/timeoff.js.
+const timeoff = timeoffMod({ db, tz: TZ, userName, emailOf, notify, log, str, httpErr, optDate, today, addDays });
+
 // Everything someone still has to sign: documents, plus their MW-4 if it's missing.
 const signTodo = (uid) => [...docsToSign(uid).map((d) => d.title), ...(mw4Missing(uid) ? ['Montana MW-4 (state tax withholding form)'] : []), ...(i9Missing(uid) ? ['Form I-9, Section 1 (employment eligibility)'] : []), ...(exitf.open(uid) ? [EXIT_ITEM] : [])];
 // Who currently has a given document to sign.
@@ -387,6 +391,8 @@ app.get('/api/home', requireUser, (req, res) => {
     i9_missing: i9Missing(req.user.id),
     exit_open: !!exitf.open(req.user.id),
     i9_docs: (() => { const l = i9.enabled() && !i9NotNeeded().has(req.user.id) && i9.latest(req.user.id); return !!l && !l.s2_at; })(),   // Section 1 signed, Section 2 not done
+    my_timeoff: timeoff.upcoming(req.user.id, t),
+    timeoff_decided: timeoff.recentDecisions(req.user.id, Date.now() - 14 * 864e5),
   };
   if (req.user.is_admin) {
     out.admin = {
@@ -400,6 +406,8 @@ app.get('/api/home', requireUser, (req, res) => {
       countersign: db.prepare(`SELECT a.doc_id, a.user_id, a.version, a.at, d.title, d.initial_pages, d.sign_statement FROM acks a JOIN documents d ON d.id = a.doc_id
         WHERE d.admin_sign = 1 AND d.archived = 0 AND a.admin_at IS NULL AND a.version = d.version ORDER BY a.at`).all()
         .map((a) => ({ ...a, name: userName(a.user_id), mine: a.user_id === req.user.id })),
+      timeoff_pending: timeoff.pending().length,
+      off_soon: timeoff.offSoon(t, addDays(t, 14)).map(({ id, user_id, name, start_date, end_date, start_time, end_time, kind }) => ({ id, user_id, name, start_date, end_date, start_time, end_time, kind })),
       exit_open: exitf.allOpen().map((r) => ({ id: r.id, user_id: r.user_id, name: userName(r.user_id), assigned_at: r.assigned_at })),
       exit_done: exitf.recent(Date.now() - 14 * 864e5).map((r) => ({ id: r.id, user_id: r.user_id, name: userName(r.user_id), submitted_at: r.submitted_at })),
       i9_section2: i9.enabled() ? i9.pendingS2().map((r) => ({ id: r.id, user_id: r.user_id, name: userName(r.user_id), s1_at: r.s1_at, mine: r.user_id === req.user.id })) : [],
@@ -788,6 +796,7 @@ app.get('/api/admin/staff/:id', requireAdmin, (req, res) => {
     i9: i9.rows(id).map(i9.summary),
     i9_not_needed: i9NotNeeded().has(id),
     exit: exitf.rows(id).map((r) => ({ ...r, ip: undefined, assigned_by_name: userName(r.assigned_by) })),
+    timeoff: timeoff.forUser(id),
     signed: db.prepare(`SELECT a.doc_id, a.version, a.typed_name, a.initials, a.at, a.admin_at, a.admin_typed, d.admin_sign, d.initial_pages, d.sign_statement, d.title, d.version AS current_version, d.archived
       FROM acks a JOIN documents d ON d.id = a.doc_id WHERE a.user_id = ? ORDER BY a.at DESC`).all(id),
     pawpartner: personFor(id),
@@ -1032,6 +1041,24 @@ app.post('/api/admin/schedule/refresh', requireAdmin, h(async (req, res) => {
 
 // ---- Montana MW-4 (state withholding) ----------------------------------------------------------
 // ---- Exit Feedback Form (2026-12-15): owners assign it, the person fills it in ----------------
+// ---- time off ----------------------------------------------------------------------------
+app.get('/api/timeoff', requireUser, (req, res) => res.json({ kinds: timeoff.KINDS, mine: timeoff.mine(req.user.id), email: !!emailOf(req.user.id) }));
+app.post('/api/timeoff', requireUser, h((req, res) => res.json({ ok: true, request: timeoff.create(req.user.id, req.body || {}) })));
+app.post('/api/timeoff/:id/cancel', requireUser, h((req, res) => { timeoff.cancel(Number(req.params.id), req.user); res.json({ ok: true }); }));
+app.get('/api/admin/timeoff', requireAdmin, (req, res) => {
+  const withEmail = (rows) => rows.map((r) => ({ ...r, email: !!emailOf(r.user_id) }));
+  res.json({ pending: withEmail(timeoff.pending()), decided: withEmail(timeoff.all(addDays(today(), -60))), email_ready: notify.staffReady() });
+});
+app.post('/api/admin/timeoff/:id/decide', requireAdmin, h(async (req, res) => {
+  const b = req.body || {};
+  res.json({ ok: true, ...(await timeoff.decide(Number(req.params.id), req.user, b.status, b.note)) });
+}));
+app.post('/api/admin/timeoff/:id/email', requireAdmin, h(async (req, res) => {   // resend the decision
+  const r = timeoff.get(Number(req.params.id));
+  if (!r || !['approved', 'denied'].includes(r.status)) throw httpErr(400, 'Nothing to send');
+  res.json({ ok: true, ...(await timeoff.tellStaff(r.id, req.user.id)) });
+}));
+
 app.get('/api/exit', requireUser, (req, res) => {
   const o = exitf.open(req.user.id);
   res.json({ form: exitf.FORM, open: o ? { id: o.id, assigned_at: o.assigned_at } : null, prefill_name: req.user.name,

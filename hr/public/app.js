@@ -134,6 +134,10 @@ async function updateBadges() {
     const n = docs.filter((d) => d.requires_ack && !(d.my_ack && d.my_ack.current)).length;
     $('signBadge').textContent = n; $('signBadge').classList.toggle('hidden', !n);
   } catch {}
+  if (me.is_admin) try {
+    const n = (await api('/api/admin/timeoff')).pending.length;
+    $('toBadge').textContent = n; $('toBadge').classList.toggle('hidden', !n);
+  } catch {}
 }
 
 // ================= Home =================
@@ -143,11 +147,13 @@ VIEWS.home = { async render(v) {
   for (const d of h.to_sign) alerts.push(`<div class="alert warn">Please read and sign <a href="#policies">${esc(d.title)}</a>.</div>`);
   for (const f of h.my_expiring) alerts.push(`<div class="alert warn">Your <b>${esc(f.title)}</b> ${f.expires < me.today ? 'expired' : 'expires'} ${fmtD(f.expires)}. Upload the new one on <a href="#myinfo">My info</a>.</div>`);
   if (!me.email) alerts.push('<div class="alert">Add your email on <a href="#myinfo">My files</a> so we can let you know when there’s something to sign.</div>');
+  for (const r of h.timeoff_decided) alerts.push(`<div class="alert${r.status === 'denied' ? ' warn' : ''}">Your time off for <b>${esc(toWhen(r))}</b> was <b>${r.status === 'approved' ? 'approved' : 'not approved'}</b>${r.decided_by_name ? ` by ${esc(r.decided_by_name)}` : ''}.${r.decision_note ? ` “${esc(r.decision_note)}”` : ''} <a href="#timeoff">My time off</a></div>`);
   if (h.exit_open) alerts.push('<div class="alert warn">Please fill out the <a href="#exit">Exit Feedback Form</a>. Thank you for your honest feedback!</div>');
   if (h.mw4_missing) alerts.push('<div class="alert warn">Please fill out and sign your <a href="#mw4">Montana MW-4</a> (state tax withholding form).</div>');
   if (h.i9_docs) alerts.push('<div class="alert warn">For your <a href="#i9">Form I-9</a>: please get a <b>copy of your documents to Tammie</b>, and bring the originals for Tammie to see, within 3 business days of your first day.</div>');
   if (h.i9_missing) alerts.push('<div class="alert warn">Please fill out and sign <a href="#i9">Section 1 of your Form I-9</a> (employment eligibility) by your first day of work.</div>');
   if (h.admin) {
+    if (h.admin.timeoff_pending) alerts.push(`<div class="alert warn"><b>${h.admin.timeoff_pending}</b> time-off request${h.admin.timeoff_pending === 1 ? ' is' : 's are'} waiting for an answer. <a class="btn sm primary" href="#timeoff">Answer</a></div>`);
     for (const a of h.admin.countersign) alerts.push(`<div class="alert warn">${a.mine ? `Your <b>${esc(a.title)}</b> is waiting for the other owner to sign for Mother Puppers.`
       : `<b>${esc(a.name)}</b> signed <b>${esc(a.title)}</b> — it needs a Mother Puppers signature. <button class="btn sm primary" data-csign="${a.doc_id}:${a.user_id}">Sign</button>`}</div>`);
     for (const r of h.admin.i9_section2) alerts.push(r.mine ? '<div class="alert">Your I-9 Section 1 is signed: the other owner needs to do Section 2.</div>'
@@ -158,9 +164,14 @@ VIEWS.home = { async render(v) {
     for (const d of h.admin.unsigned) alerts.push(`<div class="alert">Not signed yet: <a href="#policies">${esc(d.title)}</a> — ${esc(d.missing.join(', '))}</div>`);
     for (const f of h.admin.expiring) alerts.push(`<div class="alert warn"><a href="#staff/${f.user_id}">${esc(f.name)}</a>: ${esc(f.title)} ${f.expires < me.today ? 'expired' : 'expires'} ${fmtD(f.expires)}</div>`);
   }
+  const toCards = (h.my_timeoff.length ? `<div class="card"><div class="row"><h2>My time off</h2><span class="spacer"></span><a class="btn small" href="#timeoff">Ask for time off</a></div>
+      <ul class="list">${h.my_timeoff.map((r) => `<li><b>${esc(toWhen(r))}</b> <span class="pill ${r.status}">${TO_STATUS[r.status]}</span> <span class="meta">${esc(r.kind)}</span></li>`).join('')}</ul></div>` : '')
+    + (h.admin && h.admin.off_soon.length ? `<div class="card"><div class="row"><h2>Off in the next 2 weeks</h2><span class="spacer"></span><a class="btn small" href="#timeoff">Time off</a></div>
+      <ul class="list">${h.admin.off_soon.map((r) => `<li><a href="#staff/${r.user_id}"><b>${esc(r.name)}</b></a> · ${esc(toWhen(r))} <span class="meta">${esc(r.kind)}</span></li>`).join('')}</ul></div>` : '');
   v.innerHTML = `
     <h2>Hi ${esc(me.name)} 🐾</h2>
     ${alerts.join('') || ''}
+    ${toCards ? `<div class="grid" style="margin-bottom:16px">${toCards}</div>` : ''}
     ${h.my_source === 'none' ? '' : `<div class="grid"><div class="card">
         <div class="row"><h2>My shifts</h2><span class="spacer"></span><a class="btn small" href="#schedule">Full schedule</a></div>
         <p class="help" style="margin-top:-6px">Next 2 weeks, from PawPartner</p>
@@ -753,6 +764,7 @@ async function staffDetail(v, id) {
           ${fileList(r.files, { admin: true, canDelete: () => true })}</div>
       </div>
     </div>
+    <div class="card"><h2>Time off</h2>${toList(r.timeoff.map((x) => ({ ...x, email: !!r.user.email })), { admin: true }, 'No time-off requests.')}</div>
     ${exitCard(r, id)}
     <div class="card"><h2>Signed documents</h2>
       ${r.signed.length ? `<ul class="list">${r.signed.map((a) => `<li class="doc"><span class="ic">✍️</span><div class="grow"><b>${esc(a.title)}</b>${a.archived ? ' <span class="pill">Archived</span>' : ''}
@@ -794,9 +806,122 @@ async function staffDetail(v, id) {
   if ($('remindOne')) $('remindOne').onclick = () => sendReminder({ user_ids: [id] });
   $('aUp').onclick = () => uploadDialog(`/api/admin/staff/${id}/files`, { admin: true });
   wireExitCard(v, r, id);
+  wireTimeoff(v, r.timeoff.map((x) => ({ ...x, email: !!r.user.email })));
   wireCountersign(v, (b) => { const a = r.signed.find((x) => x.doc_id === Number(b.dataset.csign)); return { docId: a.doc_id, userId: id, title: a.title, name: r.user.name, initialPages: a.initial_pages, statement: a.sign_statement }; });
   wireDeletes(v);
 }
+
+// ================= Time off (2026-12-15) =================
+// Everyone asks here; owners approve or deny (the employee gets an email). Approved time off
+// shows on the work schedule (schedules.motherpuppers.net reads it from the HR database).
+const toWhen = (r) => (r.start_date === r.end_date ? fmtD(r.start_date) : `${fmtD(r.start_date, d8(r.start_date).getUTCFullYear() !== d8(r.end_date).getUTCFullYear())} – ${fmtD(r.end_date)}`)
+  + (r.start_time ? `, ${fmtT(r.start_time)} – ${fmtT(r.end_time)}` : '');
+const toDays = (r) => { if (r.start_time) return 'part of the day'; const n = Math.round((d8(r.end_date) - d8(r.start_date)) / 864e5) + 1; return `${n} day${n === 1 ? '' : 's'}`; };
+const TO_STATUS = { pending: 'Waiting', approved: 'Approved', denied: 'Not approved', cancelled: 'Cancelled' };
+function toItem(r, { admin = false, who = false } = {}) {
+  const past = r.end_date < me.today;
+  const canCancel = ['pending', 'approved'].includes(r.status) && (admin || (r.user_id === me.id && !past));
+  return `<li class="doc${past ? ' past' : ''}"><span class="ic">🌴</span><div class="grow">
+    <div>${who ? `<a href="#staff/${r.user_id}"><b>${esc(r.name)}</b></a> · ` : ''}<b>${esc(toWhen(r))}</b> <span class="meta">(${toDays(r)})</span></div>
+    <div class="meta"><span class="pill ${r.status}">${TO_STATUS[r.status]}</span> ${esc(r.kind)} · asked ${fmtTs(r.created_at)}${r.decided_at && r.status !== 'pending' ? ` · ${r.status === 'denied' ? 'answered' : 'approved'} by ${esc(r.decided_by_name || '')} ${fmtTs(r.decided_at)}` : ''}${r.status === 'cancelled' && r.cancelled_by_name ? ` · cancelled by ${esc(r.cancelled_by_name)}` : ''}</div>
+    ${r.reason ? `<div class="to-note">“${esc(r.reason)}”</div>` : ''}
+    ${r.decision_note ? `<div class="to-note"><b>${esc(r.decided_by_name || 'Mother Puppers')}:</b> ${esc(r.decision_note)}</div>` : ''}
+    ${admin && r.staff_email_error && ['approved', 'denied'].includes(r.status) ? `<div class="unsigned">Email to them failed: ${esc(r.staff_email_error)}</div>` : ''}
+    </div><div class="row">
+    ${admin && r.status !== 'approved' && r.status !== 'cancelled' ? `<button class="btn sm ok" data-todecide="${r.id}:approved">Approve</button>` : ''}
+    ${admin && r.status === 'pending' ? `<button class="btn sm danger" data-todecide="${r.id}:denied">Deny</button>` : ''}
+    ${admin && ['approved', 'denied'].includes(r.status) && r.staff_email_error ? `<button class="btn sm" data-toemail="${r.id}">✉ Resend</button>` : ''}
+    ${canCancel ? `<button class="btn sm" data-tocancel="${r.id}">Cancel</button>` : ''}</div></li>`;
+}
+function wireTimeoff(root, rows) {
+  const find = (id) => rows.find((x) => x.id === Number(id));
+  for (const b of root.querySelectorAll('[data-todecide]')) b.onclick = () => {
+    const [id, status] = b.dataset.todecide.split(':');
+    const r = find(id);
+    const ok = status === 'approved';
+    const mail = r.email === false ? `<p class="help">${esc(r.name)} has no email on file: they’ll see it on their Home page in the HR portal.</p>` : `<p class="help">${esc(r.name)} gets an email with your answer and this note.</p>`;
+    dialog({
+      title: `${ok ? 'Approve' : 'Deny'} time off`,
+      html: `<p><b>${esc(r.name)}</b>: ${esc(r.kind)}, ${esc(toWhen(r))} (${toDays(r)})</p>${r.reason ? `<p class="to-note">“${esc(r.reason)}”</p>` : ''}
+        <div class="f"><label>Note to ${esc(r.name)} <span class="meta">(optional)</span></label><textarea name="note" class="short" maxlength="1000" placeholder="${ok ? 'Enjoy!' : 'We’re short that weekend…'}"></textarea></div>
+        ${mail}${ok ? '<p class="help">It goes on the work schedule as soon as you approve it.</p>' : ''}`,
+      ok: ok ? 'Approve' : 'Deny', okClass: ok ? 'ok' : 'primary',
+      async onOk(f) {
+        const res = await send('POST', `/api/admin/timeoff/${r.id}/decide`, { status, note: val(f, 'note') });
+        toast(`${ok ? 'Approved' : 'Denied'}${res.emailed ? ` · emailed ${r.name}` : res.no_email ? ` · ${r.name} has no email` : res.error ? ` · email failed: ${res.error}` : ''}`, res.emailed ? 2800 : 7000);
+        reload();
+      },
+    });
+  };
+  for (const b of root.querySelectorAll('[data-tocancel]')) b.onclick = async () => {
+    const r = find(b.dataset.tocancel);
+    if (!confirm(`Cancel ${r.user_id === me.id ? 'your' : `${r.name}’s`} time off for ${toWhen(r)}?${r.status === 'approved' ? ' It comes off the work schedule.' : ''}`)) return;
+    try { await send('POST', `/api/timeoff/${r.id}/cancel`); toast('Cancelled'); reload(); } catch (err) { fail(err); }
+  };
+  for (const b of root.querySelectorAll('[data-toemail]')) b.onclick = async () => {
+    try { const res = await send('POST', `/api/admin/timeoff/${b.dataset.toemail}/email`); toast(res.emailed ? 'Emailed' : res.no_email ? 'They have no email on file' : `Email failed: ${res.error}`); reload(); } catch (err) { fail(err); }
+  };
+}
+const toList = (rows, opts, empty) => (rows.length ? `<ul class="list">${rows.map((r) => toItem(r, opts)).join('')}</ul>` : `<p class="empty">${empty}</p>`);
+
+VIEWS.timeoff = { async render(v) {
+  const r = await api('/api/timeoff');
+  const a = me.is_admin ? await api('/api/admin/timeoff') : null;
+  const t = me.today;
+  v.innerHTML = `
+    ${a ? `<div class="card"><h2>Waiting for an answer</h2>
+      ${toList(a.pending, { admin: true, who: true }, 'No requests waiting.')}
+      ${a.email_ready ? '' : '<p class="help">Staff email isn’t set up, so people won’t get an email with your answer.</p>'}</div>` : ''}
+    <div class="grid" style="margin-top:16px">
+      <div class="card"><h2>Ask for time off</h2>
+        <form class="f" id="toForm" autocomplete="off">
+          <div class="two">
+            <div><label for="toStart">First day off</label><input type="date" id="toStart" name="start_date" required min="${addDays(t, -30)}"></div>
+            <div><label for="toEnd">Last day off</label><input type="date" id="toEnd" name="end_date" required min="${addDays(t, -30)}"></div>
+          </div>
+          <label class="check" id="toPartRow"><input type="checkbox" name="part_day" id="toPart"> Only part of the day</label>
+          <div class="two hidden" id="toTimes">
+            <div><label for="toFrom">From</label><input type="time" id="toFrom" name="start_time" step="1800"></div>
+            <div><label for="toTo">Until</label><input type="time" id="toTo" name="end_time" step="1800"></div>
+          </div>
+          <label for="toKind">Type</label><select id="toKind" name="kind">${r.kinds.map((k) => `<option>${k}</option>`).join('')}</select>
+          <label for="toReason">Note for Tammie <span class="meta">(optional)</span></label>
+          <textarea id="toReason" name="reason" class="short" maxlength="1000"></textarea>
+          <p class="help">Tammie gets an email about your request.${r.email ? ' You’ll get an email when it’s approved or not.' : ' Add your email on <a href="#myinfo">My files</a> to get an email with the answer; you’ll also see it here.'}</p>
+          <div class="err" id="toErr"></div>
+          <button class="btn primary" type="submit" style="margin-top:8px">Send request</button>
+        </form></div>
+      <div class="card"><h2>My time off</h2>${toList(r.mine, {}, 'You haven’t asked for any time off yet.')}</div>
+    </div>
+    ${a ? `<div class="card"><h2>Answered <span class="meta">(still to come, and the last 60 days)</span></h2>${toList(a.decided, { admin: true, who: true }, 'Nothing yet.')}</div>` : ''}`;
+  const f = $('toForm');
+  const sync = () => {
+    const one = f.elements.start_date.value && (!f.elements.end_date.value || f.elements.end_date.value === f.elements.start_date.value);
+    $('toPartRow').classList.toggle('hidden', !one);
+    if (!one) f.elements.part_day.checked = false;
+    $('toTimes').classList.toggle('hidden', !f.elements.part_day.checked);
+    f.elements.start_time.required = f.elements.end_time.required = f.elements.part_day.checked;
+  };
+  f.elements.start_date.onchange = () => {
+    const s = f.elements.start_date.value;
+    if (s && (!f.elements.end_date.value || f.elements.end_date.value < s)) f.elements.end_date.value = s;
+    f.elements.end_date.min = s || addDays(t, -30);
+    sync();
+  };
+  f.elements.end_date.onchange = sync; f.elements.part_day.onchange = sync; sync();
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    $('toErr').textContent = '';
+    const btn = f.querySelector('button[type=submit]'); btn.disabled = true;
+    try {
+      await send('POST', '/api/timeoff', { start_date: val(f, 'start_date'), end_date: val(f, 'end_date'), part_day: f.elements.part_day.checked,
+        start_time: val(f, 'start_time'), end_time: val(f, 'end_time'), kind: val(f, 'kind'), reason: val(f, 'reason') });
+      toast('Request sent to Tammie');
+      reload();
+    } catch (err) { if (err.message !== 'Not signed in') $('toErr').textContent = err.message; } finally { btn.disabled = false; }
+  };
+  wireTimeoff(v, [...r.mine, ...(a ? [...a.pending, ...a.decided] : [])]);
+} };
 
 // ================= Exit Feedback Form (2026-12-15) =================
 // Owners give it to someone from their staff page; that person fills it in on the Exit form tab.

@@ -202,3 +202,10 @@ body:has(#app.hidden) .chat-fab, body:has(#app.hidden) .chat-panel { display: no
   .print-title { display: block !important; font-weight: 700; font-size: 16px; margin-bottom: 6px; }
 }
 .print-title { display: none; }
+
+/* Approved time off from the HR portal (2026-12-15) */
+.grid thead th .offs { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px; margin-top: 3px; }
+.grid thead th .off { font-size: 10.5px; font-weight: 600; line-height: 1.3; padding: 0 4px; border: 1.5px solid; border-radius: 8px; background: var(--card); color: var(--ink, inherit); white-space: nowrap; }
+.grid thead th .off small { font-weight: 500; color: var(--muted); }
+.grid td.c.offclash { background-image: repeating-linear-gradient(135deg, rgba(220,38,38,.55) 0 3px, transparent 3px 8px) !important; outline: 2px solid #dc2626; outline-offset: -2px; }
+@media print { .grid thead th .off { border-width: 1px; } }
