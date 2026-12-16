@@ -886,7 +886,6 @@ VIEWS.timeoff = { async render(v) {
           </div>
           <label for="toReason">Note for Tammie <span class="meta">(optional)</span></label>
           <textarea id="toReason" name="reason" class="short" maxlength="1000"></textarea>
-          <p class="help">Tammie gets an email about your request.${r.email ? ' You’ll get an email when it’s approved or not.' : ' Add your email on <a href="#myinfo">My files</a> to get an email with the answer; you’ll also see it here.'}</p>
           <div class="err" id="toErr"></div>
           <button class="btn primary" type="submit" style="margin-top:8px">Send request</button>
         </form></div>
