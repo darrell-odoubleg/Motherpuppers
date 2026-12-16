@@ -959,7 +959,7 @@ function noticeCard(n, focus) {
   return `<div class="card notice${n.archived ? ' archived' : ''}${focus ? ' focus' : ''}" id="notice-${n.id}">
     <div class="row"><h2>${esc(n.title)}</h2>${n.archived ? '<span class="pill">Taken down</span>' : ''}<span class="spacer"></span>
       <button class="btn sm" data-ntedit="${n.id}">Edit</button>
-      <button class="btn sm" data-ntarch="${n.id}">${n.archived ? 'Put back' : 'Take down'}</button>
+      ${n.archived ? `<button class="btn sm" data-ntarch="${n.id}">Put back</button>` : ''}
       <button class="btn sm danger" data-ntdel="${n.id}">Delete</button></div>
     <div class="meta">Posted by ${esc(n.by)} ${fmtTs(n.created_at)}${n.version > 1 ? ` · wording changed ${fmtTs(n.updated_at)} by ${esc(n.updated_by_name || '')} (version ${n.version})` : ''} · for ${n.assign_all ? 'everyone' : esc(n.people.map((p) => p.name).join(', '))}</div>
     <div class="notice-body">${esc(n.body)}</div>
@@ -973,7 +973,7 @@ VIEWS.notices = { admin: true, async render(v, arg) {
   const r = await api('/api/admin/notices');
   const live = r.notices.filter((n) => !n.archived), down = r.notices.filter((n) => n.archived);
   v.innerHTML = `<div class="row" style="margin-bottom:12px"><h2 style="margin:0">Notices</h2><span class="spacer"></span><a class="btn small" href="${PACK_URL}" target="_blank" rel="noopener">Open The Pack</a><button class="btn primary" id="ntNew">+ New notice</button></div>
-    <p class="help" style="margin:-4px 0 14px">Notices show on The Pack with a count of unread ones in the corner. Staff open one and click Acknowledge; Tammie gets an email each time.${r.email_ready ? '' : ' <span class="unsigned">Email isn’t set up on the server, so no emails will go out.</span>'}</p>
+    <p class="help" style="margin:-4px 0 14px">Notices show on The Pack with a count of unread ones in the corner, and stay there for good, read or not. Staff open one and click Acknowledge; Tammie gets an email each time.${r.email_ready ? '' : ' <span class="unsigned">Email isn’t set up on the server, so no emails will go out.</span>'}</p>
     ${live.map((n) => noticeCard(n, arg === String(n.id))).join('') || '<div class="card"><p class="empty">No notices yet. Click “+ New notice” to post one.</p></div>'}
     ${down.length ? `<h2 style="margin-top:24px">Taken down</h2>${down.map((n) => noticeCard(n, arg === String(n.id))).join('')}` : ''}`;
   $('ntNew').onclick = () => noticeDialog(null, r.staff);
@@ -985,7 +985,7 @@ VIEWS.notices = { admin: true, async render(v, arg) {
   };
   for (const b of v.querySelectorAll('[data-ntdel]')) b.onclick = async () => {
     const n = find(b.dataset.ntdel);
-    if (!confirm(`Delete “${n.title}” and its acknowledgments for good? (Take down keeps the record.)`)) return;
+    if (!confirm(`Delete “${n.title}”?\n\nIt disappears from The Pack for everyone, and its acknowledgments are deleted for good. Only do this for a notice posted by mistake.`)) return;
     try { await send('DELETE', `/api/admin/notices/${n.id}`); toast('Deleted'); reload(); } catch (err) { fail(err); }
   };
   if (arg && $(`notice-${arg}`)) $(`notice-${arg}`).scrollIntoView({ block: 'start' });

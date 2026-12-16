@@ -57,7 +57,6 @@
   .nlist .new { background: #d92d20; color: #fff; font-size: 12px; font-weight: 800; border-radius: 10px; padding: 1px 8px; }
   .nlist .done { color: #1f7a4d; font-size: 13px; font-weight: 700; white-space: nowrap; }
   .nlist li.read b { font-weight: 600; }
-  .more { all: unset; cursor: pointer; color: var(--accent); font-weight: 600; font-size: 14px; padding: 6px 4px; }
   .empty { color: var(--muted); margin: 4px 0 8px; }
   dialog { border: 0; border-radius: 14px; padding: 0; width: min(560px, calc(100vw - 24px)); background: var(--card); color: var(--ink); }
   dialog::backdrop { background: rgba(20,15,30,.55); }
@@ -100,7 +99,6 @@
       <span class="count" id="nCount" role="status"></span>
       <h2 id="nHead">Notices</h2>
       <ul class="nlist" id="nList"></ul>
-      <button class="more hidden" id="nMore" type="button"></button>
     </section>
     <div class="tiles">
       <a class="tile" data-app="cleaning" href="https://cleaning.motherpuppers.net/">
@@ -156,7 +154,7 @@ async function boot() {
 }
 
 // ---- notices (served by the HR portal app; nginx sends /api/notices/ there) ----
-let notes = [], showAll = false, openId = null;
+let notes = [], openId = null;
 const fmt = (ms) => new Date(ms).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const fmtDay = (ms) => new Date(ms).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 const escH = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -174,17 +172,12 @@ function render(r) {
   c.classList.toggle('zero', !unread);
   c.title = c.ariaLabel = unread ? `${unread} unread notice${unread === 1 ? '' : 's'}` : 'All notices read';
   if (!unread) c.textContent = '✓';
-  // Unread first; read ones only the latest 3 unless "Show all".
-  const read = notes.filter((n) => n.ack_at);
-  const shown = [...notes.filter((n) => !n.ack_at), ...(showAll ? read : read.slice(0, 3))];
-  $('nList').innerHTML = shown.map((n) => `<li class="${n.ack_at ? 'read' : ''}"><button type="button" data-id="${n.id}">
+  // Every notice, always (Darrell 2026-12-15): unread first, then the rest, newest first.
+  $('nList').innerHTML = notes.map((n) => `<li class="${n.ack_at ? 'read' : ''}"><button type="button" data-id="${n.id}">
     <span class="t"><b>${escH(n.title)}</b><small>${escH(n.from)} · ${fmtDay(n.updated_at || n.posted_at)}${n.updated_at ? ' (updated)' : ''}</small></span>
     ${n.ack_at ? `<span class="done">✓ Acknowledged</span>` : '<span class="new">New</span>'}</button></li>`).join('');
-  $('nMore').classList.toggle('hidden', read.length <= 3);
-  $('nMore').textContent = showAll ? 'Show fewer' : `Show all ${read.length} read notices`;
   for (const b of $('nList').querySelectorAll('button')) b.onclick = () => openNotice(Number(b.dataset.id));
 }
-$('nMore').onclick = () => { showAll = !showAll; loadNotices(); };
 function openNotice(id) {
   const n = notes.find((x) => x.id === id);
   if (!n) return;

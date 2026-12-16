@@ -5,6 +5,8 @@
 //  - For "everyone" = every active login that isn't an owner (owners write them), whatever
 //    sites they can use; or picked people.
 //  - Changing a notice's title or text makes a new version: everyone must acknowledge again.
+//  - Notices never go away on The Pack (Darrell 2026-12-15): no "take down", every one is always
+//    listed. Delete is only for one posted by mistake. (archived stays in the table, unused.)
 module.exports = function notices({ db, users, userName, notify, log, str, httpErr }) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS notices (
