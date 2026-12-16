@@ -153,7 +153,7 @@ const BLOCKS = {
 
   facebook: (b, s) => `<section class="block facebook">
     ${b.heading ? `<h2>${esc(b.heading)}</h2>` : ''}
-    <div class="embed fb-embed" data-consent-embed="https://www.facebook.com/plugins/page.php?href=${encodeURIComponent(s.facebook_url)}&tabs=timeline&width=500&height=650&small_header=false&adapt_container_width=true&hide_cover=false&show_facepile=false" data-title="Mother Puppers on Facebook" data-height="650">
+    <div class="embed fb-embed" data-consent-embed="https://www.facebook.com/plugins/page.php?href=${encodeURIComponent(s.facebook_url)}&tabs=timeline&width=500&height=1100&small_header=false&adapt_container_width=false&hide_cover=true&show_facepile=false" data-title="Mother Puppers on Facebook" data-height="1100" data-fb-url="${esc(s.facebook_url)}" data-fb-name="${esc(s.business_name)}">
       <p>Our latest Facebook posts show here once you allow Facebook content.</p>
       <button class="btn" type="button" data-consent-accept>Show Facebook posts</button>
       <p class="small"><a href="${esc(s.facebook_url)}" target="_blank" rel="noopener">Or open our Facebook page</a></p>

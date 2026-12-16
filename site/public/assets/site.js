@@ -133,18 +133,52 @@
   const embeds = $$('[data-consent-embed]');
   const getConsent = () => { try { return localStorage.getItem(KEY); } catch { return null; } };
   const setConsent = (v) => { try { localStorage.setItem(KEY, v); } catch {} };
+  // Facebook's page box always shows the page's cover photo cropped (it ignores hide_cover),
+  // which cuts the logo in half. So the box is drawn 500 px wide, its own header (cover, name,
+  // Follow) is cut off the top, it is scaled to fit narrow screens, and our header goes above.
+  const FB_W = 500, FB_H = 1100, FB_HEAD = 346, FB_SHOW = 640;
+  const fitFb = (box) => {
+    const clip = box.querySelector('.fb-clip');
+    if (!clip) return;
+    const scale = Math.min(1, box.clientWidth / FB_W);
+    clip.style.height = `${Math.round(FB_SHOW * scale)}px`;
+    clip.firstChild.style.transform = `scale(${scale}) translateY(-${FB_HEAD}px)`;
+  };
   const loadEmbeds = () => embeds.forEach((box) => {
     if (box.classList.contains('loaded')) return;
     const f = document.createElement('iframe');
-    let src = box.dataset.consentEmbed;
-    if (box.classList.contains('fb-embed')) src = src.replace(/width=\d+/, `width=${Math.min(500, Math.max(280, Math.floor(box.parentElement.clientWidth)))}`);
-    f.src = src;
+    f.src = box.dataset.consentEmbed;
     f.title = box.dataset.title || '';
     f.height = box.dataset.height || '450';
     f.loading = 'lazy';
     f.referrerPolicy = 'no-referrer-when-downgrade';
     f.setAttribute('allow', 'encrypted-media');
     box.innerHTML = '';
+    if (box.classList.contains('fb-embed')) {
+      const url = box.dataset.fbUrl;
+      const head = document.createElement('div');
+      head.className = 'fb-head';
+      head.innerHTML = `<img src="/wp-content/uploads/2026/03/Mother-Puppers-M-192x192.png" alt="" width="48" height="48"><div><b></b><span>on Facebook</span></div><a class="fb-follow" target="_blank" rel="noopener">Follow</a>`;
+      head.querySelector('b').textContent = box.dataset.fbName || 'Mother Puppers';
+      head.querySelector('a').href = url;
+      const clip = document.createElement('div');
+      clip.className = 'fb-clip';
+      const inner = document.createElement('div');
+      inner.className = 'fb-inner';
+      f.width = String(FB_W);
+      f.height = String(FB_H);
+      inner.appendChild(f);
+      clip.appendChild(inner);
+      const more = document.createElement('a');
+      more.className = 'fb-more';
+      more.href = url; more.target = '_blank'; more.rel = 'noopener';
+      more.textContent = 'See more posts on Facebook';
+      box.append(head, clip, more);
+      box.classList.add('loaded');
+      fitFb(box);
+      addEventListener('resize', () => fitFb(box));
+      return;
+    }
     box.appendChild(f);
     box.classList.add('loaded');
   });
