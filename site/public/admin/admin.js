@@ -410,7 +410,7 @@
         F('facebook_rating', 'Facebook rating')),
       h('div', { class: 'box' }, h('h2', { text: 'Name & logo' }),
         h('div', { class: 'row' }, F('business_name', 'Business name'), F('legal_name', 'Legal name (footer ©)')),
-        F('tagline', 'Tagline'), F('paws', 'P.A.W.S list in the footer', { hint: '(one per line)' }),
+        F('tagline', 'Tagline'), F('copyright_year', 'Footer © year', { hint: '(the current year is used once it is later than this)' }), F('paws', 'P.A.W.S list in the footer', { hint: '(one per line)' }),
         imgField('Logo', s.logo, (p) => { s.logo = p; })));
   }
 

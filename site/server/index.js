@@ -320,7 +320,7 @@ const SETTING_KEYS = {
   business_name: STR(80), legal_name: STR(120), tagline: STR(120), street: STR(120), city: STR(80), state: STR(20), zip: STR(20),
   phone_display: STR(40), phone_short: STR(30), phone_tel: STR(20), email: STR(120), maps_url: STR(300), booking_url: STR(300),
   facebook_url: STR(300), instagram_url: STR(300), google_reviews_url: STR(500), google_rating: STR(5), google_review_count: STR(8), facebook_rating: STR(5),
-  logo: IMG, hours_business: ['plain'], hours_dropoff: ['plain'], holidays: ['plain'], holidays_note: STR(300), paws: ['plain'],
+  logo: IMG, copyright_year: STR(4), hours_business: ['plain'], hours_dropoff: ['plain'], holidays: ['plain'], holidays_note: STR(300), paws: ['plain'],
 };
 A.put('/settings', (req, res) => {
   const b = req.body || {};

@@ -336,7 +336,7 @@ ${body}
   <div class="foot-col"><h2>Support</h2><ul><li><a href="/about/">About us</a></li><li><a href="${esc(s.booking_url)}" target="_blank" rel="noopener">Book Reservation</a></li><li><a href="/contacts/">Contact Us</a></li><li><a href="/faq/">FAQs</a></li><li><a href="/privacy-policy/">Privacy Policy</a></li></ul></div>
   <div class="foot-col"><h2>Get In Touch</h2><ul><li>${esc(s.street)}</li><li>${esc(s.city)}, ${esc(s.state)} ${esc(s.zip)}</li><li><a href="${telHref(s)}">${esc(s.phone_display)}</a></li><li><a href="mailto:${esc(s.email)}">${esc(s.email)}</a></li></ul></div>
 </div>
-<p class="copyright">© ${new Date().getFullYear()} ${esc(s.legal_name)}, All Rights Reserved · <button type="button" class="linklike" data-consent-open>Cookie settings</button></p>
+<p class="copyright">© ${Math.max(Number(s.copyright_year) || 0, new Date().getFullYear())} ${esc(s.legal_name)}, All Rights Reserved · <button type="button" class="linklike" data-consent-open>Cookie settings</button></p>
 </footer>
 <div class="consent" hidden role="dialog" aria-labelledby="consent-title">
   <h2 id="consent-title">Your Privacy Matters</h2>
