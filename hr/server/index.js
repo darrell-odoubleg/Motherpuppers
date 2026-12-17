@@ -1056,6 +1056,33 @@ app.post('/api/admin/timeoff/:id/decide', requireAdmin, h(async (req, res) => {
   const b = req.body || {};
   res.json({ ok: true, ...(await timeoff.decide(Number(req.params.id), req.user, b.status, b.note)) });
 }));
+// Paper requests (2026-12-17): an owner enters one for an employee, optionally with a scan/photo.
+app.post('/api/admin/timeoff', requireAdmin, takeFile, h(async (req, res) => {
+  const b = req.body || {};
+  const uid = Number(b.user_id);
+  const who = allLogins().find((u) => u.id === uid && u.active);
+  if (!who) throw httpErr(400, 'Pick the employee');
+  const paper = req.file ? saveUpload(req.file) : null;
+  try { res.json({ ok: true, ...(await timeoff.createPaper(req.user, uid, b, paper)) }); } catch (err) { if (paper) removeStored(paper.file); throw err; }
+}));
+app.post('/api/admin/timeoff/:id/paper', requireAdmin, takeFile, h((req, res) => {
+  const paper = saveUpload(req.file);
+  let old;
+  try { old = timeoff.setPaper(Number(req.params.id), req.user, paper); } catch (err) { removeStored(paper.file); throw err; }
+  if (old) removeStored(old);
+  res.json({ ok: true });
+}));
+app.delete('/api/admin/timeoff/:id/paper', requireAdmin, h((req, res) => {
+  const old = timeoff.setPaper(Number(req.params.id), req.user, null);
+  if (old) removeStored(old);
+  res.json({ ok: true });
+}));
+app.get('/api/admin/timeoff/:id/paper', requireAdmin, (req, res) => {
+  const r = timeoff.raw(Number(req.params.id));
+  if (!r || !r.paper_file) return res.status(404).json({ error: 'No paper copy' });
+  log(req.user.id, 'timeoff', `Opened the paper copy of ${userName(r.user_id)}’s time off: ${timeoff.when(r)}`);
+  sendStored(res, { file: r.paper_file, orig_name: r.paper_name || 'time-off-request' }, req.query.download === '1');
+});
 app.post('/api/admin/timeoff/:id/email', requireAdmin, h(async (req, res) => {   // resend the decision
   const r = timeoff.get(Number(req.params.id));
   if (!r || !['approved', 'denied'].includes(r.status)) throw httpErr(400, 'Nothing to send');

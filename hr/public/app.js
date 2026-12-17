@@ -771,7 +771,7 @@ async function staffDetail(v, id) {
           ${fileList(r.files, { admin: true, canDelete: () => true })}</div>
       </div>
     </div>
-    <div class="card"><h2>Time off</h2>${toList(r.timeoff.map((x) => ({ ...x, email: !!r.user.email })), { admin: true }, 'No time-off requests.')}</div>
+    <div class="card"><div class="row"><h2>Time off</h2><span class="spacer"></span><button class="btn small" id="toPaperOne">+ Enter a paper request</button></div>${toList(r.timeoff.map((x) => ({ ...x, email: !!r.user.email })), { admin: true }, 'No time-off requests.')}</div>
     ${exitCard(r, id)}
     <div class="card"><h2>Signed documents</h2>
       ${r.signed.length ? `<ul class="list">${r.signed.map((a) => `<li class="doc"><span class="ic">✍️</span><div class="grow"><b>${esc(a.title)}</b>${a.archived ? ' <span class="pill">Archived</span>' : ''}
@@ -813,6 +813,7 @@ async function staffDetail(v, id) {
   if ($('remindOne')) $('remindOne').onclick = () => sendReminder({ user_ids: [id] });
   $('aUp').onclick = () => uploadDialog(`/api/admin/staff/${id}/files`, { admin: true });
   wireExitCard(v, r, id);
+  $('toPaperOne').onclick = () => paperDialog(id).catch(fail);
   wireTimeoff(v, r.timeoff.map((x) => ({ ...x, email: !!r.user.email })));
   wireCountersign(v, (b) => { const a = r.signed.find((x) => x.doc_id === Number(b.dataset.csign)); return { docId: a.doc_id, userId: id, title: a.title, name: r.user.name, initialPages: a.initial_pages, statement: a.sign_statement }; });
   wireDeletes(v);
@@ -830,7 +831,9 @@ function toItem(r, { admin = false, who = false } = {}) {
   const canCancel = ['pending', 'approved'].includes(r.status) && (admin || (r.user_id === me.id && !past));
   return `<li class="doc${past ? ' past' : ''}"><span class="ic">🌴</span><div class="grow">
     <div>${who ? `<a href="#staff/${r.user_id}"><b>${esc(r.name)}</b></a> · ` : ''}<b>${esc(toWhen(r))}</b> <span class="meta">(${toDays(r)})</span></div>
-    <div class="meta"><span class="pill ${r.status}">${TO_STATUS[r.status]}</span> asked ${fmtTs(r.created_at)}${r.decided_at && r.status !== 'pending' ? ` · ${r.status === 'denied' ? 'answered' : 'approved'} by ${esc(r.decided_by_name || '')} ${fmtTs(r.decided_at)}` : ''}${r.status === 'cancelled' && r.cancelled_by_name ? ` · cancelled by ${esc(r.cancelled_by_name)}` : ''}</div>
+    <div class="meta"><span class="pill ${r.status}">${TO_STATUS[r.status]}</span> ${r.entered_by ? 'entered' : 'asked'} ${fmtTs(r.created_at)}${r.decided_at && r.status !== 'pending' ? ` · ${r.status === 'denied' ? 'answered' : 'approved'} by ${esc(r.decided_by_name || '')} ${fmtTs(r.decided_at)}` : ''}${r.status === 'cancelled' && r.cancelled_by_name ? ` · cancelled by ${esc(r.cancelled_by_name)}` : ''}</div>
+    ${r.entered_by ? `<div class="meta">📝 From a paper request, entered by ${esc(r.entered_by_name || '')}</div>` : ''}
+    ${admin && r.paper_file ? `<div class="meta"><a href="/api/admin/timeoff/${r.id}/paper" target="_blank" rel="noopener">📎 Copy of the paper</a> <span class="meta">(${esc(r.paper_name || '')}${r.paper_size ? `, ${kb(r.paper_size)}` : ''})</span></div>` : ''}
     ${r.reason ? `<div class="to-note">“${esc(r.reason)}”</div>` : ''}
     ${r.decision_note ? `<div class="to-note"><b>${esc(r.decided_by_name || 'Mother Puppers')}:</b> ${esc(r.decision_note)}</div>` : ''}
     ${admin && r.staff_email_error && ['approved', 'denied'].includes(r.status) ? `<div class="unsigned">Email to them failed: ${esc(r.staff_email_error)}</div>` : ''}
@@ -838,6 +841,7 @@ function toItem(r, { admin = false, who = false } = {}) {
     ${admin && r.status !== 'approved' && r.status !== 'cancelled' ? `<button class="btn sm ok" data-todecide="${r.id}:approved">Approve</button>` : ''}
     ${admin && r.status === 'pending' ? `<button class="btn sm danger" data-todecide="${r.id}:denied">Deny</button>` : ''}
     ${admin && ['approved', 'denied'].includes(r.status) && r.staff_email_error ? `<button class="btn sm" data-toemail="${r.id}">✉ Resend</button>` : ''}
+    ${admin ? (r.paper_file ? `<button class="btn sm" data-topaper="${r.id}" title="Replace the copy of the paper">📎 Replace</button><button class="btn sm danger" data-topaperdel="${r.id}" title="Remove the copy of the paper">Remove copy</button>` : `<button class="btn sm" data-topaper="${r.id}" title="Upload a scan or photo of the paper request">📎 Add copy</button>`) : ''}
     ${canCancel ? `<button class="btn sm" data-tocancel="${r.id}">Cancel</button>` : ''}</div></li>`;
 }
 function wireTimeoff(root, rows) {
@@ -865,9 +869,91 @@ function wireTimeoff(root, rows) {
     if (!confirm(`Cancel ${r.user_id === me.id ? 'your' : `${r.name}’s`} time off for ${toWhen(r)}?${r.status === 'approved' ? ' It comes off the work schedule.' : ''}`)) return;
     try { await send('POST', `/api/timeoff/${r.id}/cancel`); toast('Cancelled'); reload(); } catch (err) { fail(err); }
   };
+  for (const b of root.querySelectorAll('[data-topaper]')) b.onclick = () => {
+    const inp = document.createElement('input');
+    inp.type = 'file'; inp.accept = PAPER_ACCEPT;
+    inp.onchange = async () => {
+      if (!inp.files[0]) return;
+      const fd = new FormData(); fd.append('file', inp.files[0]);
+      try { await send('POST', `/api/admin/timeoff/${b.dataset.topaper}/paper`, fd); toast('Copy saved'); reload(); } catch (err) { fail(err); }
+    };
+    inp.click();
+  };
+  for (const b of root.querySelectorAll('[data-topaperdel]')) b.onclick = async () => {
+    if (!confirm('Remove the copy of the paper request? The time off itself stays.')) return;
+    try { await send('DELETE', `/api/admin/timeoff/${b.dataset.topaperdel}/paper`); toast('Copy removed'); reload(); } catch (err) { fail(err); }
+  };
   for (const b of root.querySelectorAll('[data-toemail]')) b.onclick = async () => {
     try { const res = await send('POST', `/api/admin/timeoff/${b.dataset.toemail}/email`); toast(res.emailed ? 'Emailed' : res.no_email ? 'They have no email on file' : `Email failed: ${res.error}`); reload(); } catch (err) { fail(err); }
   };
+}
+// Paper requests (2026-12-17): an owner types in a request handed in on paper, for any active
+// login, decided on the spot (or left waiting), with an optional scan/photo of the paper.
+const PAPER_ACCEPT = '.pdf,.jpg,.jpeg,.png,.webp,.heic,.gif,.doc,.docx,image/*';
+async function paperDialog(presetId) {
+  const staff = (await api('/api/admin/staff')).filter((s) => s.active);
+  const t = me.today;
+  const f = dialog({
+    title: 'Enter a paper time-off request',
+    html: `<div class="f">
+      <label for="ppWho">Employee</label>
+      <select name="user_id" id="ppWho" required><option value="">Pick…</option>${staff.map((s) => `<option value="${s.id}" ${s.id === presetId ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select>
+      <div class="two">
+        <div><label for="ppStart">First day off</label><input type="date" id="ppStart" name="start_date" required min="${addDays(t, -366)}"></div>
+        <div><label for="ppEnd">Last day off</label><input type="date" id="ppEnd" name="end_date" required min="${addDays(t, -366)}"></div>
+      </div>
+      <label class="check" id="ppPartRow"><input type="checkbox" name="part_day"> Only part of the day</label>
+      <div class="two hidden" id="ppTimes">
+        <div><label for="ppFrom">From</label><input type="time" id="ppFrom" name="start_time" step="1800"></div>
+        <div><label for="ppTo">Until</label><input type="time" id="ppTo" name="end_time" step="1800"></div>
+      </div>
+      <label for="ppReason">Their note <span class="meta">(optional, as written on the paper)</span></label>
+      <textarea id="ppReason" name="reason" class="short" maxlength="1000"></textarea>
+      <label for="ppStatus">Answer</label>
+      <select name="status" id="ppStatus"><option value="approved">Approved</option><option value="pending">Not answered yet (waiting)</option><option value="denied">Not approved</option></select>
+      <div id="ppDecided">
+        <label for="ppNote">Note to them <span class="meta">(optional)</span></label>
+        <textarea id="ppNote" name="note" class="short" maxlength="1000"></textarea>
+        <label class="check"><input type="checkbox" name="email"> Email them the answer <span class="meta" id="ppNoMail"></span></label>
+      </div>
+      <label for="ppFile">Copy of the paper <span class="meta">(optional: a scan or phone photo)</span></label>
+      <input type="file" id="ppFile" name="file" accept="${PAPER_ACCEPT}">
+      <p class="help">Approved time off goes on the work schedule right away. Tammie isn’t emailed about requests entered here.</p>
+      </div>`,
+    ok: 'Save',
+    async onOk(form) {
+      const fd = new FormData();
+      for (const k of ['user_id', 'start_date', 'end_date', 'start_time', 'end_time', 'reason', 'status', 'note']) fd.append(k, val(form, k));
+      fd.append('part_day', form.elements.part_day.checked ? '1' : '0');
+      fd.append('email', form.elements.email.checked && val(form, 'status') !== 'pending' ? '1' : '0');
+      if (form.elements.file.files[0]) fd.append('file', form.elements.file.files[0]);
+      const res = await send('POST', '/api/admin/timeoff', fd);
+      const nm = res.request.name;
+      toast(`Saved ${nm}’s time off${res.emailed ? ` · emailed ${nm}` : res.no_email ? ` · ${nm} has no email` : res.error ? ` · email failed: ${res.error}` : ''}`, res.error || res.no_email ? 7000 : 2800);
+      reload();
+    },
+  });
+  const el = f.elements;
+  const sync = () => {
+    const one = el.start_date.value && (!el.end_date.value || el.end_date.value === el.start_date.value);
+    $('ppPartRow').classList.toggle('hidden', !one);
+    if (!one) el.part_day.checked = false;
+    $('ppTimes').classList.toggle('hidden', !el.part_day.checked);
+    el.start_time.required = el.end_time.required = el.part_day.checked;
+    $('ppDecided').classList.toggle('hidden', el.status.value === 'pending');
+    const s = staff.find((x) => x.id === Number(el.user_id.value));
+    const noMail = s && !s.email;
+    el.email.disabled = !!noMail;
+    if (noMail) el.email.checked = false;
+    $('ppNoMail').textContent = noMail ? `(${s.name} has no email on file)` : '';
+  };
+  el.start_date.onchange = () => {
+    const s = el.start_date.value;
+    if (s && (!el.end_date.value || el.end_date.value < s)) el.end_date.value = s;
+    el.end_date.min = s || addDays(t, -366);
+    sync();
+  };
+  el.end_date.onchange = sync; el.part_day.onchange = sync; el.status.onchange = sync; el.user_id.onchange = sync; sync();
 }
 const toList = (rows, opts, empty) => (rows.length ? `<ul class="list">${rows.map((r) => toItem(r, opts)).join('')}</ul>` : `<p class="empty">${empty}</p>`);
 
@@ -876,7 +962,7 @@ VIEWS.timeoff = { async render(v) {
   const a = me.is_admin ? await api('/api/admin/timeoff') : null;
   const t = me.today;
   v.innerHTML = `
-    ${a ? `<div class="card"><h2>Waiting for an answer</h2>
+    ${a ? `<div class="card"><div class="row"><h2>Waiting for an answer</h2><span class="spacer"></span><button class="btn small" id="toPaper">+ Enter a paper request</button></div>
       ${toList(a.pending, { admin: true, who: true }, 'No requests waiting.')}
       ${a.email_ready ? '' : '<p class="help">Staff email isn’t set up, so people won’t get an email with your answer.</p>'}</div>` : ''}
     <div class="grid" style="margin-top:16px">
@@ -925,6 +1011,7 @@ VIEWS.timeoff = { async render(v) {
       reload();
     } catch (err) { if (err.message !== 'Not signed in') $('toErr').textContent = err.message; } finally { btn.disabled = false; }
   };
+  if ($('toPaper')) $('toPaper').onclick = () => paperDialog().catch(fail);
   wireTimeoff(v, [...r.mine, ...(a ? [...a.pending, ...a.decided] : [])]);
 } };
 

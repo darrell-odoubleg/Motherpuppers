@@ -28,9 +28,19 @@ module.exports = function timeoff({ db, tz, userName, emailOf, notify, log, str,
     );
     CREATE INDEX IF NOT EXISTS timeoff_dates ON timeoff (status, start_date, end_date);
   `);
+  // Paper requests (2026-12-17, Darrell): an owner types in a request an employee handed in on
+  // paper (entered_by), and can keep a scan/photo of the paper (paper_*; owners only).
+  const cols = new Set(db.prepare("SELECT name FROM pragma_table_info('timeoff')").all().map((c) => c.name));
+  for (const [c, t] of [['entered_by', 'INTEGER'], ['paper_file', 'TEXT'], ['paper_name', 'TEXT'], ['paper_size', 'INTEGER'],
+    ['paper_sha', 'TEXT'], ['paper_by', 'INTEGER'], ['paper_at', 'INTEGER']]) {
+    if (!cols.has(c)) db.exec(`ALTER TABLE timeoff ADD COLUMN ${c} ${t}`);
+  }
 
   const get = (id) => db.prepare('SELECT * FROM timeoff WHERE id = ?').get(id);
-  const named = (r) => r && ({ ...r, name: userName(r.user_id), decided_by_name: r.decided_by ? userName(r.decided_by) : null, cancelled_by_name: r.cancelled_by ? userName(r.cancelled_by) : null });
+  const named = (r) => r && ({ ...r, name: userName(r.user_id), decided_by_name: r.decided_by ? userName(r.decided_by) : null, cancelled_by_name: r.cancelled_by ? userName(r.cancelled_by) : null,
+    entered_by_name: r.entered_by ? userName(r.entered_by) : null });
+  // What staff get back: whether a paper copy exists, never the stored file name.
+  const forStaff = (r) => { const { paper_file, paper_name, paper_size, paper_sha, paper_by, paper_at, ...rest } = r; return { ...rest, paper: !!paper_file }; };
 
   const fmtDay = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
   const fmtTime = (t) => { const [h, m] = t.split(':').map(Number); return `${h % 12 || 12}${m ? ':' + String(m).padStart(2, '0') : ''} ${h < 12 ? 'AM' : 'PM'}`; };
@@ -39,29 +49,66 @@ module.exports = function timeoff({ db, tz, userName, emailOf, notify, log, str,
     + (r.start_time ? `, ${fmtTime(r.start_time)} – ${fmtTime(r.end_time)}` : '');
   const days = (r) => Math.round((Date.parse(`${r.end_date}T00:00:00Z`) - Date.parse(`${r.start_date}T00:00:00Z`)) / 864e5) + 1;
 
-  function create(uid, b) {
+  // Checks the dates/times of a request. Owners entering a paper request may go further back.
+  function parse(uid, b, { admin = false } = {}) {
     const start = optDate(b.start_date), end = optDate(b.end_date) || start;
     if (!start) throw httpErr(400, 'Pick the first day off');
     if (end < start) throw httpErr(400, 'The last day is before the first day');
-    if (end > addDays(start, 60)) throw httpErr(400, 'That is more than 60 days. Please talk to Tammie.');
-    if (start < addDays(today(), -30)) throw httpErr(400, 'That date is too far in the past');
+    if (end > addDays(start, admin ? 366 : 60)) throw httpErr(400, admin ? 'That is more than a year.' : 'That is more than 60 days. Please talk to Tammie.');
+    if (start < addDays(today(), admin ? -366 : -30)) throw httpErr(400, 'That date is too far in the past');
     let st = null, et = null;
-    if (b.part_day) {
+    const part = b.part_day === true || b.part_day === '1' || b.part_day === 'true';
+    if (part) {
       if (start !== end) throw httpErr(400, 'Part of a day only works for one day');
       st = str(b.start_time, 5); et = str(b.end_time, 5);
-      if (!TIME_RE.test(st) || !TIME_RE.test(et)) throw httpErr(400, 'Pick the times you need off');
+      if (!TIME_RE.test(st) || !TIME_RE.test(et)) throw httpErr(400, 'Pick the times needed off');
       if (et <= st) throw httpErr(400, 'The end time is before the start time');
     }
-    const kind = KIND;
-    const reason = str(b.reason, 1000) || null;
     const clash = db.prepare("SELECT id FROM timeoff WHERE user_id = ? AND status IN ('pending','approved') AND start_date <= ? AND end_date >= ?").get(uid, end, start);
-    if (clash) throw httpErr(400, 'You already asked for time off on some of those days. Cancel that request first if you need to change it.');
+    if (clash) throw httpErr(400, admin
+      ? `${userName(uid)} already has time off asked for or approved on some of those days. Cancel that one first if this replaces it.`
+      : 'You already asked for time off on some of those days. Cancel that request first if you need to change it.');
+    return { start, end, st, et, reason: str(b.reason, 1000) || null };
+  }
+
+  function create(uid, b) {
+    const { start, end, st, et, reason } = parse(uid, b);
     const id = db.prepare('INSERT INTO timeoff (user_id, start_date, end_date, start_time, end_time, kind, reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(uid, start, end, st, et, kind, reason, Date.now()).lastInsertRowid;
+      .run(uid, start, end, st, et, KIND, reason, Date.now()).lastInsertRowid;
     const r = get(id);
     log(uid, 'timeoff', `Asked for time off: ${when(r)}`);
     tellAdmin(id, 'new');
     return r;
+  }
+
+  // An owner types in a request handed in on paper. b.status: approved (default) / pending / denied.
+  // paper = saved upload { file, orig_name, size, sha256 } or null. No email to the owners (one of
+  // them is entering it); the employee gets the decision email only when b.email is on.
+  async function createPaper(admin, uid, b, paper) {
+    const status = ['approved', 'pending', 'denied'].includes(b.status) ? b.status : 'approved';
+    const { start, end, st, et, reason } = parse(uid, b, { admin: true });
+    const now = Date.now();
+    const note = status === 'pending' ? null : str(b.note, 1000) || null;
+    const id = db.prepare(`INSERT INTO timeoff (user_id, start_date, end_date, start_time, end_time, kind, reason, status, decided_by, decided_at, decision_note,
+        created_at, entered_by, paper_file, paper_name, paper_size, paper_sha, paper_by, paper_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(uid, start, end, st, et, KIND, reason, status, status === 'pending' ? null : admin.id, status === 'pending' ? null : now, note,
+        now, admin.id, paper ? paper.file : null, paper ? paper.orig_name : null, paper ? paper.size : null, paper ? paper.sha256 : null,
+        paper ? admin.id : null, paper ? now : null).lastInsertRowid;
+    const r = get(id);
+    log(admin.id, 'timeoff', `Entered a paper time-off request for ${userName(uid)}: ${when(r)} (${status === 'pending' ? 'waiting' : status})${paper ? ', with a copy of the paper' : ''}`);
+    const mail = status !== 'pending' && (b.email === true || b.email === '1' || b.email === 'true');
+    return { request: named(r), ...(mail ? await tellStaff(id, admin.id) : {}) };
+  }
+
+  // Add/replace or remove the copy of the paper. Returns the old stored file name (to delete).
+  function setPaper(id, admin, paper) {
+    const r = get(id);
+    if (!r) throw httpErr(404, 'Not found');
+    db.prepare('UPDATE timeoff SET paper_file = ?, paper_name = ?, paper_size = ?, paper_sha = ?, paper_by = ?, paper_at = ? WHERE id = ?')
+      .run(paper ? paper.file : null, paper ? paper.orig_name : null, paper ? paper.size : null, paper ? paper.sha256 : null,
+        paper ? admin.id : null, paper ? Date.now() : null, id);
+    log(admin.id, 'timeoff', `${paper ? (r.paper_file ? 'Replaced' : 'Added') : 'Removed'} the paper copy of ${userName(r.user_id)}’s time off: ${when(r)}`);
+    return r.paper_file;
   }
 
   function cancel(id, user) {
@@ -146,14 +193,15 @@ ${lines.map((l) => `<p style="margin:0 0 8px">${l}</p>`).join('\n')}
   return {
     when,
     get: (id) => named(get(id)),
-    mine: (uid) => db.prepare('SELECT * FROM timeoff WHERE user_id = ? ORDER BY start_date DESC, id DESC LIMIT 200').all(uid).map(named),
+    raw: get,
+    mine: (uid) => db.prepare('SELECT * FROM timeoff WHERE user_id = ? ORDER BY start_date DESC, id DESC LIMIT 200').all(uid).map(named).map(forStaff),
     forUser: (uid) => db.prepare('SELECT * FROM timeoff WHERE user_id = ? ORDER BY start_date DESC, id DESC LIMIT 50').all(uid).map(named),
     pending: () => db.prepare("SELECT * FROM timeoff WHERE status = 'pending' ORDER BY start_date, id").all().map(named),
     all: (from) => db.prepare("SELECT * FROM timeoff WHERE status <> 'pending' AND end_date >= ? ORDER BY start_date DESC, id DESC LIMIT 300").all(from).map(named),
     // Home: my upcoming (pending + approved), and decisions in the last 14 days.
-    upcoming: (uid, t) => db.prepare("SELECT * FROM timeoff WHERE user_id = ? AND status IN ('pending','approved') AND end_date >= ? ORDER BY start_date").all(uid, t).map(named),
-    recentDecisions: (uid, since) => db.prepare("SELECT * FROM timeoff WHERE user_id = ? AND status IN ('approved','denied') AND decided_at >= ? ORDER BY decided_at DESC").all(uid, since).map(named),
+    upcoming: (uid, t) => db.prepare("SELECT * FROM timeoff WHERE user_id = ? AND status IN ('pending','approved') AND end_date >= ? ORDER BY start_date").all(uid, t).map(named).map(forStaff),
+    recentDecisions: (uid, since) => db.prepare("SELECT * FROM timeoff WHERE user_id = ? AND status IN ('approved','denied') AND decided_at >= ? ORDER BY decided_at DESC").all(uid, since).map(named).map(forStaff),
     offSoon: (t, to) => db.prepare("SELECT * FROM timeoff WHERE status = 'approved' AND end_date >= ? AND start_date <= ? ORDER BY start_date").all(t, to).map(named),
-    create, cancel, decide, tellStaff,
+    create, createPaper, setPaper, cancel, decide, tellStaff,
   };
 };
