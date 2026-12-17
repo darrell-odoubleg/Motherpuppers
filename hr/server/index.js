@@ -1314,6 +1314,9 @@ app.put('/api/admin/i9/needed/:id', requireAdmin, h((req, res) => {
   res.json({ ok: true });
 }));
 
+// Owners' Claude assistant (2026-12-17): see server/assistant.js.
+require('./assistant')({ app, db, requireAdmin, h, httpErr, str, userName, log, today, tz: TZ, fileDir: FILE_DIR, signer, port: PORT });
+
 // ---- errors + static -----------------------------------------------------------------------------
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
 app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars

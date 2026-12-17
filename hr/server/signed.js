@@ -258,5 +258,5 @@ module.exports = function signedCopies({ fileDir, logoPath, tz }) {
     return Buffer.from(await out.save());
   }
 
-  return { build, pageCount, pageImage };
+  return { build, pageCount, pageImage, asPdf };
 };
