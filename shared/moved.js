@@ -4,12 +4,21 @@
 // framed or showing a message (e.g. no access), counts down and goes to The Pack's home page.
 // Never back to the page they came from (Darrell 2026-12-17): they must tap a tile on The Pack,
 // so they always see the notices there.
+// From Thu Dec 24, 2026 12:00 AM Mountain (Darrell 2026-12-17: "in one week take off the redirect
+// and just tell them page not found") signed-out visitors only get "Page not found": no notice,
+// no link, no redirect.
 (function () {
+  const NOT_FOUND_FROM = Date.parse('2026-12-24T00:00:00-07:00');
   const PACK = 'https://thepack.motherpuppers.net/';
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   let timer = null;
   window.mpMoved = function (box, { site, tile, msg } = {}) {
     clearTimeout(timer);
+    if (Date.now() >= NOT_FOUND_FROM && !msg) {
+      document.title = 'Page not found';
+      box.innerHTML = '<div class="login" style="text-align:center"><h2 style="margin:0 0 6px;font-size:22px">Page not found</h2><p style="margin:0">404</p></div>';
+      return;
+    }
     const url = PACK;
     box.innerHTML = `<div class="login" style="text-align:left">
       <h1><picture><source srcset="/logo-dark.png" media="(prefers-color-scheme: dark)"><img class="login-logo" src="/logo.png" alt="Mother Puppers" width="640" height="334"></picture></h1>
