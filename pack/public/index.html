@@ -134,6 +134,14 @@
 // The same shared sign-in as the other Mother Puppers sites (nginx sends /api/ here to the cleaning
 // app, which owns the logins). Hiding a tile is only a convenience: each site checks access itself.
 const $ = (id) => document.getElementById(id);
+// ?next= (2026-12-17): the cleaning / schedule / HR sites send signed-out people here with the page
+// they wanted; after signing in they go straight back to it. Only Mother Puppers https pages.
+const NEXT = (() => {
+  try {
+    const n = new URL(new URLSearchParams(location.search).get('next') || '');
+    return n.protocol === 'https:' && /(^|\.)motherpuppers\.net$/.test(n.hostname) && n.hostname !== location.hostname ? n.href : null;
+  } catch { return null; }
+})();
 function showLogin(msg) {
   $('home').classList.add('hidden');
   if (!$('login').classList.contains('hidden')) return;
@@ -146,6 +154,7 @@ async function boot() {
   const res = await fetch('/api/app/session', { cache: 'no-store' }).catch(() => null);
   if (!res || !res.ok) return showLogin(res && res.status === 401 ? '' : 'Can’t reach the server. Try again in a moment.');
   const me = await res.json();
+  if (NEXT) { location.replace(NEXT); return; }
   let n = 0;
   for (const t of document.querySelectorAll('.tile')) {
     const ok = me.apps.includes(t.dataset.app) && (!t.dataset.admin || !!me.is_admin);   // Schedule: owners only

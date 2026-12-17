@@ -283,7 +283,8 @@ function sendStored(res, row, download) {
 const removeStored = (file) => { try { fs.unlinkSync(path.join(FILE_DIR, file)); } catch {} };
 
 // ---- sign-in ---------------------------------------------------------------------
-app.post('/api/login', mpauth.loginRoute(users, 'hr'));
+// 2026-12-17 (Darrell): no sign-in here any more; staff sign in at The Pack (shared mp_auth cookie).
+app.post('/api/login', (req, res) => res.status(410).json({ error: 'Please sign in at thepack.motherpuppers.net' }));
 app.post('/api/logout', mpauth.logoutRoute(users, AUTH));
 app.all('/api/auth/ping', mpauth.pingRoute(users, AUTH));
 

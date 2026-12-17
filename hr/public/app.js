@@ -71,18 +71,19 @@ function dialog({ title, html, ok = 'Save', okClass = 'primary', onOk, cancel = 
 const val = (f, name) => (f.elements[name] ? f.elements[name].value : '');
 
 // ---- sign-in ----
+// Staff sign in only at The Pack (2026-12-17, Darrell): shared/moved.js shows the "moved" notice
+// and sends them there, back here (same link) after signing in.
 function showLogin(msg) {
   me = null;
   // Inside the staff app: back to its one sign-in screen.
   if (window.top !== window) window.parent.postMessage('mp-signed-out', 'https://app.motherpuppers.net');
   if ($('dlg').open) $('dlg').close();
-  if (msg) $('loginErr').textContent = msg;
-  if (!$('login').classList.contains('hidden')) return;
+  const showing = !$('login').classList.contains('hidden');
+  if (showing && !msg) return;
   $('app').classList.add('hidden');
   $('login').classList.remove('hidden');
-  $('loginErr').textContent = msg || '';
-  $('loginForm').reset();
   $('view').innerHTML = '';
+  mpMoved($('movedBox'), { site: 'HR portal', tile: 'HR', msg });
 }
 
 const WEBSITE_EDITOR = 'https://new.motherpuppers.net/admin/';
@@ -102,17 +103,6 @@ async function start() {
   route();
 }
 
-$('loginForm').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  $('loginErr').textContent = '';
-  try {
-    await send('POST', '/api/login', { username: $('u').value, password: $('p').value });
-    $('loginForm').reset();
-    await start();
-  } catch (err) {
-    $('loginErr').textContent = err.message === 'Not signed in' ? 'Wrong username or password' : err.message;
-  }
-});
 $('logout').addEventListener('click', async () => {
   try { await send('POST', '/api/logout'); } catch {}
   showLogin('');

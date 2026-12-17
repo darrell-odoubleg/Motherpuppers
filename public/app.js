@@ -31,24 +31,16 @@ async function api(path, opts = {}) {
 }
 
 // Signed out (or never signed in): staff now sign in only at The Pack (2026-12-17, Darrell).
-// Show the "moved" notice and send them there after a short countdown. Inside the staff app
-// (app.motherpuppers.net) the app shows its own sign-in instead.
-const PACK = 'https://thepack.motherpuppers.net/';
+// shared/moved.js shows the "moved" notice and sends them there (back here after signing in).
+// Inside the staff app (app.motherpuppers.net) the app shows its own sign-in instead.
 function showLogin(msg) {
   state = null; // stops the background refresh
-  if (!$('login').classList.contains('hidden')) { if (msg) $('loginErr').textContent = msg; return; }
+  const showing = !$('login').classList.contains('hidden');
+  if (showing && !msg) return;   // background refreshes: don't restart the countdown
   $('app').classList.add('hidden');
   $('login').classList.remove('hidden');
-  $('loginErr').textContent = msg || '';
-  if (window.top !== window) { window.parent.postMessage('mp-signed-out', 'https://app.motherpuppers.net'); return; }
-  if (msg) return;   // signed in but no Cleaning access: leave the message up, no auto-redirect
-  let n = 10;
-  const tick = () => {
-    if (n <= 0) { location.replace(PACK); return; }
-    $('goCount').textContent = `Taking you there in ${n} second${n === 1 ? '' : 's'}…`;
-    n -= 1; showLogin.t = setTimeout(tick, 1000);
-  };
-  clearTimeout(showLogin.t); tick();
+  mpMoved($('movedBox'), { site: 'cleaning list', tile: 'Cleaning', msg });
+  if (window.top !== window) window.parent.postMessage('mp-signed-out', 'https://app.motherpuppers.net');
 }
 
 $('logout').addEventListener('click', async () => {

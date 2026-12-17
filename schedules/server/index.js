@@ -31,7 +31,8 @@ function requireAdmin(req, res, next) {
   });
 }
 
-app.post('/api/login', mpauth.loginRoute(users, 'schedule'));
+// 2026-12-17 (Darrell): no sign-in here any more; staff sign in at The Pack (shared mp_auth cookie).
+app.post('/api/login', (req, res) => res.status(410).json({ error: 'Please sign in at thepack.motherpuppers.net' }));
 app.post('/api/logout', mpauth.logoutRoute(users));
 app.all('/api/auth/ping', mpauth.pingRoute(users));
 app.get('/api/me', requireUser, (req, res) => res.json(req.user));

@@ -66,30 +66,18 @@
   }
 
   // ---------- auth ----------
+  // Staff sign in only at The Pack (2026-12-17, Darrell): shared/moved.js shows the "moved"
+  // notice and sends them there, back here after signing in. Framed (staff app, HR's Work
+  // schedule tab) it shows the notice without moving the frame.
   function showLogin(msg) {
-    if (msg) $('#loginErr').textContent = msg;
-    // Only on the way to the sign-in screen: the page's
-    // background refreshes keep getting 'signed out' while someone is typing, and must not
-    // wipe what they've typed or move them back to the username box.
-    if (!$('#login').classList.contains('hidden')) return;
+    const showing = !$('#login').classList.contains('hidden');
+    if (showing && !msg) return;
     $('#app').classList.add('hidden');
     $('#login').classList.remove('hidden');
-    $('#loginErr').textContent = msg || '';
-    // Always blank: no name or password left from the last person.
-    $('#loginForm').reset();
+    mpMoved($('#movedBox'), { site: 'work schedule', tile: 'Schedule', msg });
     // Inside the Mother Puppers app, let the app show its own (single) sign-in screen.
     if (window.top !== window) window.parent.postMessage('mp-signed-out', 'https://app.motherpuppers.net');
   }
-
-  $('#loginForm').addEventListener('submit', async e => {
-    e.preventDefault();
-    $('#loginErr').textContent = '';
-    try {
-      await api('/api/login', { method: 'POST', body: { username: $('#u').value, password: $('#p').value } });
-      $('#loginForm').reset();
-      start();
-    } catch (err) { $('#loginErr').textContent = err.message; }
-  });
 
   $('#logout').addEventListener('click', async () => {
     await fetch('/api/logout', { method: 'POST' });

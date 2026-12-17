@@ -13,17 +13,7 @@
 <body>
 
 <div id="login" class="login-wrap hidden">
-  <!-- 2026-12-17 (Darrell): staff no longer sign in here; everyone goes through The Pack. -->
-  <div class="login" id="moved">
-    <h1><picture><source srcset="/logo-dark.png" media="(prefers-color-scheme: dark)"><img class="login-logo" src="/logo.png" alt="Mother Puppers" width="640" height="334"></picture></h1>
-    <h2 style="margin:0 0 8px;font-size:20px;color:#7357a4">Cleaning lists have moved</h2>
-    <p>Please sign in at <b>The Pack</b> from now on, then tap <b>Cleaning</b>:</p>
-    <p style="font-size:18px;text-align:center;margin:0 0 12px"><a href="https://thepack.motherpuppers.net/" style="color:#7357a4;font-weight:bold">thepack.motherpuppers.net</a></p>
-    <p style="margin:0">Update your bookmark or home-screen icon to that address.</p>
-    <div class="err" id="loginErr"></div>
-    <a class="btn primary" id="goPack" href="https://thepack.motherpuppers.net/" style="display:block;text-align:center;text-decoration:none;box-sizing:border-box">Go to The Pack</a>
-    <p style="margin:10px 0 0;text-align:center;font-size:14px" id="goCount"></p>
-  </div>
+  <div id="movedBox"></div>
 </div>
 
 <div id="app" class="hidden">
@@ -47,6 +37,7 @@
 
 <div id="toast" class="toast hidden"></div>
 <script src="/mp-idle.js?v=1"></script>
+<script src="/mp-moved.js?v=1"></script>
 <script src="/app.js?v=2"></script>
 </body>
 </html>
