@@ -159,6 +159,13 @@ addCol('acks', 'admin_at', 'INTEGER');
 addCol('acks', 'admin_ip', 'TEXT');
 addCol('acks', 'admin_initials', 'TEXT');
 addCol('documents', 'sign_statement', 'TEXT');   // printed at the top of the signature page
+// The signing wording each person actually agreed to (2026-12-17): the document's wording can be
+// corrected later without changing anyone's signed copy. Signatures from before this get the
+// wording the document had then (there had been no change to it before this column was added).
+if (!db.prepare("SELECT 1 FROM pragma_table_info('acks') WHERE name = 'sign_statement'").get()) {
+  db.exec('ALTER TABLE acks ADD COLUMN sign_statement TEXT');
+  db.exec('UPDATE acks SET sign_statement = (SELECT d.sign_statement FROM documents d WHERE d.id = acks.doc_id)');
+}
 db.exec(`CREATE TABLE IF NOT EXISTS admin_initials (   -- the Mother Puppers initials on each page of one employee's copy
   doc_id INTEGER NOT NULL, user_id INTEGER NOT NULL, version INTEGER NOT NULL, page INTEGER NOT NULL,
   admin_id INTEGER NOT NULL, initials TEXT NOT NULL, ip TEXT, at INTEGER NOT NULL,
@@ -407,7 +414,7 @@ app.get('/api/home', requireUser, (req, res) => {
         const missing = staffFor(d).filter((s) => !signed.has(s.id)).map((s) => s.name);
         return { id: d.id, title: d.title, version: d.version, missing };
       }).filter((d) => d.missing.length),
-      countersign: db.prepare(`SELECT a.doc_id, a.user_id, a.version, a.at, d.title, d.initial_pages, d.sign_statement FROM acks a JOIN documents d ON d.id = a.doc_id
+      countersign: db.prepare(`SELECT a.doc_id, a.user_id, a.version, a.at, d.title, d.initial_pages, COALESCE(a.sign_statement, d.sign_statement) AS sign_statement FROM acks a JOIN documents d ON d.id = a.doc_id
         WHERE d.admin_sign = 1 AND d.archived = 0 AND a.admin_at IS NULL AND a.version = d.version ORDER BY a.at`).all()
         .map((a) => ({ ...a, name: userName(a.user_id), mine: a.user_id === req.user.id })),
       timeoff_pending: timeoff.pending().length,
@@ -528,8 +535,8 @@ app.post('/api/documents/:id/ack', requireUser, h(async (req, res) => {
     if (!pages || done.length < pages) throw httpErr(400, `Please initial every page first (${done.length} of ${pages} done).`);
     if (done.some((r) => r.initials !== initials)) throw httpErr(400, 'Your initials changed partway through — initial the pages again with the same initials.');
   }
-  db.prepare('INSERT OR IGNORE INTO acks (doc_id, user_id, version, typed_name, initials, ip, at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-    .run(d.id, req.user.id, d.version, typed, initials, req.ip, Date.now());
+  db.prepare('INSERT OR IGNORE INTO acks (doc_id, user_id, version, typed_name, initials, ip, at, sign_statement) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(d.id, req.user.id, d.version, typed, initials, req.ip, Date.now(), d.sign_statement || null);
   log(req.user.id, 'signed', `Signed “${d.title}” v${d.version} as “${typed}”${initials ? ` (initialed every page “${initials}”)` : ''}`);
   res.json({ ok: true });
 }));
@@ -619,7 +626,7 @@ app.get('/api/documents/:id/signed', requireUser, h(async (req, res) => {
   if (!ver || !fs.existsSync(path.join(FILE_DIR, ver.file))) throw httpErr(404, 'The signed file is missing');
   const who = userName(uid);
   const pdf = await signer.build({
-    doc: d, ver, ack, signer: who,
+    doc: { ...d, sign_statement: ack.sign_statement != null ? ack.sign_statement : d.sign_statement }, ver, ack, signer: who,
     admin: ack.admin_id ? userName(ack.admin_id) : null,
     initialed: ack.initials ? myInitials(d, uid, ack.version) : [],
     adminInitialed: ack.admin_initials ? adminInitials(d.id, uid, ack.version) : [],
@@ -676,7 +683,7 @@ app.post('/api/admin/documents', requireAdmin, takeFile, h(async (req, res) => {
 const CONTRACT_STATEMENT = 'By signing below, both parties acknowledge that they have read, understood, and agree to all terms of this complete Grooming Services Contract, including Sections 1 through 10. Each party confirms they are signing the complete, unaltered Contract as presented and have initialed each page.';
 const HANDBOOK_STATEMENT = `EMPLOYEE ACKNOWLEDGMENT AND RECEIPT
 
-I have received and read a copy of Mother Puppers, LLC's Employee Handbook, including the Non-Harassment Policy (Section 1.4). I understand that the policies, rules, and benefits described in it may be changed at any time at the sole discretion of the Company.
+I have received and read a copy of Mother Puppers, LLC's Employee Handbook, including the Non-Harassment Policy (Section 1.5). I understand that the policies, rules, and benefits described in it may be changed at any time at the sole discretion of the Company.
 
 I understand that during the probationary period my employment is at will and may be ended by me or the Company at any time, with or without cause or notice, subject to the Montana Wrongful Discharge from Employment Act, and that only the Owner may change this, in a signed writing.
 
@@ -801,7 +808,7 @@ app.get('/api/admin/staff/:id', requireAdmin, (req, res) => {
     i9_not_needed: i9NotNeeded().has(id),
     exit: exitf.rows(id).map((r) => ({ ...r, ip: undefined, assigned_by_name: userName(r.assigned_by) })),
     timeoff: timeoff.forUser(id),
-    signed: db.prepare(`SELECT a.doc_id, a.version, a.typed_name, a.initials, a.at, a.admin_at, a.admin_typed, d.admin_sign, d.initial_pages, d.sign_statement, d.title, d.version AS current_version, d.archived
+    signed: db.prepare(`SELECT a.doc_id, a.version, a.typed_name, a.initials, a.at, a.admin_at, a.admin_typed, d.admin_sign, d.initial_pages, COALESCE(a.sign_statement, d.sign_statement) AS sign_statement, d.title, d.version AS current_version, d.archived
       FROM acks a JOIN documents d ON d.id = a.doc_id WHERE a.user_id = ? ORDER BY a.at DESC`).all(id),
     pawpartner: personFor(id),
     pawpartner_names: ppPeople(),

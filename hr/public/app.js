@@ -529,7 +529,7 @@ const wireCountersign = (root, info) => { for (const b of root.querySelectorAll(
 
 const HANDBOOK_STATEMENT = `EMPLOYEE ACKNOWLEDGMENT AND RECEIPT
 
-I have received and read a copy of Mother Puppers, LLC's Employee Handbook, including the Non-Harassment Policy (Section 1.4). I understand that the policies, rules, and benefits described in it may be changed at any time at the sole discretion of the Company.
+I have received and read a copy of Mother Puppers, LLC's Employee Handbook, including the Non-Harassment Policy (Section 1.5). I understand that the policies, rules, and benefits described in it may be changed at any time at the sole discretion of the Company.
 
 I understand that during the probationary period my employment is at will and may be ended by me or the Company at any time, with or without cause or notice, subject to the Montana Wrongful Discharge from Employment Act, and that only the Owner may change this, in a signed writing.
 
