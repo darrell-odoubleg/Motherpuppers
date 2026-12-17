@@ -76,16 +76,18 @@ module.exports = function notices({ db, users, userName, notify, log, str, httpE
     const done = new Set(db.prepare('SELECT user_id FROM notice_reads WHERE notice_id = ? AND version = ? AND ack_at IS NOT NULL').all(n.id, n.version).map((r) => r.user_id));
     const left = all.filter((s) => !done.has(s.id)).map((s) => s.name);
     const when = new Date(at).toLocaleString('en-US', { timeZone: 'America/Denver', weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-    const link = `${process.env.PUBLIC_URL || 'https://hr.motherpuppers.net'}/#notices/${n.id}`;
+    const link = notify.PACK;   // sign in at The Pack, tap HR, then Notices (2026-12-17)
+    const where = 'Sign in at The Pack, tap HR, then Notices.';
     const e = notify.esc;
     const status = left.length ? `Still to acknowledge (${left.length}): ${left.join(', ')}` : 'Everyone has acknowledged it now. 🎉';
     const subject = `Notice acknowledged: ${user.name} – ${n.title}`;
-    const text = [`${user.name} acknowledged the notice “${n.title}” on ${when}.`, '', status, '', `See who has acknowledged: ${link}`].join('\n');
+    const text = [`${user.name} acknowledged the notice “${n.title}” on ${when}.`, '', status, '', `See who has acknowledged: ${where}`, link].join('\n');
     const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.5;color:#2a2a2a;max-width:560px">
 <h2 style="color:#7357a4;margin:0 0 10px">Notice acknowledged</h2>
 <p style="margin:0 0 8px"><b>${e(user.name)}</b> acknowledged <b>“${e(n.title)}”</b> on ${e(when)}.</p>
 <p style="margin:0 0 8px">${e(status)}</p>
-<p><a href="${e(link)}" style="display:inline-block;background:#7357a4;color:#fff;padding:10px 16px;border-radius:8px;text-decoration:none;font-weight:bold">See who has acknowledged</a></p>
+<p style="margin:0 0 8px">To see who has acknowledged: ${e(where)}</p>
+<p>${notify.packBtn()}</p>
 </div>`;
     try {
       await notify.sendAdmin({ subject, text, html });

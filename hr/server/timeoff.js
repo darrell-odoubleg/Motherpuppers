@@ -136,7 +136,8 @@ module.exports = function timeoff({ db, tz, userName, emailOf, notify, log, str,
   }
 
   // ---- email -----------------------------------------------------------------------
-  const PORTAL = () => process.env.PUBLIC_URL || 'https://hr.motherpuppers.net';
+  // Links go to The Pack (2026-12-17): sign in there, tap HR, then Time off.
+  const WHERE = 'Sign in at The Pack, tap HR, then Time off.';
   const box = (title, lines, button, link) => `<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.5;color:#2a2a2a;max-width:560px">
 <h2 style="color:#7357a4;margin:0 0 10px">${notify.esc(title)}</h2>
 ${lines.map((l) => `<p style="margin:0 0 8px">${l}</p>`).join('\n')}
@@ -147,15 +148,15 @@ ${lines.map((l) => `<p style="margin:0 0 8px">${l}</p>`).join('\n')}
   async function tellAdmin(id, what) {
     const r = named(get(id));
     if (!r) return;
-    const link = `${PORTAL()}/#timeoff`;
+    const link = notify.PACK;
     const e = notify.esc;
     const subject = what === 'new' ? `Time off request: ${r.name}` : `Time off cancelled: ${r.name}`;
     const head = what === 'new' ? `${r.name} asked for time off` : `${r.name} cancelled approved time off`;
     const lines = [`<b>${e(when(r))}</b>${r.start_time ? '' : ` (${days(r)} day${days(r) === 1 ? '' : 's'})`}`,
-      what === 'new' ? 'Approve or deny it in the HR portal. They get an email with your answer.' : 'It has been taken off the work schedule.'];
-    const text = [`${head}.`, '', when(r), '', lines[1], '', `HR portal: ${link}`].join('\n');
+      what === 'new' ? 'Approve or deny it in the HR portal. They get an email with your answer.' : 'It has been taken off the work schedule.', WHERE];
+    const text = [`${head}.`, '', when(r), '', lines[1], '', WHERE, link].join('\n');
     try {
-      await notify.sendAdmin({ subject, text, html: box(head, lines, 'Open time off', link) });
+      await notify.sendAdmin({ subject, text, html: box(head, lines, 'Open The Pack', link) });
       db.prepare('UPDATE timeoff SET admin_emailed_at = ?, admin_email_error = NULL WHERE id = ?').run(Date.now(), id);
     } catch (err) {
       console.error(`timeoff ${id} admin email failed:`, err.message);
@@ -171,14 +172,14 @@ ${lines.map((l) => `<p style="margin:0 0 8px">${l}</p>`).join('\n')}
     if (!to) return { emailed: false, no_email: true };
     const ok = r.status === 'approved';
     const e = notify.esc;
-    const link = `${PORTAL()}/#timeoff`;
+    const link = notify.PACK;
     const subject = `Time off ${ok ? 'approved' : 'not approved'}: ${when(r)}`;
     const lines = [`Your time off request for <b>${e(when(r))}</b> was <b>${ok ? 'approved' : 'not approved'}</b>${r.decided_by_name ? ` by ${e(r.decided_by_name)}` : ''}.`,
       ...(r.decision_note ? [`Note: ${e(r.decision_note)}`] : []),
-      ok ? 'It’s on the work schedule now.' : 'Please talk to Tammie if you have questions.'];
-    const text = [`Hi ${r.name},`, '', lines[0].replace(/<[^>]+>/g, ''), ...(r.decision_note ? [`Note: ${r.decision_note}`] : []), '', lines[lines.length - 1], '', `HR portal: ${link}`, '', 'Mother Puppers'].join('\n');
+      ok ? 'It’s on the work schedule now.' : 'Please talk to Tammie if you have questions.', WHERE];
+    const text = [`Hi ${r.name},`, '', lines[0].replace(/<[^>]+>/g, ''), ...(r.decision_note ? [`Note: ${r.decision_note}`] : []), '', lines[lines.length - 2], '', WHERE, link, '', 'Mother Puppers'].join('\n');
     try {
-      await notify.sendStaff({ to, subject, text, html: box(`Hi ${r.name} 🐾`, lines, 'See my time off', link) });
+      await notify.sendStaff({ to, subject, text, html: box(`Hi ${r.name} 🐾`, lines, 'Open The Pack', link) });
       db.prepare('UPDATE timeoff SET staff_emailed_at = ?, staff_email_error = NULL WHERE id = ?').run(Date.now(), id);
       log(byUid, 'email', `Emailed ${r.name}: time off ${r.status}`);
       return { emailed: true };

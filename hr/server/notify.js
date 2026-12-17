@@ -13,18 +13,23 @@ const transport = () => {
     connectionTimeout: 20000, disableFileAccess: true, disableUrlAccess: true,
   });
 };
+// Every email links to The Pack (2026-12-17, Darrell): staff and owners sign in only there, then tap
+// HR; the HR portal shows "Page not found" to anyone signed out (from Dec 24, 2026).
+const PACK = process.env.PACK_URL || 'https://thepack.motherpuppers.net/';
+const packBtn = (label = 'Open The Pack') => `<a href="${PACK}" style="display:inline-block;background:#7357a4;color:#fff;padding:10px 16px;border-radius:8px;text-decoration:none;font-weight:bold">${esc(label)}</a>`;
 const ready = () => !!(process.env.NOTIFY_TO && process.env.NOTIFY_FROM && process.env.SMTP_HOST);
 
 async function notifyMw4({ name, userId, signedAt, tz, replaced }) {
   if (!ready()) throw new Error('Email is not set up (NOTIFY_TO / NOTIFY_FROM / SMTP_HOST)');
   const when = new Date(signedAt).toLocaleString('en-US', { timeZone: tz, weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
-  const link = `${process.env.PUBLIC_URL || 'https://hr.motherpuppers.net'}/#staff/${userId}`;
+  const where = `Sign in at The Pack, tap HR, then Staff → ${name}.`;
   const what = replaced ? 'signed a new Montana MW-4 (it replaces their last one)' : 'signed their Montana MW-4';
-  const text = [`${name} ${what} on ${when}.`, '', `Open it in the HR portal: ${link}`, '', 'For privacy the form itself is not attached.'].join('\n');
+  const text = [`${name} ${what} on ${when}.`, '', where, PACK, '', 'For privacy the form itself is not attached.'].join('\n');
   const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.5;color:#2a2a2a;max-width:560px">
 <h2 style="color:#7357a4;margin:0 0 10px">MW-4 signed: ${esc(name)}</h2>
 <p style="margin:0">${esc(name)} ${esc(what)} on ${esc(when)}.</p>
-<p><a href="${esc(link)}" style="display:inline-block;background:#7357a4;color:#fff;padding:10px 16px;border-radius:8px;text-decoration:none;font-weight:bold">Open in the HR portal</a></p>
+<p style="margin:8px 0 0">${esc(where)}</p>
+<p>${packBtn()}</p>
 <p style="color:#777;font-size:13px">For privacy the form itself is not attached.</p>
 </div>`;
   await transport().sendMail({
@@ -39,12 +44,13 @@ async function notifyMw4({ name, userId, signedAt, tz, replaced }) {
 async function notifyExit({ name, userId, at, tz }) {
   if (!ready()) throw new Error('Email is not set up (NOTIFY_TO / NOTIFY_FROM / SMTP_HOST)');
   const when = new Date(at).toLocaleString('en-US', { timeZone: tz, weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
-  const link = `${process.env.PUBLIC_URL || 'https://hr.motherpuppers.net'}/#staff/${userId}`;
-  const text = [`${name} filled out their exit feedback form on ${when}.`, '', `Read it in the HR portal: ${link}`].join('\n');
+  const where = `Sign in at The Pack, tap HR, then Staff → ${name}.`;
+  const text = [`${name} filled out their exit feedback form on ${when}.`, '', where, PACK].join('\n');
   const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.5;color:#2a2a2a;max-width:560px">
 <h2 style="color:#7357a4;margin:0 0 10px">Exit feedback: ${esc(name)}</h2>
 <p style="margin:0">${esc(name)} filled out their exit feedback form on ${esc(when)}.</p>
-<p><a href="${esc(link)}" style="display:inline-block;background:#7357a4;color:#fff;padding:10px 16px;border-radius:8px;text-decoration:none;font-weight:bold">Read it in the HR portal</a></p>
+<p style="margin:8px 0 0">${esc(where)}</p>
+<p>${packBtn()}</p>
 </div>`;
   await transport().sendMail({ from: { name: 'Mother Puppers HR', address: process.env.NOTIFY_FROM }, to: process.env.NOTIFY_TO, subject: `Exit feedback: ${name}`, text, html });
 }
@@ -53,15 +59,16 @@ async function notifyExit({ name, userId, at, tz }) {
 async function notifyI9({ name, userId, signedAt, tz, replaced }) {
   if (!ready()) throw new Error('Email is not set up (NOTIFY_TO / NOTIFY_FROM / SMTP_HOST)');
   const when = new Date(signedAt).toLocaleString('en-US', { timeZone: tz, weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
-  const link = `${process.env.PUBLIC_URL || 'https://hr.motherpuppers.net'}/#i9`;
+  const where = 'Sign in at The Pack, tap HR, then the I-9 tab.';
   const what = replaced ? 'signed a corrected Section 1 of their Form I-9' : 'signed Section 1 of their Form I-9';
   const todo = 'Section 2 is next: look at the original documents they choose to show you, in person, and fill in Section 2 in the HR portal within 3 business days of their first day of work.';
-  const text = [`${name} ${what} on ${when}.`, '', todo, '', `Open the I-9 tab: ${link}`, '', 'For privacy the form itself is not attached.'].join('\n');
+  const text = [`${name} ${what} on ${when}.`, '', todo, '', where, PACK, '', 'For privacy the form itself is not attached.'].join('\n');
   const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.5;color:#2a2a2a;max-width:560px">
 <h2 style="color:#7357a4;margin:0 0 10px">I-9 Section 1 signed: ${esc(name)}</h2>
 <p style="margin:0 0 8px">${esc(name)} ${esc(what)} on ${esc(when)}.</p>
 <p style="margin:0">${esc(todo)}</p>
-<p><a href="${esc(link)}" style="display:inline-block;background:#7357a4;color:#fff;padding:10px 16px;border-radius:8px;text-decoration:none;font-weight:bold">Open the I-9 tab</a></p>
+<p style="margin:8px 0 0">${esc(where)}</p>
+<p>${packBtn()}</p>
 <p style="color:#777;font-size:13px">For privacy the form itself is not attached.</p>
 </div>`;
   await transport().sendMail({
@@ -107,17 +114,18 @@ async function sendStaff({ to, subject, text, html }) {
 // "Hi Jane, you have 2 things to sign…" with a button to the portal.
 async function remindToSign({ to, name, items }) {
   const n = items.length;
-  const link = `${process.env.PUBLIC_URL || 'https://hr.motherpuppers.net'}/#${items.every((t) => /to fill out\)$/.test(t)) ? 'exit' : 'policies'}`;
+  const where = `Sign in at The Pack with your usual Mother Puppers login, tap HR, then ${items.every((t) => /to fill out\)$/.test(t)) ? 'Exit form' : 'Policies'}.`;
   const subject = n === 1 ? (/to fill out\)$/.test(items[0]) ? `Please fill out: ${items[0].replace(/ \(to fill out\)$/, '')}` : `Please sign: ${items[0]}`) : `You have ${n} documents to sign`;
   const what = items.every((t) => /to fill out\)$/.test(t)) ? 'to fill out' : 'to read and sign';
   const text = [`Hi ${name},`, '', `You have ${n === 1 ? 'a document' : `${n} documents`} ${what} in the Mother Puppers HR portal:`, ...items.map((t) => `  • ${t}`), '',
-    `Sign in here: ${link}`, '(Use your usual Mother Puppers login, or the HR tab in the Mother Puppers app.)', '', 'Thank you!', 'Mother Puppers'].join('\n');
+    where, PACK, '(Or use the HR tab in the Mother Puppers app.)', '', 'Thank you!', 'Mother Puppers'].join('\n');
   const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.5;color:#2a2a2a;max-width:560px">
 <h2 style="color:#7357a4;margin:0 0 10px">Hi ${esc(name)} 🐾</h2>
 <p style="margin:0 0 6px">You have ${n === 1 ? 'a document' : `${n} documents`} ${what} in the Mother Puppers HR portal:</p>
 <ul style="margin:0 0 14px;padding-left:22px">${items.map((t) => `<li><b>${esc(t)}</b></li>`).join('')}</ul>
-<p><a href="${esc(link)}" style="display:inline-block;background:#7357a4;color:#fff;padding:10px 16px;border-radius:8px;text-decoration:none;font-weight:bold">Open the HR portal</a></p>
-<p style="color:#777;font-size:13px">Sign in with your usual Mother Puppers login, or use the HR tab in the Mother Puppers app.</p>
+<p style="margin:0">${esc(where)}</p>
+<p>${packBtn()}</p>
+<p style="color:#777;font-size:13px">Or use the HR tab in the Mother Puppers app.</p>
 </div>`;
   await sendStaff({ to, subject, text, html });
 }
@@ -128,4 +136,4 @@ async function sendAdmin({ subject, text, html }) {
   await transport().sendMail({ from: { name: 'Mother Puppers HR', address: process.env.NOTIFY_FROM }, to: process.env.NOTIFY_TO, subject, text, html });
 }
 
-module.exports = { notifyMw4, notifyI9, notifyExit, ready, transport, staffReady, remindToSign, sendStaff, sendAdmin, esc };
+module.exports = { PACK, packBtn, notifyMw4, notifyI9, notifyExit, ready, transport, staffReady, remindToSign, sendStaff, sendAdmin, esc };
