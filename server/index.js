@@ -26,7 +26,9 @@ function requireAdmin(req, res, next) {
   });
 }
 
-app.post('/api/login', mpauth.loginRoute(db, 'cleaning'));
+// 2026-12-17 (Darrell): no direct sign-in on the cleaning site any more; staff sign in at The Pack
+// (which uses /api/app/login below) and the shared cookie lets them in here.
+app.post('/api/login', (req, res) => res.status(410).json({ error: 'Please sign in at thepack.motherpuppers.net' }));
 app.post('/api/logout', mpauth.logoutRoute(db, SHELL_AUTH));
 app.all('/api/auth/ping', mpauth.pingRoute(db));
 app.all('/api/app/ping', mpauth.pingRoute(db, SHELL_AUTH));

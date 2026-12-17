@@ -30,36 +30,26 @@ async function api(path, opts = {}) {
   return data;
 }
 
+// Signed out (or never signed in): staff now sign in only at The Pack (2026-12-17, Darrell).
+// Show the "moved" notice and send them there after a short countdown. Inside the staff app
+// (app.motherpuppers.net) the app shows its own sign-in instead.
+const PACK = 'https://thepack.motherpuppers.net/';
 function showLogin(msg) {
   state = null; // stops the background refresh
-  if (msg) $('loginErr').textContent = msg;
-  // Only on the way to the sign-in screen: the page's
-// background refreshes keep getting 'signed out' while someone is typing, and must not
-// wipe what they've typed or move them back to the username box.
-  if (!$('login').classList.contains('hidden')) return;
+  if (!$('login').classList.contains('hidden')) { if (msg) $('loginErr').textContent = msg; return; }
   $('app').classList.add('hidden');
   $('login').classList.remove('hidden');
   $('loginErr').textContent = msg || '';
-  // Always blank: no name or password left from the last person.
-  $('loginForm').reset();
-  // Inside the Mother Puppers app, let the app show its own (single) sign-in screen.
-  if (window.top !== window) window.parent.postMessage('mp-signed-out', 'https://app.motherpuppers.net');
-  $('u').focus();
+  if (window.top !== window) { window.parent.postMessage('mp-signed-out', 'https://app.motherpuppers.net'); return; }
+  if (msg) return;   // signed in but no Cleaning access: leave the message up, no auto-redirect
+  let n = 10;
+  const tick = () => {
+    if (n <= 0) { location.replace(PACK); return; }
+    $('goCount').textContent = `Taking you there in ${n} second${n === 1 ? '' : 's'}…`;
+    n -= 1; showLogin.t = setTimeout(tick, 1000);
+  };
+  clearTimeout(showLogin.t); tick();
 }
-
-$('loginForm').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  $('loginErr').textContent = '';
-  const res = await fetch('/api/login', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username: $('u').value, password: $('p').value }),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) { $('loginErr').textContent = data.error || 'Sign in failed'; return; }
-  $('loginForm').reset();
-  $('login').classList.add('hidden');
-  load();
-});
 
 $('logout').addEventListener('click', async () => {
   await fetch('/api/logout', { method: 'POST' });
