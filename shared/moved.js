@@ -1,15 +1,16 @@
 // "This site has moved into The Pack" notice (2026-12-17, Darrell): staff no longer sign in on
 // cleaning / schedules / HR; they sign in at thepack.motherpuppers.net. Served as /mp-moved.js
 // (symlink) on each site. mpMoved(box, { site, tile, msg }) fills box with the notice and, unless
-// framed or showing a message (e.g. no access), counts down and goes to The Pack with ?next= this
-// page, so after signing in they come straight back here (deep links from emails keep working).
+// framed or showing a message (e.g. no access), counts down and goes to The Pack's home page.
+// Never back to the page they came from (Darrell 2026-12-17): they must tap a tile on The Pack,
+// so they always see the notices there.
 (function () {
   const PACK = 'https://thepack.motherpuppers.net/';
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   let timer = null;
   window.mpMoved = function (box, { site, tile, msg } = {}) {
     clearTimeout(timer);
-    const url = `${PACK}?next=${encodeURIComponent(location.href)}`;
+    const url = PACK;
     box.innerHTML = `<div class="login" style="text-align:left">
       <h1><picture><source srcset="/logo-dark.png" media="(prefers-color-scheme: dark)"><img class="login-logo" src="/logo.png" alt="Mother Puppers" width="640" height="334"></picture></h1>
       <h2 style="margin:0 0 8px;font-size:20px;color:#7357a4">The ${esc(site)} has moved</h2>
