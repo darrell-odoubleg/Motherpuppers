@@ -1,0 +1,21 @@
+/* Small repairs on top of the converted stylesheets, old iPads only. */
+datalist, .legacy [data-copy] { display: none; }
+.legacy dialog:not([open]) { display: none; }
+.legacy dialog + .backdrop { background: rgba(20, 16, 28, .5); }
+.legacy dialog[open] { z-index: 100001; }
+.legacy dialog form, .legacy dialog .body, .legacy .ai-msgs, .legacy .chat-log, .legacy .grid-wrap, .legacy .table-wrap, .legacy .picklist { -webkit-overflow-scrolling: touch; }
+/* No color picker on iOS 9: a plain box for the #code. */
+.legacy input[type=color] { width: 110px; padding: 8px; }
+.legacy input[type=date], .legacy input[type=time] { min-height: 40px; -webkit-appearance: none; }
+.legacy .ed-handle { -webkit-user-select: none; -webkit-touch-callout: none; }
+/* Spacing the converted flex gaps lose to a page's own "margin: 0". */
+.legacy .grid > .card, .legacy .grid > div { margin: 0 8px 16px; }
+.legacy .period-head > h2 { margin-right: 12px; }
+.legacy .chip > .sw { margin-right: 6px; }
+.legacy .top-row .btn { padding: 6px 9px; font-size: 13px; }
+.legacy label.check > input { margin-right: 8px; }
+.legacy .opts > * + * { margin-top: 6px; }
+.legacy .top-row > *:not(.brand) { margin-right: 6px; }
+.legacy .top-row input[type=date] { font-size: 13px; padding: 5px 6px; min-height: 0; max-width: 125px; }
+/* Dialogs stay on the screen however tall their contents get. */
+.legacy dialog[open] { position: fixed; top: 4vh !important; }
