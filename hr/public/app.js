@@ -98,6 +98,7 @@ async function start() {
   $('exitTab').classList.toggle('hidden', !me.exit);
   document.body.classList.toggle('admin', me.is_admin);
   if (window.hrAssistant) window.hrAssistant.start(me);   // owners' Claude chat
+  if (me.is_admin) groupTabs();
   if (me.is_admin) mpNotes.on(me.name);   // owners' notes (shared/notes.js)
   // The website editor sends people here to sign in (?next=website); admins go back to it.
   if (new URLSearchParams(location.search).get('next') === 'website') {
@@ -112,13 +113,61 @@ $('logout').addEventListener('click', async () => {
   showLogin('');
 });
 
+// ---- drop-down tabs (owners only, 2026-12-22) ----
+// The tabs' own links move into a menu under one button. Staff keep their plain tabs.
+const TAB_GROUPS = [['Schedules', ['schedule', 'timeoff', 'workschedule']], ['MW-4 & I-9', ['mw4', 'i9']]];
+const tabGroups = [];
+function groupTabs() {
+  if (tabGroups.length) return;
+  for (const [label, tabs] of TAB_GROUPS) {
+    const links = tabs.map((t) => document.querySelector(`#tabs a[data-tab="${t}"]`));
+    const btn = document.createElement('button'), menu = document.createElement('div');
+    btn.type = 'button'; btn.className = 'tabgroup';
+    btn.innerHTML = `${esc(label)} <span class="badge hidden"></span> <span class="caret" aria-hidden="true">▾</span>`;
+    btn.setAttribute('aria-expanded', 'false');
+    menu.className = 'tabmenu hidden'; menu.id = `menu-${tabs[0]}`;
+    btn.setAttribute('aria-controls', menu.id);
+    links[0].parentNode.insertBefore(btn, links[0]);
+    for (const a of links) menu.appendChild(a);
+    // Outside the tab row, which scrolls sideways on phones and would cut the menu off.
+    $('tabs').parentNode.appendChild(menu);
+    const g = { btn, menu, tabs, badge: btn.querySelector('.badge'),
+      close() { menu.classList.add('hidden'); btn.setAttribute('aria-expanded', 'false'); },
+      open() {
+        for (const x of tabGroups) x.close();
+        menu.classList.remove('hidden'); btn.setAttribute('aria-expanded', 'true');
+        const r = btn.getBoundingClientRect();
+        menu.style.top = `${r.bottom}px`;
+        menu.style.left = `${Math.max(8, Math.min(r.left, document.documentElement.clientWidth - menu.offsetWidth - 8))}px`;
+      } };
+    btn.addEventListener('click', () => { if (menu.classList.contains('hidden')) g.open(); else g.close(); });
+    // Keyboard: down arrow goes into the menu, Tab past its last link closes it.
+    btn.addEventListener('keydown', (e) => { if (e.key === 'ArrowDown') { e.preventDefault(); g.open(); links[0].focus(); } });
+    menu.addEventListener('keydown', (e) => {
+      const i = links.indexOf(document.activeElement), to = e.key === 'ArrowDown' ? i + 1 : e.key === 'ArrowUp' ? i - 1 : null;
+      if (to !== null) { e.preventDefault(); (links[to] || btn).focus(); }
+      if (e.key === 'Tab') { btn.focus(); g.close(); }
+    });
+    menu.addEventListener('click', () => g.close());   // also when it's the page you're already on
+    tabGroups.push(g);
+  }
+  const closeAll = () => { for (const g of tabGroups) g.close(); };
+  document.addEventListener('click', (e) => { for (const g of tabGroups) if (!g.btn.contains(e.target) && !g.menu.contains(e.target)) g.close(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') for (const g of tabGroups) if (!g.menu.classList.contains('hidden')) { g.close(); g.btn.focus(); } });
+  window.addEventListener('resize', closeAll);
+  window.addEventListener('scroll', closeAll);
+  window.addEventListener('blur', closeAll);   // tapping into the framed work schedule
+  $('tabs').addEventListener('scroll', closeAll);
+}
+
 // ---- routing ----
 const VIEWS = {};
 async function route() {
   if (!me) return;
   let [tab, arg] = (location.hash.slice(1) || 'home').split('/');
   if (!VIEWS[tab] || (VIEWS[tab].admin && !me.is_admin)) tab = 'home';
-  for (const a of document.querySelectorAll('#tabs a')) a.classList.toggle('on', a.dataset.tab === tab);
+  for (const a of document.querySelectorAll('#tabs a, .tabmenu a')) a.classList.toggle('on', a.dataset.tab === tab);
+  for (const g of tabGroups) { g.close(); g.btn.classList.toggle('on', g.tabs.includes(tab)); }
   document.body.classList.toggle('wide', tab === 'workschedule');
   const v = $('view');
   try {
@@ -138,6 +187,7 @@ async function updateBadges() {
   if (me.is_admin) try {
     const n = (await api('/api/admin/timeoff')).pending.length;
     $('toBadge').textContent = n; $('toBadge').classList.toggle('hidden', !n);
+    for (const g of tabGroups) if (g.tabs.includes('timeoff')) { g.badge.textContent = n; g.badge.classList.toggle('hidden', !n); }
   } catch {}
 }
 
