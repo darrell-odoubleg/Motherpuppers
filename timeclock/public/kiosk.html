@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="robots" content="noindex">
+<title>Mother Puppers Timeclock</title>
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/timeclock/kiosk.css">
+</head>
+<body>
+<div class="top"><img src="/logo.png" alt="Mother Puppers" width="640" height="334"><div class="clock"><b id="clk"></b><span id="clkDay"></span></div></div>
+<div class="bar hidden" id="offline" role="alert"></div>
+<div id="names" class="pane"><h1>Tap your name</h1><div id="grid"></div></div>
+<div id="pin" class="pane narrow hidden">
+  <h1 id="pinName"></h1><p>Enter your PIN</p>
+  <div class="dots" id="dots" aria-live="polite"></div><div class="err" id="pinErr" role="alert"></div>
+  <div class="pad" id="pad"></div>
+  <button type="button" class="plain" data-home>Not me, go back</button>
+</div>
+<div id="me" class="pane narrow hidden">
+  <h1 id="meName"></h1><p id="meState"></p>
+  <button type="button" class="big" id="go"></button>
+  <div class="err" id="meErr" role="alert"></div>
+  <p id="meWeek"></p>
+  <button type="button" class="plain" id="fixBtn">Forgot to clock in or out?</button>
+  <button type="button" class="plain" data-home>Go back</button>
+</div>
+<div id="fix" class="pane narrow hidden">
+  <h1>Fix my time</h1><p>Enter when you really started and ended. An admin has to approve it.</p>
+  <form id="fixForm">
+    <label>Which shift? <select name="shift_id" id="fixShift"></select></label>
+    <div id="fixTimes"></div>
+    <label>What happened? <input type="text" name="reason" maxlength="500" placeholder="Forgot to clock out" autocomplete="off"></label>
+    <div class="err" id="fixErr" role="alert"></div>
+    <button type="submit" class="big">Send to an admin</button>
+  </form>
+  <button type="button" class="plain" data-home>Cancel</button>
+</div>
+<div id="done" class="pane narrow hidden"><div class="tick">✓</div><h1 id="doneHead"></h1><p id="doneText"></p><button type="button" class="plain" data-home>OK</button></div>
+<script src="/timeclock/common.js"></script>
+<script src="/timeclock/kiosk.js"></script>
+</body>
+</html>

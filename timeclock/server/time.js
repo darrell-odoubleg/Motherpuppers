@@ -1,0 +1,77 @@
+// Dates, pay periods and hours. Times are stored as UTC milliseconds; days are Mountain days.
+const TZ = process.env.TZ_NAME || 'America/Denver';
+const F = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+const MIN = 60000;
+function parts(ms) {
+  const p = {};
+  for (const x of F.formatToParts(new Date(ms))) p[x.type] = x.value;
+  return { date: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}` };
+}
+const isDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || '')) && new Date(`${s}T00:00:00Z`).toISOString().slice(0, 10) === s;
+const isTime = (s) => /^([01]\d|2[0-3]):[0-5]\d$/.test(String(s || ''));
+// Mountain date + time -> ms, right on both sides of a daylight-saving change.
+function toMs(date, time) {
+  const want = Date.parse(`${date}T${time}:00Z`);
+  let ms = want;
+  for (let i = 0; i < 3; i++) {
+    const p = parts(ms), diff = want - Date.parse(`${p.date}T${p.time}:00Z`);
+    if (!diff) break;
+    ms += diff;
+  }
+  return ms;
+}
+const addDays = (date, n) => new Date(Date.parse(`${date}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
+const dow = (date) => new Date(`${date}T00:00:00Z`).getUTCDay();   // 0 = Sunday
+const weekOf = (date, start) => addDays(date, -((dow(date) - start + 7) % 7));
+const daysBetween = (a, b) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86400000);
+const floorMin = (ms) => Math.floor(ms / MIN) * MIN;
+
+function periodFor(date, s) {
+  if (s.period_type === 'monthly' || s.period_type === 'semimonthly') {
+    const ym = date.slice(0, 7), last = addDays(`${addDays(`${ym}-28`, 4).slice(0, 7)}-01`, -1);
+    if (s.period_type === 'monthly') return { from: `${ym}-01`, to: last };
+    return Number(date.slice(8)) <= 15 ? { from: `${ym}-01`, to: `${ym}-15` } : { from: `${ym}-16`, to: last };
+  }
+  const len = s.period_type === 'weekly' ? 7 : 14;
+  const from = addDays(s.period_anchor, Math.floor(daysBetween(s.period_anchor, date) / len) * len);
+  return { from, to: addDays(from, len - 1) };
+}
+
+// A shift cut at midnight into days. Seconds are dropped from both ends, so the hours always
+// match the clock times people see.
+function segments(inAt, outAt) {
+  const out = [], end = floorMin(outAt);
+  let a = floorMin(inAt);
+  while (a < end) {
+    const date = parts(a).date, b = Math.min(end, toMs(addDays(date, 1), '00:00'));
+    out.push({ date, min: Math.round((b - a) / MIN) });
+    a = b;
+  }
+  return out;
+}
+
+// One person's finished shifts -> regular and overtime minutes inside from..to. Overtime is what
+// goes over ot_hours in each work week, counted from the start of that week even when the week
+// began before the pay period.
+function tally(shifts, from, to, s) {
+  const limit = s.ot_hours * 60, week = {}, rows = [];
+  let reg = 0, ot = 0;
+  for (const sh of [...shifts].sort((a, b) => a.in_at - b.in_at)) {
+    const row = { id: sh.id, reg: 0, ot: 0 };
+    for (const g of sh.out_at ? segments(sh.in_at, sh.out_at) : []) {
+      const w = weekOf(g.date, s.week_start), before = week[w] || 0;
+      const r = Math.max(0, Math.min(g.min, limit - before));
+      week[w] = before + g.min;
+      if (g.date >= from && g.date <= to) { row.reg += r; row.ot += g.min - r; }
+    }
+    reg += row.reg; ot += row.ot;
+    rows.push(row);
+  }
+  return { reg, ot, rows };
+}
+
+function meters(aLat, aLng, bLat, bLng) {
+  const r = Math.PI / 180, h = Math.sin((bLat - aLat) * r / 2) ** 2 + Math.cos(aLat * r) * Math.cos(bLat * r) * Math.sin((bLng - aLng) * r / 2) ** 2;
+  return 12742000 * Math.asin(Math.sqrt(h));
+}
+module.exports = { TZ, MIN, parts, isDate, isTime, toMs, addDays, dow, weekOf, periodFor, segments, tally, floorMin, meters };

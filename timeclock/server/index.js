@@ -1,0 +1,320 @@
+// Mother Puppers timeclock (2026-12-22, Darrell). Its own app, process and database, so working on it
+// never restarts Cleaning, HR, Schedule or The Pack. It only READS their databases (logins, work schedule).
+// Reached at thepack.motherpuppers.net/timeclock/ (nginx), with the shared Pack sign-in.
+// While it is being built only the logins in TIMECLOCK_ONLY (Darrell) can open it; everyone else gets
+// "not found". Take TIMECLOCK_ONLY out of .env to open it: owners get everything, staff get My clock.
+require('dotenv').config({ path: require('path').join(__dirname, '..', '.env') });
+const path = require('path'), crypto = require('crypto');
+const express = require('express');
+const mpauth = require('../../shared/mpauth');
+const T = require('./time');
+const { db, users, sched, settings, set } = require('./db');
+
+const PORT = Number(process.env.PORT) || 6300;
+const AUTH = { adminIdleMs: 30 * 60000 };
+const ONLY = (process.env.TIMECLOCK_ONLY || '').split(',').map(Number).filter(Boolean);
+const PRIVATE = process.env.TIMECLOCK_ONLY !== undefined;   // present but empty = nobody
+const BOOT = Date.now().toString(36);
+const STALE_MS = 16 * 3600000;   // clocked in this long = forgot to clock out
+const PUB = path.join(__dirname, '..', 'public');
+const DEV = 'mp_clock';
+const err = (status, message) => Object.assign(new Error(message), { status });
+const h = (fn) => (req, res, next) => { try { const r = fn(req, res, next); if (r && r.catch) r.catch(next); } catch (e) { next(e); } };
+const text = (v, max, what) => { const s = String(v == null ? '' : v).trim(); if (s.length > max) throw err(400, `${what} is too long (${max} letters at most)`); return s; };
+
+// ---- people ----
+const everyone = () => {
+  const mine = new Map(db.prepare('SELECT * FROM people').all().map((p) => [p.user_id, p]));
+  return users.prepare('SELECT id, name, color, is_admin, grooming, active FROM users ORDER BY name COLLATE NOCASE').all().map((u) => {
+    const p = mine.get(u.id) || {};
+    return { id: u.id, name: u.name, color: u.color, active: !!u.active, on: !!u.active && (p.on_clock == null ? !u.is_admin && !u.grooming : !!p.on_clock), pin: p.pin || null, sched_person: p.sched_person || null };
+  });
+};
+const person = (id) => everyone().find((p) => p.id === Number(id));
+const onClock = (id) => { const p = person(id); if (!p || !p.on) throw err(403, 'You’re not set up on the timeclock yet. Ask an admin.'); return p; };
+const history = (by, userId, what) => db.prepare('INSERT INTO history (at, by_id, user_id, what) VALUES (?, ?, ?, ?)').run(Date.now(), by, userId || null, what);
+const when = (ms) => (ms ? new Date(ms).toLocaleString('en-US', { timeZone: T.TZ, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'no end');
+
+// ---- shifts ----
+const openShift = (uid) => db.prepare('SELECT * FROM shifts WHERE user_id = ? AND out_at IS NULL AND stuck = 0 AND deleted_at IS NULL').get(uid);
+const isStale = (s) => !!s && Date.now() - s.in_at > STALE_MS;
+const shiftsIn = (from, to, uid) => db.prepare(`SELECT * FROM shifts WHERE deleted_at IS NULL AND in_at < ? AND COALESCE(out_at, in_at) >= ? ${uid ? 'AND user_id = ?' : ''} ORDER BY in_at`)
+  .all(...[T.toMs(T.addDays(to, 1), '00:00'), T.toMs(from, '00:00')].concat(uid ? [uid] : []));
+// Someone who forgot to clock out can always clock in again; the old shift waits for a fix.
+const punch = db.transaction((uid, action, how) => {
+  const o = openShift(uid), now = Date.now();
+  if (action === 'in') {
+    if (isStale(o)) db.prepare('UPDATE shifts SET stuck = 1 WHERE id = ?').run(o.id);
+    else if (o) throw err(409, `You’re already clocked in since ${when(o.in_at)}.`);
+    db.prepare('INSERT INTO shifts (user_id, in_at, in_how) VALUES (?, ?, ?)').run(uid, now, how);
+  } else if (action === 'out') {
+    if (!o) throw err(409, 'You’re not clocked in.');
+    if (isStale(o)) throw err(409, `You’ve been clocked in since ${when(o.in_at)}. Send in the time you really left instead.`);
+    db.prepare('UPDATE shifts SET out_at = ?, out_how = ? WHERE id = ?').run(now, how, o.id);
+  } else throw err(400, 'Clock in or out?');
+  return { action, at: now };
+});
+function checkTimes(uid, inAt, outAt, skipId) {
+  if (inAt > Date.now() + T.MIN || (outAt && outAt > Date.now() + T.MIN)) throw err(400, 'That time hasn’t happened yet');
+  if (outAt && outAt <= inAt) throw err(400, 'The end has to be after the start');
+  if (outAt && outAt - inAt > 24 * 3600000) throw err(400, 'That’s more than 24 hours. Check the dates.');
+  const end = outAt || inAt + T.MIN;
+  const clash = db.prepare(`SELECT * FROM shifts WHERE user_id = ? AND deleted_at IS NULL AND id != ? AND in_at < ? AND COALESCE(out_at, CASE WHEN stuck = 1 THEN in_at + 60000 ELSE ? END) > ?`)
+    .get(uid, skipId || 0, end, Date.now() + T.MIN, inAt);
+  if (clash) throw err(400, `That overlaps another shift: ${when(clash.in_at)} to ${clash.out_at ? when(clash.out_at) : 'no end yet'}`);
+}
+function readTimes(b) {
+  const one = (d, t, what) => { if (!T.isDate(d) || !T.isTime(t)) throw err(400, `Enter the date and time for the ${what}`); return T.toMs(d, t); };
+  return { inAt: one(b.in_date, b.in_time, 'start'), outAt: b.out_time || b.out_date ? one(b.out_date, b.out_time, 'end') : null };
+}
+const getShift = (id) => { const s = db.prepare('SELECT * FROM shifts WHERE id = ? AND deleted_at IS NULL').get(Number(id)); if (!s) throw err(404, 'That shift isn’t there any more'); return s; };
+// A time that still shows the same minute keeps its exact punch.
+const sameMin = (a, b) => (a && b && T.floorMin(a) === T.floorMin(b) ? b : a);
+function saveShift(uid, shiftId, inAt, outAt, by, why) {
+  const s = shiftId ? getShift(shiftId) : null;
+  if (s && s.user_id !== uid) throw err(400, 'That shift belongs to someone else');
+  if (s) { inAt = sameMin(inAt, s.in_at); outAt = sameMin(outAt, s.out_at); }
+  if (!outAt && (!s || s.out_at || s.stuck)) throw err(400, 'Enter when the shift ended');
+  checkTimes(uid, inAt, outAt, shiftId);
+  if (s) {
+    db.prepare("UPDATE shifts SET in_at = ?, out_at = ?, out_how = CASE WHEN ? IS NULL THEN NULL ELSE COALESCE(out_how, 'admin') END, stuck = 0, edited = 1 WHERE id = ?").run(inAt, outAt, outAt, s.id);
+    history(by, uid, `Changed ${when(s.in_at)} – ${when(s.out_at)} to ${when(inAt)} – ${when(outAt)}. ${why}`);
+  } else {
+    db.prepare("INSERT INTO shifts (user_id, in_at, out_at, in_how, out_how, edited) VALUES (?, ?, ?, 'admin', 'admin', 1)").run(uid, inAt, outAt);
+    history(by, uid, `Added ${when(inAt)} – ${when(outAt)}. ${why}`);
+  }
+}
+
+// ---- fix requests ----
+function askFix(uid, b) {
+  const reason = text(b.reason, 500, 'The reason');
+  if (!reason) throw err(400, 'Say what happened, for example “forgot to clock out”');
+  const { inAt, outAt } = readTimes(b);
+  const s = b.shift_id ? getShift(b.shift_id) : null;
+  if (s && s.user_id !== uid) throw err(404, 'That shift isn’t there any more');
+  if (!outAt && !(s && !s.out_at && !s.stuck && !isStale(s))) throw err(400, 'Enter when you left');
+  checkTimes(uid, inAt, outAt, s && s.id);
+  if (s && db.prepare("SELECT 1 FROM fixes WHERE shift_id = ? AND status = 'pending'").get(s.id)) throw err(409, 'You already asked for a fix to that shift. It’s waiting for an admin.');
+  if (!s && db.prepare("SELECT 1 FROM fixes WHERE user_id = ? AND shift_id IS NULL AND want_in = ? AND status = 'pending'").get(uid, inAt)) throw err(409, 'You already sent this. It’s waiting for an admin.');
+  db.transaction(() => {
+    db.prepare('INSERT INTO fixes (user_id, shift_id, want_in, want_out, reason, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(uid, s ? s.id : null, inAt, outAt, reason, Date.now());
+    if (s && isStale(s) && !s.out_at) db.prepare('UPDATE shifts SET stuck = 1 WHERE id = ?').run(s.id);
+  })();
+}
+const decide = db.transaction((id, b, admin) => {
+  const f = db.prepare("SELECT * FROM fixes WHERE id = ?").get(Number(id));
+  if (!f) throw err(404, 'Not found');
+  if (f.status !== 'pending') throw err(409, `Already ${f.status}`);
+  const note = text(b.note, 500, 'The note');
+  if (b.approve) {
+    // Asked only to fix the start while still working, and has clocked out since: keep that clock-out.
+    const end = f.want_out || (f.shift_id && getShift(f.shift_id).out_at) || null;
+    saveShift(f.user_id, f.shift_id, f.want_in, end, admin.id, `Asked for: “${f.reason}”`);
+  } else history(admin.id, f.user_id, `Said no to a fix (${when(f.want_in)} – ${when(f.want_out)}).${note ? ` “${note}”` : ''}`);
+  db.prepare('UPDATE fixes SET status = ?, decided_by = ?, decided_at = ?, note = ? WHERE id = ?').run(b.approve ? 'approved' : 'denied', admin.id, Date.now(), note || null, f.id);
+});
+
+// ---- views ----
+const shiftView = (s) => ({ id: s.id, in_at: s.in_at, out_at: s.out_at, in: T.parts(s.in_at), out: s.out_at ? T.parts(s.out_at) : null, in_how: s.in_how, out_how: s.out_how,
+  edited: !!s.edited, open: !s.out_at && !s.stuck && !isStale(s), forgot: !s.out_at && (!!s.stuck || isStale(s)) });
+function report(from, to, uid) {
+  const s = settings(), names = new Map(everyone().map((p) => [p.id, p]));
+  const all = shiftsIn(T.weekOf(from, s.week_start), to, uid), by = new Map();
+  for (const x of all) { if (!by.has(x.user_id)) by.set(x.user_id, []); by.get(x.user_id).push(x); }
+  const people = [];
+  for (const [id, list] of by) {
+    const t = T.tally(list, from, to, s), rows = new Map(t.rows.map((r) => [r.id, r]));
+    const shown = list.filter((x) => { const r = rows.get(x.id), d = T.parts(x.in_at).date; return r.reg + r.ot > 0 || (d >= from && d <= to); });
+    if (!shown.length) continue;
+    const p = names.get(id) || { name: `#${id}`, color: '#777' };
+    people.push({ id, name: p.name, color: p.color, reg: t.reg, ot: t.ot, open: shown.filter((x) => !x.out_at).length,
+      shifts: shown.map((x) => ({ ...shiftView(x), reg: rows.get(x.id).reg, ot: rows.get(x.id).ot })) });
+  }
+  people.sort((a, b) => a.name.localeCompare(b.name));
+  return { from, to, people, pending: db.prepare("SELECT COUNT(*) n FROM fixes WHERE status = 'pending' AND want_in >= ? AND want_in < ?").get(T.toMs(from, '00:00'), T.toMs(T.addDays(to, 1), '00:00')).n };
+}
+// Work schedule for one day: user id -> [{ start, end }] (half-hour boxes joined up).
+function scheduled(date) {
+  const link = new Map(everyone().filter((p) => p.sched_person).map((p) => [p.sched_person, p.id]));
+  const rows = sched.prepare('SELECT DISTINCT c.slot, c.person_id, p.user_id FROM cells c JOIN people p ON p.id = c.person_id WHERE c.date = ? AND p.is_open = 0 ORDER BY c.slot').all(date);
+  const out = new Map();
+  const at = (slot) => { const m = 360 + slot * 30; return T.toMs(date, `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`); };
+  for (const r of rows) {
+    const uid = link.get(r.person_id) || r.user_id;
+    if (!uid) continue;
+    const list = out.get(uid) || out.set(uid, []).get(uid), last = list[list.length - 1];
+    if (last && last.next >= r.slot) { last.next = r.slot + 1; last.end = at(r.slot + 1); } else list.push({ start: at(r.slot), end: at(r.slot + 1), next: r.slot + 1 });
+  }
+  return out;
+}
+function day(date) {
+  const plan = scheduled(date), now = Date.now(), grace = settings().grace * T.MIN, rows = [];
+  const worked = shiftsIn(date, date);
+  for (const p of everyone().filter((x) => x.on || worked.some((s) => s.user_id === x.id))) {
+    const sh = worked.filter((s) => s.user_id === p.id), pl = plan.get(p.id) || [], flags = [], used = new Set();
+    for (const w of pl) {
+      const hit = sh.filter((s) => s.in_at < w.end && (s.out_at || (s.stuck || isStale(s) ? s.in_at + T.MIN : now)) > w.start - 3 * 3600000);   // up to 3 hours early still counts as this shift
+      hit.forEach((s) => used.add(s.id));
+      if (!hit.length) {
+        if (now > w.end) flags.push({ bad: 1, t: 'Never clocked in' });
+        else if (now > w.start + grace) flags.push({ bad: 1, t: `Not in yet, ${Math.round((now - w.start) / T.MIN)} min late` });
+        else flags.push({ t: 'Not started yet' });
+        continue;
+      }
+      const late = T.floorMin(hit[0].in_at) - w.start, last = hit[hit.length - 1];
+      if (-late > grace) flags.push({ t: `${Math.round(-late / T.MIN)} min early` });
+      if (late > grace) flags.push({ bad: 1, t: `${Math.round(late / T.MIN)} min late` });
+      if (last.out_at && w.end - last.out_at > grace && now > last.out_at) flags.push({ bad: 1, t: `Left ${Math.round((w.end - T.floorMin(last.out_at)) / T.MIN)} min early` });
+    }
+    if (sh.some((s) => !used.has(s.id))) flags.push({ bad: 1, t: 'Not on the schedule' });
+    if (sh.some((s) => shiftView(s).forgot)) flags.push({ bad: 1, t: 'Forgot to clock out' });
+    if (!pl.length && !sh.length) continue;
+    rows.push({ id: p.id, name: p.name, color: p.color, plan: pl.map(({ start, end }) => ({ start, end })), shifts: sh.map(shiftView), flags });
+  }
+  rows.sort((a, b) => ((a.plan[0] || a.shifts[0] || {}).start || a.shifts[0]?.in_at || 0) - ((b.plan[0] || {}).start || b.shifts[0]?.in_at || 0));
+  return rows;
+}
+const nowIn = () => { const n = new Map(everyone().map((p) => [p.id, p])); return db.prepare('SELECT * FROM shifts WHERE out_at IS NULL AND stuck = 0 AND deleted_at IS NULL ORDER BY in_at').all().map((s) => ({ ...shiftView(s), name: (n.get(s.user_id) || {}).name || '?', color: (n.get(s.user_id) || {}).color })); };
+function mine(uid) {
+  const s = settings(), today = T.parts(Date.now()).date, wk = T.weekOf(today, s.week_start), o = openShift(uid), r = report(wk, T.addDays(wk, 6), uid).people[0];
+  const p = T.periodFor(today, s);
+  return { now: Date.now(), open: o ? shiftView(o) : null, week: r ? r.reg + r.ot : 0, today,
+    shifts: shiftsIn(T.addDays(today, -21), today, uid).reverse().map((x) => ({ ...shiftView(x), min: x.out_at ? T.segments(x.in_at, x.out_at).reduce((a, g) => a + g.min, 0) : 0 })),
+    period: p, fixes: db.prepare('SELECT * FROM fixes WHERE user_id = ? ORDER BY id DESC LIMIT 15').all(uid) };
+}
+
+// ---- web ----
+const app = express();
+app.set('trust proxy', 'loopback');
+app.disable('x-powered-by');
+app.use((req, res, next) => { res.set({ 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin', 'Content-Security-Policy': "frame-ancestors 'none'" }); next(); });
+app.use(express.json({ limit: '20kb' }));
+const r = express.Router();
+const allowed = (u) => !!u && (PRIVATE ? ONLY.includes(u.id) : true);
+const hidden = (res) => res.status(404).type('text').send('Page not found');
+function who(req, res, next) {
+  const u = mpauth.userFrom(req, res, users, AUTH);
+  if (!u) return res.status(401).json({ error: 'Not signed in' });
+  if (!allowed(u)) return hidden(res);
+  req.user = u;
+  next();
+}
+const admin = (req, res, next) => who(req, res, () => (req.user.is_admin ? next() : res.status(403).json({ error: 'Admins only' })));
+const cookie = (req, name) => { for (const c of String(req.headers.cookie || '').split(';')) { const i = c.indexOf('='); if (c.slice(0, i).trim() === name) return c.slice(i + 1).trim(); } return ''; };
+const hash = (t) => crypto.createHash('sha256').update(t).digest('hex');
+function deviceOf(req) {
+  const t = cookie(req, DEV), d = t && db.prepare('SELECT * FROM devices WHERE token = ? AND revoked_at IS NULL').get(hash(t));
+  if (d && Date.now() - (d.last_seen || 0) > 60000) db.prepare('UPDATE devices SET last_seen = ? WHERE id = ?').run(Date.now(), d.id);
+  return d || null;
+}
+const kiosk = (req, res, next) => { req.device = deviceOf(req); if (!req.device) return res.status(401).json({ error: 'This iPad isn’t set up as a clock any more. Ask an admin.' }); next(); };
+
+// The Pack asks this to decide whether to show the tile.
+r.get('/api/tile', (req, res) => { const u = mpauth.userFrom(req, res, users, AUTH); if (!allowed(u)) return hidden(res); res.json({ title: 'Timeclock', text: PRIVATE ? 'Being built: only you can see this' : 'Clock in and out, and your hours' }); });
+r.get(['/', '/index.html'], (req, res) => { const u = mpauth.userFrom(req, res, users, AUTH); if (!u) return res.redirect('/'); if (!allowed(u)) return hidden(res); res.sendFile(path.join(PUB, 'index.html')); });
+r.get('/kiosk', (req, res) => (deviceOf(req) ? res.sendFile(path.join(PUB, 'kiosk.html')) : res.redirect('/')));
+r.get(/^\/(app|kiosk|common)\.(js|css)$/, (req, res) => (deviceOf(req) || allowed(mpauth.userFrom(req, res, users, AUTH)) ? res.sendFile(path.join(PUB, req.path)) : hidden(res)));
+
+r.all('/api/ping', who, mpauth.pingRoute(users, AUTH));
+r.get('/api/me', who, (req, res) => res.json({ id: req.user.id, name: req.user.name, admin: !!req.user.is_admin, on: !!(person(req.user.id) || {}).on, private: PRIVATE }));
+r.get('/api/mine', who, h((req, res) => res.json(mine(req.user.id))));
+r.post('/api/punch', who, h((req, res) => {
+  const p = onClock(req.user.id), s = settings(), b = req.body || {};
+  if (!s.phones) throw err(403, 'Clocking in from a phone is turned off. Please use the iPad at work.');
+  if (s.lat == null) throw err(403, 'The building’s location isn’t set yet. Please use the iPad at work.');
+  const lat = Number(b.lat), lng = Number(b.lng), acc = Number(b.accuracy);
+  if (b.lat == null || b.lng == null || ![lat, lng, acc].every(Number.isFinite) || Math.abs(lat) > 90 || Math.abs(lng) > 180 || acc < 0) throw err(400, 'Your phone didn’t send its location. Allow location for this site and try again.');
+  if (acc > 500) throw err(403, 'Your phone isn’t sure where it is. Turn on Precise Location, or use the iPad at work.');
+  const d = T.meters(s.lat, s.lng, lat, lng);
+  // Phones are often a little off, so up to 75 m of the phone's own margin is allowed.
+  if (d - Math.min(acc, 75) > s.radius) throw err(403, `You need to be at Mother Puppers to clock ${b.action === 'out' ? 'out' : 'in'}. Your phone says you’re about ${d > 1600 ? `${(d / 1609).toFixed(1)} miles` : `${Math.round(d * 3.281 / 10) * 10} feet`} away.`);
+  res.json({ ...punch(p.id, b.action, 'phone'), mine: mine(p.id) });
+}));
+r.post('/api/fix', who, h((req, res) => { onClock(req.user.id); askFix(req.user.id, req.body || {}); res.json(mine(req.user.id)); }));
+
+// ---- shared iPad: name + PIN each time, nothing stays signed in ----
+const tries = new Map();
+function byPin(req) {
+  const b = req.body || {}, p = onClock(b.user_id), k = p.id, t = tries.get(k) || { n: 0, until: 0 };
+  if (t.until > Date.now()) throw err(429, 'Too many wrong PINs. Wait a minute and try again.');
+  if (!p.pin) throw err(403, 'You don’t have a PIN yet. Ask an admin to set one.');
+  if (!/^\d{4}$/.test(String(b.pin)) || !mpauth.checkPassword(b.pin, p.pin)) {
+    t.n += 1;
+    if (t.n >= 5) { t.n = 0; t.until = Date.now() + 60000; }
+    tries.set(k, t);
+    throw err(403, 'Wrong PIN. Try again.');
+  }
+  tries.delete(k);
+  return p;
+}
+r.get('/api/kiosk', kiosk, (req, res) => { const inn = new Map(nowIn().map((s) => [s.name, s])); res.json({ v: BOOT, now: Date.now(), device: req.device.name, people: everyone().filter((p) => p.on).map((p) => ({ id: p.id, name: p.name, color: p.color, in: !!(inn.get(p.name) && !inn.get(p.name).forgot), pin: !!p.pin })) }); });
+r.post('/api/kiosk/check', kiosk, h((req, res) => { const p = byPin(req); res.json({ name: p.name, ...mine(p.id) }); }));
+r.post('/api/kiosk/punch', kiosk, h((req, res) => { const p = byPin(req); res.json({ name: p.name, ...punch(p.id, req.body.action, 'iPad'), week: mine(p.id).week }); }));
+r.post('/api/kiosk/fix', kiosk, h((req, res) => { const p = byPin(req); askFix(p.id, req.body); res.json({ ok: true }); }));
+
+// ---- admins ----
+r.get('/api/today', admin, h((req, res) => { const today = T.parts(Date.now()).date, d = T.isDate(req.query.date) ? req.query.date : today; res.json({ date: d, today, now: Date.now(), in: nowIn(), rows: day(d) }); }));
+const range = (q) => { const s = settings(); if (T.isDate(q.from) && T.isDate(q.to) && q.to >= q.from) return { from: q.from, to: q.to }; return T.periodFor(T.isDate(q.date) ? q.date : T.parts(Date.now()).date, s); };
+r.get('/api/hours', admin, h((req, res) => { const p = range(req.query), s = settings(); res.json({ ...report(p.from, p.to), prev: T.addDays(p.from, -1), next: T.addDays(p.to, 1), ot_hours: s.ot_hours, period_set: s.period_set, staff: everyone().filter((x) => x.on).map(({ id, name }) => ({ id, name })) }); }));
+r.get('/api/hours.xlsx', admin, h(async (req, res) => {
+  const X = require('exceljs'), p = range(req.query), d = report(p.from, p.to), wb = new X.Workbook(), hrs = (m) => Math.round(m / 60 * 100) / 100;
+  const sheet = (name, cols, rows) => { const w = wb.addWorksheet(name, { views: [{ state: 'frozen', ySplit: 1 }] }); w.columns = cols.map(([header, width, numFmt]) => ({ header, width, style: numFmt ? { numFmt } : {} })); rows.forEach((x) => w.addRow(x)); w.getRow(1).font = { bold: true }; return w; };
+  const note = (x) => [x.forgot ? 'Needs an end time (not counted)' : x.open ? 'Still clocked in (not counted)' : '', x.edited ? 'Corrected by an admin' : ''].filter(Boolean).join('; ');
+  sheet('Totals', [['Employee', 24], ['Regular hours', 15, '0.00'], ['Overtime hours', 15, '0.00'], ['Total hours', 13, '0.00'], ['Check', 34]], d.people.map((x) => [x.name, hrs(x.reg), hrs(x.ot), hrs(x.reg + x.ot), x.open ? `${x.open} shift(s) without an end time` : '']));
+  sheet('Shifts', [['Employee', 24], ['Start date', 12], ['Clock in', 10], ['End date', 12], ['Clock out', 10], ['Regular hours', 14, '0.00'], ['Overtime hours', 14, '0.00'], ['Note', 40]],
+    d.people.flatMap((x) => x.shifts.map((y) => [x.name, y.in.date, y.in.time, y.out ? y.out.date : '', y.out ? y.out.time : '', hrs(y.reg), hrs(y.ot), note(y)])));
+  res.set({ 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Content-Disposition': `attachment; filename="Mother Puppers hours ${p.from} to ${p.to}.xlsx"` });
+  res.send(Buffer.from(await wb.xlsx.writeBuffer()));
+}));
+const why = (b) => { const w = text(b.reason, 500, 'The reason'); if (!w) throw err(400, 'Say why, so there’s a record'); return `Reason: “${w}”`; };
+r.post('/api/shifts', admin, h((req, res) => { const b = req.body || {}, p = person(b.user_id), t = readTimes(b); if (!p) throw err(400, 'Pick a person'); db.transaction(() => saveShift(p.id, null, t.inAt, t.outAt, req.user.id, why(b)))(); res.json({ ok: true }); }));
+r.put('/api/shifts/:id', admin, h((req, res) => { const b = req.body || {}, s = getShift(req.params.id), t = readTimes(b); db.transaction(() => saveShift(s.user_id, s.id, t.inAt, t.outAt, req.user.id, why(b)))(); res.json({ ok: true }); }));
+r.delete('/api/shifts/:id', admin, h((req, res) => { const s = getShift(req.params.id), w = why(req.body || {}); db.transaction(() => { db.prepare('UPDATE shifts SET deleted_at = ? WHERE id = ?').run(Date.now(), s.id); db.prepare("UPDATE fixes SET status = 'denied', note = 'The shift was removed', decided_by = ?, decided_at = ? WHERE shift_id = ? AND status = 'pending'").run(req.user.id, Date.now(), s.id); history(req.user.id, s.user_id, `Removed ${when(s.in_at)} – ${when(s.out_at)}. ${w}`); })(); res.json({ ok: true }); }));
+r.get('/api/fixes', admin, h((req, res) => {
+  const n = new Map(everyone().map((p) => [p.id, p.name])), nm = (id) => (id ? n.get(id) || `#${id}` : '');
+  const list = db.prepare("SELECT f.*, s.in_at AS was_in, s.out_at AS was_out FROM fixes f LEFT JOIN shifts s ON s.id = f.shift_id ORDER BY f.status != 'pending', f.id DESC LIMIT 60").all();
+  res.json({ fixes: list.map((f) => ({ ...f, name: nm(f.user_id), by: nm(f.decided_by) })), history: db.prepare('SELECT * FROM history ORDER BY id DESC LIMIT 100').all().map((x) => ({ at: x.at, by: nm(x.by_id), name: nm(x.user_id), what: x.what })) });
+}));
+r.post('/api/fixes/:id', admin, h((req, res) => { decide(req.params.id, req.body || {}, req.user); res.json({ ok: true }); }));
+r.get('/api/setup', admin, h((req, res) => res.json({ settings: settings(), here: !!deviceOf(req), people: everyone().filter((p) => p.active).map((p) => ({ ...p, pin: !!p.pin })),
+  devices: db.prepare('SELECT id, name, created_at, last_seen FROM devices WHERE revoked_at IS NULL ORDER BY id').all(),
+  sched: sched.prepare('SELECT id, name, user_id FROM people WHERE active = 1 AND is_open = 0 ORDER BY sort').all() })));
+const SETTING = { grace: 'minutes late', radius: 'phone distance', ot_hours: 'overtime hours', week_start: 'work week', period_type: 'pay period', phones: 'clocking in by phone', lat: 'building location' };
+r.put('/api/settings', admin, h((req, res) => {
+  const b = req.body || {}, put = {}, num = (k, lo, hi, what) => { if (b[k] === undefined) return; const n = Number(b[k]); if (b[k] === null || b[k] === '' || !Number.isFinite(n) || n < lo || n > hi) throw err(400, `${what} should be from ${lo} to ${hi}`); put[k] = n; };
+  num('grace', 0, 60, 'Minutes late'); num('radius', 30, 2000, 'Distance'); num('ot_hours', 1, 168, 'Overtime hours'); num('week_start', 0, 6, 'Week start');
+  if (b.lat !== undefined) { num('lat', -90, 90, 'Latitude'); num('lng', -180, 180, 'Longitude'); if (put.lng === undefined) throw err(400, 'Location is incomplete'); put.place_set = 1; }
+  if (b.phones !== undefined) put.phones = b.phones ? 1 : 0;
+  if (b.period_type !== undefined) {
+    if (!['weekly', 'biweekly', 'semimonthly', 'monthly'].includes(b.period_type)) throw err(400, 'Pick a pay period');
+    put.period_type = b.period_type; put.period_set = 1;
+    if (/weekly/.test(b.period_type)) { if (!T.isDate(b.period_anchor)) throw err(400, 'Enter the first day of any pay period'); put.period_anchor = b.period_anchor; }
+  }
+  db.transaction(() => { for (const k of Object.keys(put)) set(k, put[k]); history(req.user.id, null, `Changed settings: ${[...new Set(Object.keys(put).map((k) => SETTING[k]).filter(Boolean))].join(', ')}`); })();
+  res.json({ ok: true });
+}));
+r.put('/api/people/:id', admin, h((req, res) => {
+  const p = person(req.params.id), b = req.body || {};
+  if (!p || !p.active) throw err(404, 'Not found');
+  db.prepare('INSERT OR IGNORE INTO people (user_id) VALUES (?)').run(p.id);
+  if (b.on !== undefined) { if (!b.on && openShift(p.id)) throw err(409, `${p.name} is clocked in. Clock them out first.`); db.prepare('UPDATE people SET on_clock = ? WHERE user_id = ?').run(b.on ? 1 : 0, p.id); history(req.user.id, p.id, b.on ? 'Turned on for the timeclock' : 'Turned off for the timeclock'); }
+  if (b.pin !== undefined) { if (!/^\d{4}$/.test(String(b.pin))) throw err(400, 'A PIN is 4 numbers'); db.prepare('UPDATE people SET pin = ?, pin_at = ? WHERE user_id = ?').run(mpauth.hashPassword(b.pin), Date.now(), p.id); tries.delete(p.id); history(req.user.id, p.id, 'Set a new PIN'); }
+  if (b.sched_person !== undefined) db.prepare('UPDATE people SET sched_person = ? WHERE user_id = ?').run(Number(b.sched_person) || null, p.id);
+  res.json({ ok: true });
+}));
+// Makes the browser this is tapped on a clock, and signs the admin out of that browser only.
+r.post('/api/devices', admin, h((req, res) => {
+  const name = text((req.body || {}).name, 60, 'The name') || 'Front iPad', token = crypto.randomBytes(32).toString('base64url');
+  db.prepare('INSERT INTO devices (name, token, created_by, created_at) VALUES (?, ?, ?, ?)').run(name, hash(token), req.user.id, Date.now());
+  history(req.user.id, null, `Set up “${name}” as a clock`);
+  res.cookie(DEV, token, { path: '/timeclock', httpOnly: true, sameSite: 'strict', secure: process.env.COOKIE_SECURE === '1', maxAge: 5 * 365 * 86400000 });
+  mpauth.clear(res);
+  res.json({ ok: true });
+}));
+r.delete('/api/devices/:id', admin, h((req, res) => { const d = db.prepare('SELECT * FROM devices WHERE id = ? AND revoked_at IS NULL').get(Number(req.params.id)); if (!d) throw err(404, 'Not found'); db.prepare('UPDATE devices SET revoked_at = ? WHERE id = ?').run(Date.now(), d.id); history(req.user.id, null, `Turned off the clock “${d.name}”`); res.json({ ok: true }); }));
+
+app.get('/timeclock', (req, res, next) => (req.path === '/timeclock' ? res.redirect('/timeclock/') : next()));
+app.use('/timeclock', r);
+app.use((req, res) => hidden(res));
+app.use((e, req, res, next) => { if (!e.status) console.error(e); res.status(e.status || 500).json({ error: e.status && e.status < 500 ? e.message : 'Something went wrong' }); });   // eslint-disable-line no-unused-vars
+app.listen(PORT, '127.0.0.1', () => console.log(`motherpuppers-timeclock on 127.0.0.1:${PORT}${PRIVATE ? ` (only logins ${ONLY})` : ''}`));

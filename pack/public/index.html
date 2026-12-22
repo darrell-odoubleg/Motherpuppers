@@ -148,6 +148,7 @@ const $ = (id) => document.getElementById(id);
 const WEBSITE_EDITOR = 'https://new.motherpuppers.net/admin/';
 function showLogin(msg) {
   mpNotes.off();
+  if ($('tcTile')) $('tcTile').remove();
   if ($('nDlg').open) $('nDlg').close();
   $('home').classList.add('hidden');
   if (!$('login').classList.contains('hidden')) return;
@@ -176,8 +177,22 @@ async function boot() {
   $('login').classList.add('hidden');
   $('home').classList.remove('hidden');
   loadNotices();
+  timeclockTile(!!me.is_admin);
   mpNotes.section = $('aNotes');   // owners' notes (shared/notes.js)
   if (me.is_admin) mpNotes.on(me.name);
+}
+
+// Timeclock (2026-12-22): being built, so the timeclock app itself says who gets the tile (only
+// Darrell for now). When it opens to staff, ask for everyone, not just owners.
+async function timeclockTile(ask) {
+  const old = $('tcTile');
+  if (old) old.remove();
+  const res = ask && await fetch('/timeclock/api/tile', { cache: 'no-store' }).catch(() => null);
+  if (!res || !res.ok || $('home').classList.contains('hidden') || $('tcTile')) return;
+  const t = await res.json();
+  document.querySelector('.tiles').insertAdjacentHTML('beforeend', `<a class="tile" id="tcTile" href="/timeclock/">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>
+    <b>${escH(t.title)}</b><span>${escH(t.text)}</span></a>`);
 }
 
 // ---- notices (served by the HR portal app; nginx sends /api/notices/ there) ----

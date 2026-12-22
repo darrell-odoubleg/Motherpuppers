@@ -1,0 +1,36 @@
+* { box-sizing: border-box; }
+body { margin: 0; background: #f7f5fa; color: #2a2a2a; font: 18px/1.4 -apple-system, system-ui, "Segoe UI", Roboto, sans-serif; -webkit-tap-highlight-color: transparent; -webkit-user-select: none; user-select: none; -webkit-text-size-adjust: 100%; }
+.hidden { display: none !important; }
+.top { background: #fff; border-bottom: 4px solid #7357a4; padding: 10px 20px; overflow: hidden; }
+.top img { width: 118px; height: auto; float: left; }
+.clock { float: right; text-align: right; }
+.clock b { display: block; font-size: 38px; line-height: 1.1; color: #7357a4; }
+.clock span { color: #6b6775; }
+.bar { background: #b42318; color: #fff; padding: 12px 20px; font-weight: 700; text-align: center; }
+.pane { max-width: 960px; margin: 0 auto; padding: 22px 16px; text-align: center; }
+.narrow { max-width: 460px; }
+h1 { margin: 0 0 12px; font-size: 30px; color: #7357a4; }
+p { margin: 0 0 14px; }
+.name { display: inline-block; vertical-align: top; width: 206px; margin: 8px; padding: 22px 10px 16px; background: #fff; color: #2a2a2a; border: 1px solid #d9d2e4; border-bottom: 7px solid #999; border-radius: 14px; font: inherit; font-size: 24px; font-weight: 700; cursor: pointer; }
+.name small { display: block; font-size: 15px; font-weight: 600; color: #6b6775; margin-top: 4px; }
+.name.on small { color: #1f7a4d; }
+.dots { height: 26px; margin-bottom: 4px; }
+.dots i { display: inline-block; width: 20px; height: 20px; margin: 0 8px; border: 2px solid #7357a4; border-radius: 50%; }
+.dots i.f { background: #7357a4; }
+.err { color: #b42318; font-weight: 700; min-height: 28px; margin: 4px 0; }
+.pad { max-width: 330px; margin: 0 auto; }
+.pad button { vertical-align: top; width: 94px; height: 74px; margin: 6px; border: 1px solid #d9d2e4; border-radius: 14px; background: #fff; color: #2a2a2a; font: inherit; font-size: 30px; font-weight: 700; cursor: pointer; }
+.pad button:active, .name:active { background: #ece5f7; }
+.pad .word { font-size: 18px; }
+.big { display: block; width: 100%; padding: 24px; margin: 12px 0; border: 0; border-radius: 16px; background: #1f7a4d; color: #fff; font: inherit; font-size: 30px; font-weight: 800; cursor: pointer; }
+.big.out { background: #b42318; }
+#fixForm .big { font-size: 22px; padding: 16px; background: #7357a4; }
+.big:disabled { opacity: .5; }
+.plain { display: block; width: 100%; padding: 14px; margin: 10px 0 0; border: 1px solid #cfc7db; border-radius: 12px; background: none; color: #2a2a2a; font: inherit; font-weight: 700; cursor: pointer; }
+.tick { width: 92px; height: 92px; margin: 10px auto 16px; border-radius: 50%; background: #1f7a4d; color: #fff; font-size: 58px; line-height: 92px; }
+form { text-align: left; -webkit-user-select: text; user-select: text; }
+label { display: block; font-size: 15px; font-weight: 700; margin-bottom: 10px; }
+input, select { display: block; width: 100%; min-height: 46px; margin-top: 4px; padding: 9px 10px; border: 1px solid #cfc7db; border-radius: 9px; background: #fff; color: #2a2a2a; font: inherit; font-size: 17px; -webkit-appearance: none; }
+.pair { overflow: hidden; }
+.pair label { float: left; width: 55%; padding-right: 10px; }
+.pair label + label { width: 45%; padding-right: 0; }

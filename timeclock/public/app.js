@@ -1,0 +1,161 @@
+// Timeclock pages. Owners: Today, Hours, Fix requests, Setup and My clock. Staff (later): My clock.
+(function () {
+  'use strict';
+  var $ = TC.$, esc = TC.esc, view = $('view'), me = null, tab = '', timer = null, hoursDate = '', dayDate = '', seq = 0;
+  var TABS = [['today', 'Today'], ['hours', 'Hours'], ['fixes', 'Fix requests'], ['mine', 'My clock'], ['setup', 'Setup']];
+  function each(root, sel, fn) { Array.prototype.forEach.call(root.querySelectorAll(sel), fn); }
+  function toast(t) { $('toast').textContent = t; TC.show($('toast'), true); clearTimeout(timer); timer = setTimeout(function () { TC.show($('toast'), false); }, 3500); }
+  function out() { location.href = '/'; }
+  function fail(msg, code) { if (code === 401 || code === 404 && !me) out(); else toast(msg); }
+  // Loads a tab's data; an answer that arrives after switching tabs is dropped.
+  function get(url, fn) { var n = ++seq; TC.call('GET', url, null, function (r) { if (n === seq) fn(r); }, function (msg, code) { if (code === 401) return out(); if (n === seq) view.innerHTML = '<div class="card bad">' + esc(msg) + '</div>'; }); }
+  function send(method, url, body, fn) { TC.call(method, url, body, fn, fail); }
+  // Pop-up form: fields html, then save(form, done, error)
+  function box(title, html, save, opts) {
+    opts = opts || {};
+    $('boxHead').textContent = title;
+    var f = $('boxForm');
+    f.innerHTML = html + '<div class="err" role="alert"></div><div class="acts">' + (opts.del ? '<button type="button" class="btn no left" data-del>' + opts.del + '</button>' : '') + '<button type="button" class="btn" data-x>Cancel</button><button class="btn main">' + (opts.ok || 'Save') + '</button></div>';
+    var lock = function (on) { each(f, 'button', function (b) { b.disabled = on; }); };
+    var bad = function (m, code) { if (code === 401) return out(); lock(false); f.querySelector('.err').textContent = m; };
+    var done = function (msg) { TC.show($('shade'), false); f.innerHTML = ''; if (msg) toast(msg); };
+    f.onsubmit = function (e) { e.preventDefault(); f.querySelector('.err').textContent = ''; lock(true); save(f, done, bad); };
+    f.querySelector('[data-x]').onclick = function () { done(); };
+    if (opts.del) f.querySelector('[data-del]').onclick = function () { lock(true); opts.onDel(f, done, bad); };
+    TC.show($('shade'), true);
+  }
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !$('shade').classList.contains('hidden')) $('boxForm').querySelector('[data-x]').click(); });
+  function name(p) { return '<span class="dot" style="background:' + esc(p.color) + '"></span><b>' + esc(p.name) + '</b>'; }
+  function span(s) { return TC.t12(s['in'].time) + ' – ' + (s.out ? (s.out.date !== s['in'].date ? TC.day(s.out.date) + ' ' : '') + TC.t12(s.out.time) : s.open ? '<span class="good">now</span>' : '<span class="bad">no clock out</span>'); }
+
+  // ---- My clock ----
+  function mine() { get('mine', drawMine); }
+  function drawMine(r) {
+    var o = r.open, on = o && o.open;
+    view.innerHTML = '<div class="card mid">' + (me.on ? '<h2>' + (on ? 'You’re clocked in' : 'You’re not clocked in') + '</h2><div>' + (on ? 'Since ' + (o['in'].date === r.today ? '' : TC.day(o['in'].date) + ', ') + TC.t12(o['in'].time) : o ? '<span class="bad">You didn’t clock out after ' + TC.day(o['in'].date) + ', ' + TC.t12(o['in'].time) + '. Send in when you left, below.</span>' : '') + '</div><button type="button" class="punch' + (on ? ' out' : '') + '" id="go">' + (on ? 'Clock out' : 'Clock in') + '</button><div class="err" id="goErr" role="alert"></div><div class="muted">Your phone’s location is checked only when you tap this button.</div>'
+      : '<h2>You’re not on the timeclock</h2><div>' + (me.admin ? 'Turn yourself on under Setup to try it.' : 'Ask an admin to set you up.') + '</div>') + '<p>This week so far: <b>' + TC.hm(r.week) + '</b></p></div>'
+      + (r.fixes.length ? '<div class="card"><h2>My fix requests</h2><table>' + r.fixes.map(function (f) { return '<tr><td>' + TC.when(f.want_in) + ' – ' + (f.want_out ? TC.time(f.want_out) : 'still working') + '<div class="muted">' + esc(f.reason) + (f.note ? '<br>Admin: ' + esc(f.note) : '') + '</div></td><td class="n">' + ({ pending: 'Waiting', approved: '<span class="good">Approved</span>', denied: '<span class="bad">Not approved</span>' }[f.status]) + '</td></tr>'; }).join('') + '</table></div>' : '')
+      + '<div class="card"><h2>My last 3 weeks</h2>' + (r.shifts.length ? '<table>' + r.shifts.map(function (s) { return '<tr><td>' + TC.day(s['in'].date) + '<div class="muted">' + span(s) + (s.edited ? ' · corrected' : '') + '</div></td><td class="n">' + (s.out ? TC.hm(s.min) : '') + '</td><td class="n"><button type="button" class="btn sm" data-fix="' + s.id + '">Fix</button></td></tr>'; }).join('') + '</table>' : '<p class="muted">No shifts yet.</p>') + '<p><button type="button" class="btn" data-fix="">Add a shift I missed</button></p></div>';
+    if ($('go')) $('go').onclick = function () { phonePunch(on ? 'out' : 'in'); };
+    each(view, '[data-fix]', function (b) { b.onclick = function () {
+      var s = r.shifts.filter(function (x) { return String(x.id) === b.getAttribute('data-fix'); })[0];
+      box(s ? 'Fix this shift' : 'Add a shift', '<p class="muted">Enter the times you really worked. An admin has to approve it.</p>' + TC.timeBoxes(s, r.today) + '<label>What happened? <input name="reason" maxlength="500" placeholder="Forgot to clock out"></label>', function (f, done, bad) {
+        var d = TC.readBoxes(f); d.reason = f.elements.reason.value; d.shift_id = s ? s.id : null;
+        TC.call('POST', 'fix', d, function (x) { done('Sent to an admin'); drawMine(x); }, bad);
+      }, { ok: 'Send' });
+    }; });
+  }
+  function phonePunch(action) {
+    var b = $('go'), label = b.textContent;
+    var stop = function (m) { b.disabled = false; b.textContent = label; $('goErr').textContent = m; };
+    $('goErr').textContent = ''; b.disabled = true; b.textContent = 'Checking where you are…';
+    if (!navigator.geolocation) return stop('This device can’t share its location. Use the iPad at work.');
+    navigator.geolocation.getCurrentPosition(function (p) {
+      TC.call('POST', 'punch', { action: action, lat: p.coords.latitude, lng: p.coords.longitude, accuracy: p.coords.accuracy }, function (r) { toast((action === 'in' ? 'Clocked in at ' : 'Clocked out at ') + TC.time(r.at)); if (tab === 'mine') drawMine(r.mine); }, function (m, code) { if (code === 401) return out(); stop(m); });
+    }, function (e) { stop(e.code === 1 ? 'Location is turned off for this site. Turn it on in your phone’s settings, or use the iPad at work.' : 'Couldn’t find your location. Try again, or use the iPad at work.'); }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
+  }
+
+  // ---- Today ----
+  function today() {
+    get('today' + (dayDate ? '?date=' + dayDate : ''), function (r) {
+      view.innerHTML = '<div class="card"><h2>Clocked in now (' + r['in'].length + ')</h2>' + (r['in'].length ? '<table>' + r['in'].map(function (s) { return '<tr><td>' + name(s) + '</td><td>Since ' + (s['in'].date === r.today ? '' : TC.day(s['in'].date) + ', ') + TC.t12(s['in'].time) + (s.forgot ? ' <span class="bad">Forgot to clock out?</span>' : '') + '</td><td class="n muted">' + esc(s.in_how) + '</td></tr>'; }).join('') + '</table>' : '<p class="muted">Nobody is clocked in.</p>') + '</div>'
+        + '<div class="card"><div class="bar"><button type="button" class="btn" data-go="-1" aria-label="Day before">←</button> <h2>' + TC.day(r.date) + '</h2><button type="button" class="btn" data-go="1" aria-label="Day after">→</button>' + (r.date !== r.today ? '<button type="button" class="btn" data-go="0">Today</button>' : '') + '</div>'
+        + (r.rows.length ? '<div class="scroll"><table><tr><th>Who</th><th>Scheduled</th><th>Clocked</th><th></th></tr>' + r.rows.map(function (p) {
+          return '<tr><td>' + name(p) + '</td><td>' + (p.plan.map(function (w) { return TC.time(w.start) + ' – ' + TC.time(w.end); }).join('<br>') || '<span class="muted">Not scheduled</span>') + '</td><td>' + (p.shifts.map(span).join('<br>') || '<span class="muted">–</span>') + '</td><td>' + (p.flags.map(function (f) { return '<div class="' + (f.bad ? 'bad' : 'muted') + '">' + esc(f.t) + '</div>'; }).join('') || '<span class="good">On time</span>') + '</td></tr>';
+        }).join('') + '</table></div>' : '<p class="muted">Nobody was scheduled or clocked in.</p>') + '</div>';
+      each(view, '[data-go]', function (b) { b.onclick = function () { var n = Number(b.getAttribute('data-go')); dayDate = n ? shiftDay(r.date, n) : ''; today(); }; });
+    });
+  }
+  function shiftDay(d, n) { var a = d.split('-'), x = new Date(Date.UTC(Number(a[0]), Number(a[1]) - 1, Number(a[2]) + n)); return x.toISOString().slice(0, 10); }
+
+  // ---- Hours ----
+  function editShift(staff, s, uid, done0) {
+    var body = function (f) { var d = TC.readBoxes(f); d.reason = f.elements.reason.value; if (!s) d.user_id = f.elements.user_id.value; return d; };
+    box(s ? 'Change this shift' : 'Add a shift', (s ? '' : '<label>Who <select name="user_id">' + staff.map(function (p) { return '<option value="' + p.id + '">' + esc(p.name) + '</option>'; }).join('') + '</select></label>') + TC.timeBoxes(s, TC.parts(Date.now()).date) + '<label>Why <input name="reason" maxlength="500" placeholder="Kept with the record"></label>',
+      function (f, done, bad) { TC.call(s ? 'PUT' : 'POST', 'shifts' + (s ? '/' + s.id : ''), body(f), function () { done('Saved'); done0(); }, bad); },
+      s ? { del: 'Remove', onDel: function (f, done, bad) { if (!f.elements.reason.value) return bad('Say why first, so there’s a record'); if (!confirm('Remove this shift?')) return bad(''); TC.call('DELETE', 'shifts/' + s.id, { reason: f.elements.reason.value }, function () { done('Removed'); done0(); }, bad); } } : {});
+  }
+  function hours() {
+    get('hours' + (hoursDate ? '?date=' + hoursDate : ''), function (r) {
+      var reg = 0, ot = 0, open = 0;
+      r.people.forEach(function (p) { reg += p.reg; ot += p.ot; open += p.open; });
+      var y = r.to.slice(0, 4);
+      view.innerHTML = '<div class="bar"><button type="button" class="btn" data-d="' + r.prev + '" aria-label="Pay period before">←</button> <h2>' + TC.day(r.from) + ' – ' + TC.day(r.to) + ', ' + y + '</h2><button type="button" class="btn" data-d="' + r.next + '" aria-label="Pay period after">→</button><button type="button" class="btn" data-d="">This pay period</button></div>'
+        + (r.period_set ? '' : '<div class="warn noprint">These dates are a guess at your pay period. Set the real one under Setup.</div>')
+        + (open || r.pending ? '<div class="warn">Before payroll: ' + [open ? open + ' shift' + (open > 1 ? 's have' : ' has') + ' no end time and ' + (open > 1 ? 'aren’t' : 'isn’t') + ' counted' : '', r.pending ? r.pending + ' fix request' + (r.pending > 1 ? 's are' : ' is') + ' waiting' : ''].filter(Boolean).join('; ') + '.</div>' : '')
+        + '<div class="bar noprint"><button type="button" class="btn main" id="add">+ Add a shift</button><button type="button" class="btn" id="print">Print</button><a class="btn" href="/timeclock/api/hours.xlsx?from=' + r.from + '&to=' + r.to + '">Spreadsheet</a></div>'
+        + '<div class="card"><h2>Total hours</h2>' + (r.people.length ? '<div class="scroll"><table><tr><th>Employee</th><th class="n">Regular</th><th class="n">Overtime</th><th class="n">Total</th></tr>' + r.people.map(function (p) { return '<tr><td>' + name(p) + (p.open ? ' <span class="bad">*</span>' : '') + '</td><td class="n">' + TC.dec(p.reg) + '</td><td class="n' + (p.ot ? ' bad' : '') + '">' + TC.dec(p.ot) + '</td><td class="n"><b>' + TC.dec(p.reg + p.ot) + '</b></td></tr>'; }).join('') + '<tr><td><b>Everyone</b></td><td class="n"><b>' + TC.dec(reg) + '</b></td><td class="n"><b>' + TC.dec(ot) + '</b></td><td class="n"><b>' + TC.dec(reg + ot) + '</b></td></tr></table></div>' : '<p class="muted">No hours in this pay period.</p>') + '<p class="muted">Overtime is time over ' + r.ot_hours + ' hours in a work week.' + (open ? ' * has a shift with no end time.' : '') + '</p></div>'
+        + r.people.map(function (p) { return '<div class="card"><h2>' + esc(p.name) + '</h2><div class="scroll"><table>' + p.shifts.map(function (s) { return '<tr><td>' + TC.day(s['in'].date) + '</td><td>' + span(s) + (s.edited ? ' <span class="muted">corrected</span>' : '') + '</td><td class="n">' + (s.out ? TC.dec(s.reg + s.ot) + (s.ot ? '<div class="bad">' + TC.dec(s.ot) + ' overtime</div>' : '') : '') + '</td><td class="n noprint"><button type="button" class="btn sm" data-s="' + s.id + '">Change</button></td></tr>'; }).join('') + '</table></div></div>'; }).join('')
+        + (r.people.length ? '<div class="printonly">Printed ' + TC.when(Date.now()) + '</div>' : '');
+      each(view, '[data-d]', function (b) { b.onclick = function () { hoursDate = b.getAttribute('data-d'); hours(); }; });
+      each(view, '[data-s]', function (b) { b.onclick = function () { var s; r.people.forEach(function (p) { p.shifts.forEach(function (x) { if (String(x.id) === b.getAttribute('data-s')) s = x; }); }); editShift(r.staff, s, null, hours); }; });
+      $('add').onclick = function () { editShift(r.staff, null, null, hours); };
+      $('print').onclick = function () { window.print(); };
+    });
+  }
+
+  // ---- Fix requests ----
+  function badge() { if (me.admin) TC.call('GET', 'fixes', null, function (r) { var n = r.fixes.filter(function (f) { return f.status === 'pending'; }).length; $('fixN').textContent = n; TC.show($('fixN'), n > 0); }, function () {}); }
+  function range(a, b) { return TC.when(a) + ' – ' + (b ? (TC.parts(a).date === TC.parts(b).date ? TC.time(b) : TC.when(b)) : 'no end'); }
+  function fixes() {
+    get('fixes', function (r) {
+      var wait = r.fixes.filter(function (f) { return f.status === 'pending'; }), old = r.fixes.filter(function (f) { return f.status !== 'pending'; });
+      view.innerHTML = '<div class="card"><h2>Waiting for you (' + wait.length + ')</h2>' + (wait.length ? '<table>' + wait.map(function (f) { return '<tr><td><b>' + esc(f.name) + '</b><div>' + (f.shift_id ? 'Clock says: ' + range(f.was_in, f.was_out) + '<br>' : '') + '<b>Wants: ' + range(f.want_in, f.want_out) + '</b></div><div class="muted">“' + esc(f.reason) + '” · sent ' + TC.when(f.created_at) + '</div></td><td class="n"><button type="button" class="btn main sm" data-y="' + f.id + '">Approve</button> <button type="button" class="btn no sm" data-n="' + f.id + '">Say no</button></td></tr>'; }).join('') + '</table>' : '<p class="muted">Nothing is waiting.</p>') + '</div>'
+        + (old.length ? '<div class="card"><h2>Done</h2><table>' + old.map(function (f) { return '<tr><td><b>' + esc(f.name) + '</b> ' + range(f.want_in, f.want_out) + '<div class="muted">“' + esc(f.reason) + '”' + (f.note ? ' · “' + esc(f.note) + '”' : '') + '</div></td><td class="n">' + (f.status === 'approved' ? '<span class="good">Approved</span>' : '<span class="bad">Not approved</span>') + '<div class="muted">' + esc(f.by) + '</div></td></tr>'; }).join('') + '</table></div>' : '')
+        + '<div class="card"><h2>Every change</h2>' + (r.history.length ? '<table>' + r.history.map(function (x) { return '<tr><td class="muted" style="white-space:nowrap">' + TC.when(x.at) + '</td><td>' + (x.name ? '<b>' + esc(x.name) + '</b>: ' : '') + esc(x.what) + '<div class="muted">by ' + esc(x.by) + '</div></td></tr>'; }).join('') + '</table>' : '<p class="muted">Nothing has been changed yet.</p>') + '</div>';
+      each(view, '[data-y]', function (b) { b.onclick = function () { b.disabled = true; TC.call('POST', 'fixes/' + b.getAttribute('data-y'), { approve: true }, function () { toast('Approved'); fixes(); badge(); }, function (m, c) { b.disabled = false; fail(m, c); }); }; });
+      each(view, '[data-n]', function (b) { b.onclick = function () { box('Say no', '<label>Note to the employee (optional) <input name="note" maxlength="500"></label>', function (f, done, bad) { TC.call('POST', 'fixes/' + b.getAttribute('data-n'), { approve: false, note: f.elements.note.value }, function () { done('Done'); fixes(); badge(); }, bad); }, { ok: 'Say no' }); }; });
+    });
+  }
+
+  // ---- Setup ----
+  function setup() {
+    get('setup', function (r) {
+      var s = r.settings, WD = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+      var opt = function (v, t, cur) { return '<option value="' + v + '"' + (String(v) === String(cur) ? ' selected' : '') + '>' + esc(t) + '</option>'; };
+      view.innerHTML = '<div class="card"><h2>Employees</h2><p class="muted">PINs are for the shared iPad. A PIN can’t be looked up later, only replaced.</p><div class="scroll"><table><tr><th>On the clock</th><th>PIN</th><th>Name on the work schedule</th></tr>' + r.people.map(function (p) {
+        var auto = r.sched.filter(function (x) { return x.user_id === p.id; })[0];
+        return '<tr><td><label class="tick"><input type="checkbox" data-on="' + p.id + '"' + (p.on ? ' checked' : '') + '>' + esc(p.name) + '</label></td><td>' + (p.on ? '<button type="button" class="btn sm" data-pin="' + p.id + '">' + (p.pin ? 'Change PIN' : 'Set PIN') + '</button>' : '') + '</td><td>' + (!p.on ? '' : '<select data-sp="' + p.id + '">' + opt('', auto ? auto.name + ' (linked)' : 'Not on it', p.sched_person || '') + r.sched.filter(function (x) { return !auto || x.id !== auto.id; }).map(function (x) { return opt(x.id, x.name, p.sched_person); }).join('') + '</select>') + '</td></tr>'; }).join('') + '</table></div></div>'
+        + '<div class="card"><h2>Shared iPads</h2>' + (r.devices.length ? '<table>' + r.devices.map(function (d) { return '<tr><td><b>' + esc(d.name) + '</b><div class="muted">Last used ' + (d.last_seen ? TC.when(d.last_seen) : 'never') + '</div></td><td class="n"><button type="button" class="btn no sm" data-dev="' + d.id + '">Turn off</button></td></tr>'; }).join('') + '</table>' : '<p class="muted">No iPad is set up yet.</p>') + '<p>Open this page on the iPad you want to use, then tap:</p><button type="button" class="btn main" id="dev">Make this device a clock</button>' + (r.here ? ' <a class="btn" href="/timeclock/kiosk">Open the clock here</a>' : '') + '</div>'
+        + '<div class="card"><h2>Pay period and overtime</h2><form class="set" id="fPay"><label>Pay period <select name="period_type">' + [['weekly', 'Every week'], ['biweekly', 'Every 2 weeks'], ['semimonthly', '1st–15th and 16th–end of month'], ['monthly', 'Once a month']].map(function (x) { return opt(x[0], x[1], s.period_type); }).join('') + '</select></label><label id="anc">First day of any pay period <input type="date" name="period_anchor" value="' + esc(s.period_anchor) + '"></label><label>Work week starts on <select name="week_start">' + WD.map(function (d, i) { return opt(i, d, s.week_start); }).join('') + '</select></label><label>Overtime after this many hours a week <input type="number" name="ot_hours" value="' + s.ot_hours + '" step="0.5"></label><label>Count as late after this many minutes <input type="number" name="grace" value="' + s.grace + '"></label><button class="btn main">Save</button></form></div>'
+        + '<div class="card"><h2>Clocking in by phone</h2>' + (s.place_set ? '' : '<div class="warn">The location is set from the street address, so it may be a little off. Next time you’re at the building, tap “I’m at the building now”.</div>') + '<form class="set" id="fPh"><label class="tick"><input type="checkbox" name="phones"' + (s.phones ? ' checked' : '') + '>Let people clock in on their phone</label><label>How close they must be, in feet <input type="number" name="feet" value="' + Math.round(s.radius * 3.281 / 10) * 10 + '"></label><button class="btn main">Save</button> <button type="button" class="btn" id="here">I’m at the building now</button> <a class="btn" target="_blank" rel="noopener" href="https://www.google.com/maps?q=' + s.lat + ',' + s.lng + '">See it on a map</a></form></div>';
+      var anc = function () { TC.show($('anc'), /weekly/.test($('fPay').elements.period_type.value)); };
+      anc(); $('fPay').elements.period_type.onchange = anc;
+      each(view, '[data-on]', function (c) { c.onchange = function () { TC.call('PUT', 'people/' + c.getAttribute('data-on'), { on: c.checked }, function () { if (Number(c.getAttribute('data-on')) === me.id) me.on = c.checked; setup(); }, function (m, code) { c.checked = !c.checked; fail(m, code); }); }; });
+      each(view, '[data-sp]', function (c) { c.onchange = function () { send('PUT', 'people/' + c.getAttribute('data-sp'), { sched_person: c.value }, function () { toast('Saved'); }); }; });
+      each(view, '[data-pin]', function (b) { b.onclick = function () { var p = r.people.filter(function (x) { return String(x.id) === b.getAttribute('data-pin'); })[0]; box('PIN for ' + p.name, '<label>4 numbers <input name="pin" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off"></label>', function (f, done, bad) { TC.call('PUT', 'people/' + p.id, { pin: f.elements.pin.value }, function () { done('PIN saved'); setup(); }, bad); }); $('boxForm').elements.pin.focus(); }; });
+      each(view, '[data-dev]', function (b) { b.onclick = function () { if (confirm('Turn off this clock? Nobody can clock in on it until it’s set up again.')) send('DELETE', 'devices/' + b.getAttribute('data-dev'), null, setup); }; });
+      $('dev').onclick = function () { box('Make this device a clock', '<p>This device will show everyone’s names for clocking in, and you’ll be signed out on it.</p><label>Name for it <input name="name" maxlength="60" value="Front iPad"></label>', function (f, done, bad) { TC.call('POST', 'devices', { name: f.elements.name.value }, function () { location.href = '/timeclock/kiosk'; }, bad); }, { ok: 'Make it a clock' }); };
+      $('fPay').onsubmit = function (e) { e.preventDefault(); var x = this.elements; send('PUT', 'settings', { period_type: x.period_type.value, period_anchor: x.period_anchor.value, week_start: x.week_start.value, ot_hours: x.ot_hours.value, grace: x.grace.value }, function () { toast('Saved'); }); };
+      $('fPh').onsubmit = function (e) { e.preventDefault(); send('PUT', 'settings', { phones: this.elements.phones.checked, radius: Math.round(this.elements.feet.value / 3.281) }, function () { toast('Saved'); }); };
+      $('here').onclick = function () {
+        if (!navigator.geolocation) return toast('This device can’t share its location');
+        toast('Finding you…');
+        navigator.geolocation.getCurrentPosition(function (p) {
+          if (p.coords.accuracy > 60) return toast('Not exact enough (within ' + Math.round(p.coords.accuracy * 3.281) + ' feet). Try on a phone, near a window or outside.');
+          if (confirm('Set this spot as Mother Puppers?')) send('PUT', 'settings', { lat: p.coords.latitude, lng: p.coords.longitude }, function () { toast('Location saved'); setup(); });
+        }, function () { toast('Couldn’t get your location. Check that it’s allowed for this site.'); }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
+      };
+    });
+  }
+
+  var VIEWS = { today: today, hours: hours, fixes: fixes, mine: mine, setup: setup };
+  function route() {
+    var t = location.hash.slice(1);
+    tab = VIEWS[t] && (me.admin || t === 'mine') ? t : me.admin ? 'today' : 'mine';
+    each($('tabs'), 'a', function (a) { a.className = a.getAttribute('href') === '#' + tab ? 'on' : ''; });
+    view.innerHTML = '<p class="muted">Loading…</p>';
+    VIEWS[tab]();
+  }
+  TC.call('GET', 'me', null, function (r) {
+    me = r;
+    $('who').textContent = r.name;
+    TC.show($('testing'), r['private']);
+    $('tabs').innerHTML = TABS.filter(function (t) { return r.admin || t[0] === 'mine'; }).map(function (t) { return '<a href="#' + t[0] + '">' + t[1] + (t[0] === 'fixes' ? ' <span class="badge hidden" id="fixN"></span>' : '') + '</a>'; }).join('');
+    window.addEventListener('hashchange', route);
+    route(); badge();
+    setInterval(function () { if (!document.hidden && tab === 'today' && !dayDate) today(); }, 60000);
+    if (window.fetch && window.mpIdle) window.mpIdle({ ping: '/timeclock/api/ping', onSignedOut: out });
+  }, out);
+  window.addEventListener('pageshow', function (e) { if (e.persisted) location.reload(); });
+})();

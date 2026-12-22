@@ -1,0 +1,17 @@
+{
+  "name": "motherpuppers-timeclock",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Mother Puppers employee timeclock: shared iPad (name + PIN) and phones at the building, fix requests, schedule comparison, overtime, pay period report",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "test": "node --test server/"
+  },
+  "dependencies": {
+    "better-sqlite3": "^11.10.0",
+    "dotenv": "^16.6.1",
+    "exceljs": "^4.4.0",
+    "express": "^4.22.3"
+  }
+}
