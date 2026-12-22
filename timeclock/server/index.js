@@ -108,8 +108,8 @@ function askFix(uid, b) {
     if (s && isStale(s) && !s.out_at) db.prepare('UPDATE shifts SET stuck = 1 WHERE id = ?').run(s.id);
     return n;
   })();
-  if (!email.ready(PRIVATE)) return;   // the request is saved either way; a failed email shows on Fix requests
-  email.fixAsked({ name: person(uid).name, says: s && `${when(s.in_at)} – ${s.out_at ? when(s.out_at) : 'no clock out'}`, wants: `${when(inAt)} – ${outAt ? when(outAt) : 'still working'}`, reason }, PRIVATE)
+  if (!email.ready()) return;   // the request is saved either way; a failed email shows on Fix requests
+  email.fixAsked({ name: person(uid).name, says: s && `${when(s.in_at)} – ${s.out_at ? when(s.out_at) : 'no clock out'}`, wants: `${when(inAt)} – ${outAt ? when(outAt) : 'still working'}`, reason })
     .then(() => db.prepare('UPDATE fixes SET emailed_at = ? WHERE id = ?').run(Date.now(), id))
     .catch((e) => { console.error('fix email failed:', e.message); db.prepare('UPDATE fixes SET email_error = ? WHERE id = ?').run(String(e.message).slice(0, 300), id); });
 }
