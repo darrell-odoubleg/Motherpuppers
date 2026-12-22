@@ -16,8 +16,8 @@ android {
         applicationId 'com.motherpuppers.clock'
         minSdk 26
         targetSdk 35
-        versionCode 1
-        versionName '1.0'
+        versionCode 2
+        versionName '1.1'
         buildConfigField 'String', 'BASE_URL', '"https://thepack.motherpuppers.net/timeclock/phone"'
     }
 
@@ -53,4 +53,6 @@ android {
 dependencies {
     implementation 'androidx.core:core-ktx:1.17.0'
     implementation 'androidx.appcompat:appcompat:1.7.1'
+    implementation 'androidx.biometric:biometric:1.1.0'
+    implementation 'androidx.webkit:webkit:1.14.0'
 }

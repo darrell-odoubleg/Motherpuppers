@@ -9,6 +9,7 @@
     "test": "node --test server/"
   },
   "dependencies": {
+    "@simplewebauthn/server": "^13.3.3",
     "better-sqlite3": "^11.10.0",
     "dotenv": "^16.6.1",
     "exceljs": "^4.4.0",

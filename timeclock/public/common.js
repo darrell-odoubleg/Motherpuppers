@@ -29,6 +29,7 @@ var TC = (function () {
     x.onload = function () {
       var r = null;
       try { r = JSON.parse(x.responseText); } catch (e) {}
+      if (x.status === 423 && TC.onlock) return TC.onlock();   // the phone app is waiting for a face or fingerprint
       if (x.status >= 200 && x.status < 300 && r) ok(r); else bad((r && r.error) || 'Something went wrong. Try again.', x.status);
     };
     x.onerror = x.ontimeout = function () { bad('Can’t reach the timeclock. Check the internet and try again.', 0); };

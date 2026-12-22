@@ -14,6 +14,9 @@ db.exec(`
   -- pass = fingerprint of their password when they signed in; a new password signs the phone out.
   CREATE TABLE IF NOT EXISTS phones (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, name TEXT NOT NULL, token TEXT NOT NULL UNIQUE,
     pass TEXT NOT NULL, created_at INTEGER NOT NULL, last_seen INTEGER NOT NULL, revoked_at INTEGER);
+  -- Passkeys for the phone app (server/passkeys.js). phone_id = the phone it was last used on.
+  CREATE TABLE IF NOT EXISTS passkeys (id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, public_key BLOB NOT NULL, counter INTEGER NOT NULL DEFAULT 0, transports TEXT, name TEXT NOT NULL,
+    pass TEXT NOT NULL, phone_id INTEGER, created_at INTEGER NOT NULL, last_used INTEGER);
   -- stuck = forgot to clock out: no longer "clocked in", but has no end until an admin fixes it.
   -- Shifts are never really deleted (deleted_at), so there is always a record.
   CREATE TABLE IF NOT EXISTS shifts (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL,
@@ -32,6 +35,7 @@ db.exec(`
 `);
 // Added 2026-12-22: where the phone was at each clock-in/out (iPad punches have none), and fix emails.
 const addCol = (t, c, type) => { if (!db.prepare(`SELECT 1 FROM pragma_table_info('${t}') WHERE name = ?`).get(c)) db.exec(`ALTER TABLE ${t} ADD COLUMN ${c} ${type}`); };
+for (const [c, t] of [['lock', 'INTEGER NOT NULL DEFAULT 0'], ['bio_key', 'TEXT'], ['active_at', 'INTEGER NOT NULL DEFAULT 0'], ['unlocked_at', 'INTEGER NOT NULL DEFAULT 0']]) addCol('phones', c, t);   // face / fingerprint lock
 for (const w of ['in', 'out']) for (const c of ['lat', 'lng', 'acc', 'dist']) addCol('shifts', `${w}_${c}`, 'REAL');
 addCol('fixes', 'emailed_at', 'INTEGER'); addCol('fixes', 'email_error', 'TEXT');
 const users = new Database(process.env.CLEANING_DB || path.join(__dirname, '..', '..', 'db', 'cleaning.db'), { readonly: true, fileMustExist: true, timeout: 5000 });

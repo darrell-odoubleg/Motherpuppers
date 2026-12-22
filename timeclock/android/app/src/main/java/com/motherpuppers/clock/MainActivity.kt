@@ -21,6 +21,8 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewFeature
 
 /**
  * Mother Puppers Timeclock: thepack.motherpuppers.net/timeclock/phone full screen. Only a person's own
@@ -29,6 +31,7 @@ import androidx.core.view.WindowInsetsCompat
 class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
+    private lateinit var bio: BioKey
     private val home = Uri.parse(BuildConfig.BASE_URL)
     private var waiting: Pair<String, GeolocationPermissions.Callback>? = null
 
@@ -61,7 +64,12 @@ class MainActivity : AppCompatActivity() {
             setSupportZoom(false)
             userAgentString = "$userAgentString MPTimeclock/${BuildConfig.VERSION_NAME}"
         }
+        // Passkeys for thepack.motherpuppers.net (its /.well-known/assetlinks.json names this app).
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_AUTHENTICATION)) {
+            WebSettingsCompat.setWebAuthenticationSupport(webView.settings, WebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_APP)
+        }
         CookieManager.getInstance().setAcceptCookie(true)
+        bio = BioKey(this) { r -> webView.evaluateJavascript("window.TCBio && TCBio($r)", null) }
         webView.addJavascriptInterface(AppBridge(), "MPApp")
         webView.webChromeClient = object : WebChromeClient() {
             override fun onGeolocationPermissionsShowPrompt(origin: String, callback: GeolocationPermissions.Callback) {
@@ -100,6 +108,14 @@ class MainActivity : AppCompatActivity() {
     private inner class AppBridge {
         @JavascriptInterface
         fun retry() { runOnUiThread { webView.loadUrl(home.toString()) } }
+        @JavascriptInterface
+        fun bioStatus(): String = bio.status()
+        @JavascriptInterface
+        fun bioMake(code: String) { runOnUiThread { bio.make(code) } }
+        @JavascriptInterface
+        fun bioSign(code: String) { runOnUiThread { bio.sign(code) } }
+        @JavascriptInterface
+        fun bioForget() { bio.forget() }
     }
 
     private companion object {

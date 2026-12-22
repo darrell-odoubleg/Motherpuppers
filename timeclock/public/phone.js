@@ -1,20 +1,21 @@
 // The phone app: your own clock, schedule, time off and time corrections. Opened from the Home Screen (iPhone) or the Android app.
 (function () {
   'use strict';
-  var $ = TC.$, esc = TC.esc, view = $('view'), me = null, boot = '', tab = 'clock', seq = 0, ui = TC.ui(signIn), ua = navigator.userAgent;
+  var $ = TC.$, esc = TC.esc, view = $('view'), me = null, boot = '', tab = 'clock', seq = 0, cold = true, ui = TC.ui(signIn), ua = navigator.userAgent;
   var inApp = /MPTimeclock\//.test(ua) || navigator.standalone === true || !!(window.matchMedia && matchMedia('(display-mode: standalone)').matches);
   var draw = TC.mine({ ui: ui, out: signIn, me: function () { return me; }, showing: function () { return !!me && (tab === 'clock' || tab === 'hours'); }, part: function () { return tab; } });
   function show(r) {
     if (boot && r.v !== boot) return location.reload();   // the app was updated
-    boot = r.v; me = { on: r.on, admin: false };
+    boot = r.v; cold = false; me = { on: r.on, admin: false };
     $('who').textContent = r.name;
     bar(); draw(r.mine); leave();
   }
   function bar() { TC.show($('tabs'), true); ui.each($('tabs'), 'button', function (b) { b.className = b.getAttribute('data-t') === tab ? 'on' : ''; }); }
   function leave() {
     var p = document.createElement('p'); p.className = 'mid';
-    p.innerHTML = '<button type="button" class="btn sm">Sign out</button>';
-    p.firstChild.onclick = function () { if (confirm('Sign out of the timeclock on this phone? You’ll need your password to get back in.')) TC.call('POST', 'phone/logout', {}, signIn, function (m, c) { if (c === 401) signIn(); else ui.toast(m); }); };
+    p.innerHTML = '<button type="button" class="btn sm">Face, fingerprint &amp; passkeys</button> <button type="button" class="btn sm">Sign out</button>';
+    p.firstChild.onclick = function () { go('keys'); };
+    p.lastChild.onclick = function () { if (confirm('Sign out of the timeclock on this phone? You’ll need your password or a passkey to get back in.')) TC.call('POST', 'phone/logout', {}, function () { keys.forget(); signIn(); }, function (m, c) { if (c === 401) signIn(); else ui.toast(m); }); };
     var old = $('leave'); if (old) old.parentNode.removeChild(old);
     p.id = 'leave'; view.parentNode.insertBefore(p, view.nextSibling);
   }
@@ -24,18 +25,26 @@
     if (/Android/.test(ua)) return '<div class="card tip"><h2>Get the Android app</h2><p><a class="btn main" href="/timeclock/clock.apk">Download the app</a></p><p class="muted">Open the file when it finishes. If your phone asks, allow installing from your browser.</p></div>';
     return '';
   }
-  function signIn() {
+  // Nothing of theirs stays on the screen, signed out or locked.
+  function clear() {
     me = null; tab = 'clock'; seq++; $('who').textContent = ''; TC.show($('tabs'), false);
     TC.show($('shade'), false);
     var old = $('leave'); if (old) old.parentNode.removeChild(old);
-    view.innerHTML = tip() + '<div class="card"><h2>Sign in</h2><p class="muted">Use the same username and password as The Pack. You only do this once on this phone.</p><form id="in"><label>Username <input name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required></label><label>Password <input name="password" type="password" autocomplete="current-password" required></label><div class="err" id="inErr" role="alert"></div><button class="btn main">Sign in</button></form></div>';
+  }
+  function signIn() {
+    clear();
+    view.innerHTML = tip() + '<div class="card"><h2>Sign in</h2><p class="muted">Use the same username and password as The Pack. You only do this once on this phone.</p><form id="in"><label>Username <input name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required></label><label>Password <input name="password" type="password" autocomplete="current-password" required></label><div class="err" id="inErr" role="alert"></div><button class="btn main">Sign in</button></form>' + (keys.web ? '<p class="muted">or</p><button type="button" class="btn" id="pk">Sign in with a passkey</button><div class="err" id="pkErr" role="alert"></div>' : '') + '</div>';
+    if (keys.web) keys.signIn($('pk'), $('pkErr'), show);
     $('in').onsubmit = function (e) {
       e.preventDefault();
       var f = this.elements, b = this.querySelector('button');
       b.disabled = true; $('inErr').textContent = '';
-      TC.call('POST', 'phone/login', { username: f.username.value, password: f.password.value }, show, function (m) { b.disabled = false; f.password.value = ''; $('inErr').textContent = m; });
+      TC.call('POST', 'phone/login', { username: f.username.value, password: f.password.value }, function (r) { show(r); keys.offer(); }, function (m) { b.disabled = false; f.password.value = ''; $('inErr').textContent = m; });
     };
   }
+  var keys = TC.keys({ ui: ui, out: signIn, showing: function () { return !!me && tab === 'keys'; } });
+  // Waiting for a face, fingerprint or password.
+  TC.onlock = function () { clear(); keys.lock(show, load); };
   function busy() { return !$('shade').classList.contains('hidden') || ($('go') && $('go').disabled); }
   // ---- schedule ----
   function plus(d, n) { var a = d.split('-'); return new Date(Date.UTC(Number(a[0]), Number(a[1]) - 1, Number(a[2]) + n)).toISOString().slice(0, 10); }
@@ -93,10 +102,10 @@
   }
 
   function load() {
-    var n = ++seq, url = { schedule: 'phone/schedule', timeoff: 'phone/timeoff' }[tab] || 'phone/me', first = !me;
+    var n = ++seq, url = { schedule: 'phone/schedule', timeoff: 'phone/timeoff', keys: 'phone/keys' }[tab] || 'phone/me' + (cold ? '?open=1' : ''), first = !me;
     TC.call('GET', url, null, function (r) {
       if (n !== seq || busy()) return;   // they've moved on
-      if (tab === 'schedule') drawSchedule(r); else if (tab === 'timeoff') drawOff(r); else show(r);
+      if (tab === 'schedule') drawSchedule(r); else if (tab === 'timeoff') drawOff(r); else if (tab === 'keys') keys.draw(r); else show(r);
     }, function (m, c) {
       if (n !== seq) return;
       if (c === 401) return signIn();
@@ -105,10 +114,11 @@
       $('again').onclick = load;
     });
   }
-  ui.each($('tabs'), 'button', function (b) { b.onclick = function () {
+  ui.each($('tabs'), 'button', function (b) { b.onclick = function () { go(b.getAttribute('data-t')); }; });
+  function go(t) {
     if ($('go') && $('go').disabled) return;   // still saving a clock in or out
-    tab = b.getAttribute('data-t'); bar(); view.innerHTML = '<p class="muted" id="wait">Loading…</p>'; window.scrollTo(0, 0); load();
-  }; });
+    tab = t; bar(); view.innerHTML = '<p class="muted" id="wait">Loading…</p>'; window.scrollTo(0, 0); load();
+  }
   // The app can stay open for days: get the latest each time it comes back on screen.
   document.addEventListener('visibilitychange', function () { if (!document.hidden && me && !busy()) load(); });
   window.addEventListener('pageshow', function (e) { if (e.persisted && me && !busy()) load(); });

@@ -1,0 +1,5 @@
+[{
+  "relation": ["delegate_permission/common.handle_all_urls", "delegate_permission/common.get_login_creds"],
+  "target": { "namespace": "android_app", "package_name": "com.motherpuppers.clock",
+    "sha256_cert_fingerprints": ["01:4F:C1:2C:DA:39:CF:1B:14:06:62:1E:43:64:31:A9:5A:96:85:4F:A6:6E:28:BE:92:F9:CC:4F:89:08:11:2B"] }
+}]

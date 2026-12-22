@@ -260,18 +260,32 @@ const kiosk = (req, res, next) => { req.device = deviceOf(req); if (!req.device)
 
 // ---- phone app: sign in once with the same name and password as The Pack, stay signed in ----
 const PHONE = 'mp_clock_phone', PHONE_IDLE = 90 * 86400000, PHONE_COOKIE = { path: '/timeclock', httpOnly: true, sameSite: 'lax', secure: process.env.COOKIE_SECURE === '1' };
-const loginBy = (col) => users.prepare(`SELECT id, name, is_admin, pass_hash FROM users WHERE ${col} = ? AND active = 1`), byName = loginBy('username'), byId = loginBy('id');
+const loginBy = (col) => users.prepare(`SELECT id, name, username, is_admin, pass_hash FROM users WHERE ${col} = ? AND active = 1`), byName = loginBy('username'), byId = loginBy('id');
 function phoneOf(req) {
   const t = cookie(req, PHONE), d = t && db.prepare('SELECT * FROM phones WHERE token = ? AND revoked_at IS NULL').get(hash(t)), u = d && byId.get(d.user_id);
   if (!u || hash(u.pass_hash) !== d.pass || Date.now() - d.last_seen > PHONE_IDLE || !allowed(u)) return null;
   if (Date.now() - d.last_seen > 60000) db.prepare('UPDATE phones SET last_seen = ? WHERE id = ?').run(Date.now(), d.id);
-  return { id: u.id, name: u.name, phone: d.id };
+  return { id: u.id, name: u.name, phone: d.id, row: d };
 }
-const phone = (req, res, next) => { req.user = req.get('x-clock') === 'phone' ? phoneOf(req) : null; return req.user ? next() : res.status(401).json({ error: 'Please sign in' }); };
+const phoneRaw = (req, res, next) => { req.user = req.get('x-clock') === 'phone' ? phoneOf(req) : null; return req.user ? next() : res.status(401).json({ error: 'Please sign in' }); };
+// 423 = signed in, but this phone is waiting for a face, fingerprint or password.
+const phone = (req, res, next) => phoneRaw(req, res, () => (keys.locked(req.user.row, req.query.open === '1') ? res.status(423).json({ error: 'Unlock the timeclock first', locked: true }) : next()));
 // A person's own clock: the phone app's sign-in, or The Pack's.
 const self = (req, res, next) => (req.get('x-clock') === 'phone' ? phone : who)(req, res, next);
 const misses = new Map(), WAIT = 15 * 60000;
 const missed = (k) => { const m = misses.get(k); if (m && Date.now() - m.at > WAIT) { misses.delete(k); return 0; } return m ? m.n : 0; };
+const limits = {
+  check: (keys) => { if (keys.some((k) => missed(k) >= 8)) throw err(429, 'Too many wrong tries. Wait 15 minutes and try again.'); },
+  miss: (keys) => { for (const k of keys) misses.set(k, { n: missed(k) + 1, at: Date.now() }); },
+  clear: (keys) => { for (const k of keys) misses.delete(k); },
+};
+function newPhone(req, res, u, how) {
+  const kind = phoneKind(String(req.get('user-agent') || '')), token = crypto.randomBytes(32).toString('base64url'), now = Date.now();
+  const id = db.prepare('INSERT INTO phones (user_id, name, token, pass, created_at, last_seen) VALUES (?, ?, ?, ?, ?, ?)').run(u.id, kind, hash(token), hash(u.pass_hash), now, now).lastInsertRowid;
+  history(u.id, u.id, `Signed in to the phone app${how ? ` ${how}` : ''}: ${kind}`);
+  res.cookie(PHONE, token, { ...PHONE_COOKIE, maxAge: 395 * 86400000 });
+  return id;
+}
 function phoneKind(ua) {
   if (/iPhone|iPad/.test(ua)) return /iPad/.test(ua) ? 'iPad' : 'iPhone';
   if (!/Android/.test(ua)) return 'Computer';
@@ -280,20 +294,18 @@ function phoneKind(ua) {
 }
 const phoneMe = (u) => ({ v: BOOT, name: u.name, on: !!(person(u.id) || {}).on, mine: mine(u.id) });
 r.get('/phone', (req, res) => res.sendFile(path.join(PUB, 'phone.html')));
-r.get(/^\/(phone\.js|mine\.js|common\.js|app\.css|phone\.webmanifest|clock-(?:180|192|512|mask)\.png)$/, (req, res) => res.sendFile(path.join(PUB, req.path)));
+const keys = require('./passkeys')({ db, r, h, phone, phoneRaw, admin, byId, allowed, hash, history, phoneKind, newPhone, phoneMe, limits });
+r.get(/^\/(phone\.js|keys\.js|mine\.js|common\.js|app\.css|phone\.webmanifest|clock-(?:180|192|512|mask)\.png)$/, (req, res) => res.sendFile(path.join(PUB, req.path)));
 r.get('/clock.apk', (req, res, next) => { res.type('application/vnd.android.package-archive'); res.download(path.join(__dirname, '..', 'dist', 'clock.apk'), 'Mother-Puppers-Timeclock.apk', (e) => { if (e && !res.headersSent) next(err(404, 'Not found')); }); });
 r.post('/api/phone/login', h((req, res) => {
   if (req.get('x-clock') !== 'phone') throw err(400, 'Please sign in from the timeclock app');
   const b = req.body || {}, name = String(b.username || '').trim().slice(0, 100), keys = [`ip ${req.ip}`, `who ${name.toLowerCase()}`];
-  if (keys.some((k) => missed(k) >= 8)) throw err(429, 'Too many wrong tries. Wait 15 minutes and try again.');
+  limits.check(keys);
   const u = byName.get(name);
-  if (!u || !mpauth.checkPassword(String(b.password || ''), u.pass_hash)) { for (const k of keys) misses.set(k, { n: missed(k) + 1, at: Date.now() }); throw err(403, 'Wrong username or password'); }
-  for (const k of keys) misses.delete(k);
+  if (!u || !mpauth.checkPassword(String(b.password || ''), u.pass_hash)) { limits.miss(keys); throw err(403, 'Wrong username or password'); }
+  limits.clear(keys);
   if (!allowed(u)) throw err(403, 'The timeclock isn’t open yet.');
-  const kind = phoneKind(String(req.get('user-agent') || '')), token = crypto.randomBytes(32).toString('base64url'), now = Date.now();
-  db.prepare('INSERT INTO phones (user_id, name, token, pass, created_at, last_seen) VALUES (?, ?, ?, ?, ?, ?)').run(u.id, kind, hash(token), hash(u.pass_hash), now, now);
-  history(u.id, u.id, `Signed in to the phone app: ${kind}`);
-  res.cookie(PHONE, token, { ...PHONE_COOKIE, maxAge: 395 * 86400000 });
+  newPhone(req, res, u);
   res.json(phoneMe(u));
 }));
 r.get('/api/phone/me', phone, h((req, res) => res.json(phoneMe(req.user))));
@@ -310,8 +322,8 @@ const myOff = async (req, res) => res.json({ today: T.parts(Date.now()).date, of
 r.get('/api/phone/timeoff', phone, h(myOff));
 r.post('/api/phone/timeoff', phone, h(async (req, res) => { await timeoff.ask(byId.get(req.user.id), req.ip, req.body || {}); await myOff(req, res); }));
 r.post('/api/phone/timeoff/:id/cancel', phone, h(async (req, res) => { await timeoff.cancel(byId.get(req.user.id), req.ip, Number(req.params.id)); await myOff(req, res); }));
-r.post('/api/phone/logout', phone, h((req, res) => { db.prepare('UPDATE phones SET revoked_at = ? WHERE id = ?').run(Date.now(), req.user.phone); res.clearCookie(PHONE, PHONE_COOKIE); res.json({ ok: true }); }));
-r.delete('/api/phones/:id', admin, h((req, res) => { const d = db.prepare('SELECT * FROM phones WHERE id = ? AND revoked_at IS NULL').get(Number(req.params.id)); if (!d) throw err(404, 'Not found'); db.prepare('UPDATE phones SET revoked_at = ? WHERE id = ?').run(Date.now(), d.id); history(req.user.id, d.user_id, `Signed out their phone: ${d.name}`); res.json({ ok: true }); }));
+r.post('/api/phone/logout', phoneRaw, h((req, res) => { db.prepare('UPDATE phones SET revoked_at = ? WHERE id = ?').run(Date.now(), req.user.phone); res.clearCookie(PHONE, PHONE_COOKIE); res.json({ ok: true }); }));
+r.delete('/api/phones/:id', admin, h((req, res) => { const d = db.prepare('SELECT * FROM phones WHERE id = ? AND revoked_at IS NULL').get(Number(req.params.id)); if (!d) throw err(404, 'Not found'); db.prepare('UPDATE phones SET revoked_at = ? WHERE id = ?').run(Date.now(), d.id); keys.gone(d.id); history(req.user.id, d.user_id, `Signed out their phone: ${d.name}`); res.json({ ok: true }); }));
 
 // The Pack asks this to decide whether to show the tile.
 r.get('/api/tile', (req, res) => { const u = mpauth.userFrom(req, res, users, AUTH); if (!allowed(u)) return hidden(res); res.json({ title: 'Timeclock', text: PRIVATE ? 'Being built: only you can see this' : 'Clock in and out, and your hours' }); });
@@ -381,7 +393,8 @@ r.get('/api/fixes', admin, h((req, res) => {
 r.post('/api/fixes/:id', admin, h((req, res) => { decide(req.params.id, req.body || {}, req.user); res.json({ ok: true }); }));
 r.get('/api/setup', admin, h((req, res) => res.json({ settings: settings(), here: !!deviceOf(req), people: everyone().filter((p) => p.active).map((p) => ({ ...p, pin: !!p.pin })),
   devices: db.prepare('SELECT id, name, created_at, last_seen FROM devices WHERE revoked_at IS NULL ORDER BY id').all(),
-  phones: db.prepare('SELECT id, user_id, name, last_seen FROM phones WHERE revoked_at IS NULL AND last_seen > ? ORDER BY last_seen DESC').all(Date.now() - PHONE_IDLE).map((d) => ({ id: d.id, name: d.name, last_seen: d.last_seen, who: (person(d.user_id) || {}).name || '?' })),
+  phones: db.prepare('SELECT id, user_id, name, last_seen, lock FROM phones WHERE revoked_at IS NULL AND last_seen > ? ORDER BY last_seen DESC').all(Date.now() - PHONE_IDLE).map((d) => ({ id: d.id, name: d.name, last_seen: d.last_seen, lock: !!d.lock, who: (person(d.user_id) || {}).name || '?' })),
+  passkeys: keys.all().map((k) => ({ id: k.id, name: k.name, created_at: k.created_at, last_used: k.last_used, who: (person(k.user_id) || {}).name || '?' })),
   sched: sched.prepare('SELECT id, name, user_id FROM people WHERE active = 1 AND is_open = 0 ORDER BY sort').all() })));
 // ---- tips (2026-12-22): Darrell's "Tip Calculator.xlsx", its Credit-Debit and Cash sheets ----
 // Rows are the people on the work schedule in the week of that date (Darrell 2026-12-22), in the
