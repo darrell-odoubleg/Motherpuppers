@@ -32,7 +32,7 @@ for (const w of ['in', 'out']) for (const c of ['lat', 'lng', 'acc', 'dist']) ad
 addCol('fixes', 'emailed_at', 'INTEGER'); addCol('fixes', 'email_error', 'TEXT');
 const users = new Database(process.env.CLEANING_DB || path.join(__dirname, '..', '..', 'db', 'cleaning.db'), { readonly: true, fileMustExist: true, timeout: 5000 });
 const sched = new Database(process.env.SCHEDULES_DB || path.join(__dirname, '..', '..', 'schedules', 'db', 'schedules.db'), { readonly: true, fileMustExist: true, timeout: 5000 });
-const DEFAULTS = { week_start: 1, ot_hours: 40, period_type: 'biweekly', period_anchor: '2026-12-21', period_set: 0, grace: 7, round: 15, tip_pct: 4, phones: 1, lat: 47.493758, lng: -111.224899, radius: 150, place_set: 0 };
+const DEFAULTS = { week_start: 1, ot_hours: 40, period_type: 'biweekly', period_anchor: '2026-12-21', period_set: 0, grace: 7, round: 15, tip_pct: 4, groom_pct: 3, phones: 1, lat: 47.493758, lng: -111.224899, radius: 150, place_set: 0 };
 function settings() {
   const s = { ...DEFAULTS };
   for (const r of db.prepare('SELECT key, value FROM settings').all()) s[r.key] = JSON.parse(r.value);

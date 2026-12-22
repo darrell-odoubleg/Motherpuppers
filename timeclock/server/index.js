@@ -299,43 +299,52 @@ r.get('/api/setup', admin, h((req, res) => res.json({ settings: settings(), here
   devices: db.prepare('SELECT id, name, created_at, last_seen FROM devices WHERE revoked_at IS NULL ORDER BY id').all(),
   sched: sched.prepare('SELECT id, name, user_id FROM people WHERE active = 1 AND is_open = 0 ORDER BY sort').all() })));
 // ---- tips (2026-12-22): Darrell's "Tip Calculator.xlsx", its Credit-Debit and Cash sheets ----
-// Rows are the people on the work schedule, in the spreadsheet's order and colors; Cash also has Grooming.
+// Rows are the people on the work schedule in the week of that date (Darrell 2026-12-22), in the
+// spreadsheet's order and colors; Cash also has Grooming. The sheet's second Credit-Debit column is
+// Grooming's own card tips: total less 3%, nothing to split.
 const TIP_ROWS = [['Tammie', '#7030A0'], ['Sky/Tanner', '#00B050'], ['Megan', '#FF66FF'], ['Samantha', '#00B0F0'], ['Kelly', '#000000'], ['Raven', '#FF3F3F'], ['Hailie', '#E97132']];
-function tipRows(kind) {
+const tipWeek = (date) => { const from = T.weekOf(date, settings().week_start); return { from, to: T.addDays(from, 6) }; };
+function tipRows(kind, date) {
   const place = (n) => { const i = TIP_ROWS.findIndex((x) => x[0] === n); return i < 0 ? 99 : i; };
-  const rows = sched.prepare('SELECT name, color FROM people WHERE active = 1 AND is_open = 0 ORDER BY sort').all().map((p) => ({ name: p.name, color: (TIP_ROWS[place(p.name)] || [0, p.color])[1] }));
+  const rows = sched.prepare('SELECT DISTINCT p.name, p.color, p.sort FROM cells c JOIN people p ON p.id = c.person_id WHERE p.is_open = 0 AND c.date BETWEEN ? AND ? ORDER BY p.sort').all(tipWeek(date).from, tipWeek(date).to).map((p) => ({ name: p.name, color: (TIP_ROWS[place(p.name)] || [0, p.color])[1] }));
   rows.sort((a, b) => place(a.name) - place(b.name));
   return kind === 'cash' ? rows.concat({ name: 'Grooming', color: '' }) : rows;
 }
 const usd = (c) => `$${(c / 100).toFixed(2)}`;
 const KIND = { card: 'Credit-Debit', cash: 'Cash' };
-const tipList = () => ({ rows: { card: tipRows('card'), cash: tipRows('cash') }, pct: settings().tip_pct, today: T.parts(Date.now()).date,
+const tipDate = (d) => (T.isDate(d) ? d : T.parts(Date.now()).date);
+const tipList = (d) => ({ date: tipDate(d), week: tipWeek(tipDate(d)), rows: { card: tipRows('card', tipDate(d)), cash: tipRows('cash', tipDate(d)) }, pct: settings().tip_pct, groom_pct: settings().groom_pct,
   saved: db.prepare('SELECT * FROM tips WHERE deleted_at IS NULL ORDER BY date DESC, id DESC LIMIT 100').all().map((t) => ({ id: t.id, kind: t.kind, date: t.date, total: t.total, pct: t.pct, ...JSON.parse(t.data), by: (person(t.saved_by) || {}).name || '' })) });
 const getTips = (id) => { const t = db.prepare('SELECT * FROM tips WHERE id = ? AND deleted_at IS NULL').get(Number(id)); if (!t) throw err(404, 'Those tips aren’t there any more'); return t; };
 function saveTips(b, by, id) {
   if (!KIND[b.kind]) throw err(400, 'Credit-Debit or Cash?');
   if (!T.isDate(b.date)) throw err(400, 'Pick a date');
-  const total = Number(b.total), pct = b.kind === 'cash' ? 0 : Number(b.pct);
-  if (!Number.isInteger(total) || total <= 0 || total > 10000000) throw err(400, 'Enter the tip total');
-  if (!Number.isFinite(pct) || pct < 0 || pct > 25) throw err(400, 'The card charge should be from 0% to 25%');
-  // An old split keeps the people it was saved with.
-  const names = id ? JSON.parse(getTips(id).data).rows : tipRows(b.kind);
-  if (!Array.isArray(b.walks) || b.walks.length !== names.length) throw err(409, 'The list of people changed. Reload the page and try again.');
-  const walks = b.walks.map(Number);
-  if (!walks.every((w) => Number.isFinite(w) && w >= 0 && w <= 10000)) throw err(400, 'Times walked should be numbers');
-  if (!walks.some((w) => w > 0)) throw err(400, 'Enter the times walked');
-  const r = splitTips(total, pct, walks), data = JSON.stringify({ rows: names.map((n, i) => ({ name: n.name, color: n.color, walks: walks[i], tip: r.each[i] })), fee: r.fee, house: r.house });
+  const cents = (v, what) => { const n = Number(v || 0); if (!Number.isInteger(n) || n < 0 || n > 10000000) throw err(400, `Enter ${what} as dollars and cents`); return n; };
+  const charge = (v) => { const n = Number(v); if (!Number.isFinite(n) || n < 0 || n > 25) throw err(400, 'The card charge should be from 0% to 25%'); return n; };
+  const card = b.kind === 'card', total = cents(b.total, 'the tip total'), pct = card ? charge(b.pct) : 0;
+  const gTotal = card ? cents(b.groom_total, 'the grooming tip total') : 0, gPct = card ? charge(b.groom_pct) : 0;
+  if (!total && !gTotal) throw err(400, 'Enter the tip total');
+  // Who can be on it: that week's schedule, plus anyone already on it if it was saved for the same week.
+  const names = tipRows(b.kind, b.date), old = id ? getTips(id) : null;
+  if (old && tipWeek(old.date).from === tipWeek(b.date).from) for (const p of JSON.parse(old.data).rows) if (p.walks && !names.some((n) => n.name === p.name)) names.push(p);
+  const given = new Map((Array.isArray(b.walks) ? b.walks : []).map((w) => [String(w && w.name), Number(w && w.walks)]));
+  if (![...given.values()].every((w) => Number.isFinite(w) && w >= 0 && w <= 10000)) throw err(400, 'Times walked should be numbers');
+  for (const [n, w] of given) if (w && !names.some((x) => x.name === n)) throw err(409, `${n} isn’t on the schedule that week any more. Reload the page and try again.`);
+  const walks = names.map((n) => given.get(n.name) || 0);
+  if (total && !walks.some((w) => w > 0)) throw err(400, 'Enter the times walked');
+  const r = splitTips(total, pct, walks), g = splitTips(gTotal, gPct, []);
+  const data = JSON.stringify({ rows: names.map((n, i) => ({ name: n.name, color: n.color, walks: walks[i], tip: r.each[i] })), fee: r.fee, house: total ? r.house : 0, groom: gTotal ? { total: gTotal, pct: gPct, fee: g.fee, net: g.net } : null });
   if (id) {
     if (getTips(id).kind !== b.kind) throw err(400, 'That was saved on the other sheet');
     db.prepare('UPDATE tips SET date = ?, total = ?, pct = ?, data = ?, saved_by = ?, saved_at = ? WHERE id = ?').run(b.date, total, pct, data, by, Date.now(), id);
   } else db.prepare('INSERT INTO tips (kind, date, total, pct, data, saved_by, saved_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(b.kind, b.date, total, pct, data, by, Date.now());
-  if (b.kind === 'card') set('tip_pct', pct);   // starts there next time
-  history(by, null, `${id ? 'Changed' : 'Saved'} ${KIND[b.kind]} tips for ${b.date}: ${usd(total)}`);
+  if (card) { set('tip_pct', pct); set('groom_pct', gPct); }   // start there next time
+  history(by, null, `${id ? 'Changed' : 'Saved'} ${KIND[b.kind]} tips for ${b.date}: ${usd(total)}${gTotal ? `, Grooming ${usd(gTotal)}` : ''}`);
 }
-r.get('/api/tips', admin, h((req, res) => res.json(tipList())));
-r.post('/api/tips', admin, h((req, res) => { saveTips(req.body || {}, req.user.id); res.json(tipList()); }));
-r.put('/api/tips/:id', admin, h((req, res) => { saveTips(req.body || {}, req.user.id, Number(req.params.id)); res.json(tipList()); }));
-r.delete('/api/tips/:id', admin, h((req, res) => { const t = getTips(req.params.id); db.prepare('UPDATE tips SET deleted_at = ? WHERE id = ?').run(Date.now(), t.id); history(req.user.id, null, `Removed ${KIND[t.kind]} tips for ${t.date}: ${usd(t.total)}`); res.json(tipList()); }));
+r.get('/api/tips', admin, h((req, res) => res.json(tipList(req.query.date))));
+r.post('/api/tips', admin, h((req, res) => { saveTips(req.body || {}, req.user.id); res.json(tipList(req.body.date)); }));
+r.put('/api/tips/:id', admin, h((req, res) => { saveTips(req.body || {}, req.user.id, Number(req.params.id)); res.json(tipList(req.body.date)); }));
+r.delete('/api/tips/:id', admin, h((req, res) => { const t = getTips(req.params.id); db.prepare('UPDATE tips SET deleted_at = ? WHERE id = ?').run(Date.now(), t.id); history(req.user.id, null, `Removed ${KIND[t.kind]} tips for ${t.date}: ${usd(t.total)}`); res.json(tipList(req.query.date)); }));
 const SETTING = { round: 'rounding', grace: 'minutes late', radius: 'phone distance', ot_hours: 'overtime hours', week_start: 'work week', period_type: 'pay period', phones: 'clocking in by phone', lat: 'building location' };
 r.put('/api/settings', admin, h((req, res) => {
   const b = req.body || {}, put = {}, num = (k, lo, hi, what) => { if (b[k] === undefined) return; const n = Number(b[k]); if (b[k] === null || b[k] === '' || !Number.isFinite(n) || n < lo || n > hi) throw err(400, `${what} should be from ${lo} to ${hi}`); put[k] = n; };

@@ -125,34 +125,39 @@
   function money(c) { return (c < 0 ? '-' : '') + '$' + (Math.abs(c) / 100).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
   function light(hex) { var n = parseInt(String(hex).slice(1), 16); return ((n >> 16) * 299 + ((n >> 8) & 255) * 587 + (n & 255) * 114) / 1000 > 140; }
   function num(v) { v = String(v).replace(/[$,\s]/g, ''); return v === '' ? 0 : /^\d*\.?\d*$/.test(v) && v !== '.' ? Number(v) : NaN; }
-  function tips() { get('tips', drawTips); }
+  function tips(date) { get('tips' + (date ? '?date=' + date : ''), function (r) { drawTips(r); }); }
   function drawTips(r) {
-    var k = tipKind, card = k === 'card', d = tipDraft[k] = tipDraft[k] || { id: null, date: r.today, total: '', pct: r.pct, walks: [] };
-    var rows = d.rows || r.rows[k];
+    var k = tipKind, card = k === 'card', d = tipDraft[k] = tipDraft[k] || { id: null, total: '', pct: r.pct, gTotal: '', gPct: r.groom_pct, walks: {} };
+    d.date = r.date;
+    var rows = r.rows[k].slice();
+    // Changing a saved one: keep whoever was paid on it, even if the schedule changed since.
+    if (d.old && d.oldDate >= r.week.from && d.oldDate <= r.week.to) d.old.forEach(function (p) { if (p.walks && !rows.some(function (x) { return x.name === p.name; })) rows.push(p); });
     view.innerHTML = '<div class="bar noprint">' + ['card', 'cash'].map(function (x) { return '<button type="button" class="btn' + (x === k ? ' main' : '') + '" data-k="' + x + '">' + KINDS[x] + '</button>'; }).join('') + '</div>'
-      + '<div class="card"><h2>' + KINDS[k] + ' tips</h2>' + (d.id ? '<div class="warn noprint">You’re changing tips you already saved.</div>' : '') + '<label class="set">Date <input type="date" id="tDate" value="' + esc(d.date) + '"></label>'
+      + '<div class="card"><h2>' + KINDS[k] + ' tips</h2>' + (d.id ? '<div class="warn noprint">You’re changing tips you already saved.</div>' : '') + '<label class="set">Date <input type="date" id="tDate" value="' + esc(d.date) + '"></label><p class="muted">People on the schedule for ' + TC.day(r.week.from) + ' – ' + TC.day(r.week.to) + '</p>' + (r.rows.card.length ? '' : '<div class="warn">Nobody is on the schedule that week.</div>')
       + '<table class="sheet"><tr><th>Tip Total</th><td><input class="in" id="tTotal" inputmode="decimal" autocomplete="off" aria-label="Tip total" placeholder="$0.00" value="' + esc(d.total) + '"></td><td></td></tr>'
       + (card ? '<tr><th>CC Charge</th><td id="tFee"></td><td class="pct"><input id="tPct" inputmode="decimal" autocomplete="off" aria-label="Card charge percent" value="' + esc(d.pct) + '">%</td></tr>' : '')
       + '<tr><th>Total to Emp</th><td id="tNet"></td><td id="tPaid"></td></tr><tr class="hd"><th></th><td>Times Walked</td><td>Tip Total</td></tr>'
-      + rows.map(function (p, i) { return '<tr><th' + (p.color ? ' style="background:' + esc(p.color) + ';color:' + (light(p.color) ? '#000' : '#fff') + '"' : '') + '>' + esc(p.name) + '</th><td><input class="in" data-w="' + i + '" inputmode="decimal" autocomplete="off" aria-label="Times walked, ' + esc(p.name) + '" value="' + esc(d.walks[i] || '') + '"></td><td data-t="' + i + '"></td></tr>'; }).join('')
+      + rows.map(function (p, i) { return '<tr><th' + (p.color ? ' style="background:' + esc(p.color) + ';color:' + (light(p.color) ? '#000' : '#fff') + '"' : '') + '>' + esc(p.name) + '</th><td><input class="in" data-w="' + i + '" inputmode="decimal" autocomplete="off" aria-label="Times walked, ' + esc(p.name) + '" value="' + esc(d.walks[p.name] || '') + '"></td><td data-t="' + i + '"></td></tr>'; }).join('')
       + '<tr class="house"><th>Mother Puppers</th><td></td><td id="tHouse"></td></tr><tr><th>Total Times walked</th><td id="tWalks"></td><td></td></tr></table>'
+      + (card ? '<h2 class="gh">Grooming</h2><table class="sheet"><tr><th>Tip Total</th><td><input class="in" id="gTotal" inputmode="decimal" autocomplete="off" aria-label="Grooming tip total" placeholder="$0.00" value="' + esc(d.gTotal) + '"></td><td></td></tr><tr><th>CC Charge</th><td id="gFee"></td><td class="pct"><input id="gPct" inputmode="decimal" autocomplete="off" aria-label="Grooming card charge percent" value="' + esc(d.gPct) + '">%</td></tr><tr><th>Total to Emp</th><td id="gNet"></td><td></td></tr></table>' : '')
       + '<div class="err" id="tErr" role="alert"></div><div class="noprint"><button type="button" class="btn main" id="tSave">' + (d.id ? 'Save changes' : 'Save') + '</button> <button type="button" class="btn" id="tPrint">Print</button> <button type="button" class="btn" id="tClear">' + (d.id ? 'Start a new one' : 'Clear') + '</button></div></div>'
-      + '<div class="card noprint"><h2>Saved tips</h2>' + (r.saved.length ? '<table>' + r.saved.map(function (t) { return '<tr><td><b>' + TC.day(t.date) + ', ' + t.date.slice(0, 4) + '</b><div class="muted">' + KINDS[t.kind] + ' · ' + t.rows.filter(function (p) { return p.tip; }).map(function (p) { return esc(p.name) + ' ' + money(p.tip); }).join(', ') + '</div></td><td class="n"><b>' + money(t.total) + '</b></td><td class="n"><button type="button" class="btn sm" data-open="' + t.id + '">Open</button> <button type="button" class="btn no sm" data-del="' + t.id + '">Remove</button></td></tr>'; }).join('') + '</table>' : '<p class="muted">Nothing saved yet.</p>') + '</div>';
+      + '<div class="card noprint"><h2>Saved tips</h2>' + (r.saved.length ? '<table>' + r.saved.map(function (t) { return '<tr><td><b>' + TC.day(t.date) + ', ' + t.date.slice(0, 4) + '</b><div class="muted">' + KINDS[t.kind] + ' · ' + t.rows.filter(function (p) { return p.tip; }).map(function (p) { return esc(p.name) + ' ' + money(p.tip); }).concat(t.groom ? ['Grooming ' + money(t.groom.net)] : []).join(', ') + '</div></td><td class="n"><b>' + money(t.total + (t.groom ? t.groom.total : 0)) + '</b></td><td class="n"><button type="button" class="btn sm" data-open="' + t.id + '">Open</button> <button type="button" class="btn no sm" data-del="' + t.id + '">Remove</button></td></tr>'; }).join('') + '</table>' : '<p class="muted">Nothing saved yet.</p>') + '</div>';
     function read() {
-      d.date = $('tDate').value; d.total = $('tTotal').value; if (card) d.pct = $('tPct').value;
-      each(view, '[data-w]', function (x) { d.walks[Number(x.getAttribute('data-w'))] = x.value; });
-      return { kind: k, date: d.date, total: Math.round(num(d.total) * 100), pct: card ? num(d.pct) : 0, walks: rows.map(function (p, i) { return num(d.walks[i] || ''); }) };
+      d.total = $('tTotal').value; if (card) { d.pct = $('tPct').value; d.gTotal = $('gTotal').value; d.gPct = $('gPct').value; }
+      each(view, '[data-w]', function (x) { d.walks[rows[Number(x.getAttribute('data-w'))].name] = x.value; });
+      return { kind: k, date: d.date, total: Math.round(num(d.total) * 100), pct: card ? num(d.pct) : 0, groom_total: card ? Math.round(num(d.gTotal) * 100) : 0, groom_pct: card ? num(d.gPct) : 0, walks: rows.map(function (p) { return { name: p.name, walks: num(d.walks[p.name] || '') }; }) };
     }
     function calc() {
-      var v = read(), bad = [v.total, v.pct].concat(v.walks).some(isNaN), s = bad ? null : TCsplit(v.total, v.pct, v.walks), put = function (id, t) { if ($(id)) $(id).textContent = t; };
+      var v = read(), w = v.walks.map(function (x) { return x.walks; }), bad = [v.total, v.pct, v.groom_total, v.groom_pct].concat(w).some(isNaN), s = bad ? null : TCsplit(v.total, v.pct, w), g = bad ? null : TCsplit(v.groom_total, v.groom_pct, []), put = function (id, t) { if ($(id)) $(id).textContent = t; };
       $('tErr').textContent = bad ? 'Use numbers only' : v.total && !s.walks ? 'Enter the times walked to split the tips.' : '';
-      put('tFee', s ? money(s.fee) : ''); put('tNet', s ? money(s.net) : ''); put('tPaid', s ? money(s.paid) : ''); put('tHouse', s ? money(s.house) : ''); put('tWalks', s ? Math.round(s.walks * 100) / 100 : '');
+      put('tFee', s ? money(s.fee) : ''); put('tNet', s ? money(s.net) : ''); put('gFee', g ? money(g.fee) : ''); put('gNet', g ? money(g.net) : ''); put('tPaid', s ? money(s.paid) : ''); put('tHouse', s ? money(s.house) : ''); put('tWalks', s ? Math.round(s.walks * 100) / 100 : '');
       each(view, '[data-t]', function (x) { x.textContent = s ? (s.each[Number(x.getAttribute('data-t'))] / 100).toFixed(2) : ''; });
       return bad ? null : v;
     }
-    each(view, '.card input', function (x) { x.oninput = calc; });
+    each(view, '.sheet input', function (x) { x.oninput = calc; });
+    $('tDate').onchange = function () { read(); if (this.value) tips(this.value); };   // that week's people
     calc();
-    each(view, '[data-k]', function (b) { b.onclick = function () { tipKind = b.getAttribute('data-k'); drawTips(r); }; });
+    each(view, '[data-k]', function (b) { b.onclick = function () { read(); tipKind = b.getAttribute('data-k'); tips(tipDraft[tipKind] ? tipDraft[tipKind].date : d.date); }; });
     $('tPrint').onclick = function () { window.print(); };
     $('tClear').onclick = function () { tipDraft[k] = null; drawTips(r); };
     $('tSave').onclick = function () {
@@ -161,8 +166,8 @@
       b.disabled = true;
       TC.call(d.id ? 'PUT' : 'POST', 'tips' + (d.id ? '/' + d.id : ''), v, function (x) { tipDraft[k] = null; toast('Tips saved'); if (tab === 'tips') drawTips(x); }, function (m, code) { if (code === 401) return out(); b.disabled = false; $('tErr').textContent = m; });
     };
-    each(view, '[data-open]', function (b) { b.onclick = function () { var t = r.saved.filter(function (x) { return String(x.id) === b.getAttribute('data-open'); })[0]; tipKind = t.kind; tipDraft[t.kind] = { id: t.id, date: t.date, total: (t.total / 100).toFixed(2), pct: t.pct, rows: t.rows, walks: t.rows.map(function (p) { return p.walks || ''; }) }; drawTips(r); window.scrollTo(0, 0); }; });
-    each(view, '[data-del]', function (b) { b.onclick = function () { if (!confirm('Remove these saved tips?')) return; send('DELETE', 'tips/' + b.getAttribute('data-del'), null, function (x) { ['card', 'cash'].forEach(function (q) { if (tipDraft[q] && String(tipDraft[q].id) === b.getAttribute('data-del')) tipDraft[q] = null; }); toast('Removed'); if (tab === 'tips') drawTips(x); }); }; });
+    each(view, '[data-open]', function (b) { b.onclick = function () { var t = r.saved.filter(function (x) { return String(x.id) === b.getAttribute('data-open'); })[0]; tipKind = t.kind; tipDraft[t.kind] = { id: t.id, date: t.date, total: (t.total / 100).toFixed(2), pct: t.pct, gTotal: t.groom ? (t.groom.total / 100).toFixed(2) : '', gPct: t.groom ? t.groom.pct : r.groom_pct, old: t.rows, oldDate: t.date, walks: {} }; t.rows.forEach(function (p) { tipDraft[t.kind].walks[p.name] = p.walks || ''; }); tips(t.date); window.scrollTo(0, 0); }; });
+    each(view, '[data-del]', function (b) { b.onclick = function () { if (!confirm('Remove these saved tips?')) return; send('DELETE', 'tips/' + b.getAttribute('data-del') + '?date=' + d.date, null, function (x) { ['card', 'cash'].forEach(function (q) { if (tipDraft[q] && String(tipDraft[q].id) === b.getAttribute('data-del')) tipDraft[q] = null; }); toast('Removed'); if (tab === 'tips') drawTips(x); }); }; });
   }
 
   // ---- Setup ----
@@ -196,7 +201,7 @@
     });
   }
 
-  var VIEWS = { today: today, hours: hours, fixes: fixes, tips: tips, mine: mine, setup: setup };
+  var VIEWS = { today: today, hours: hours, fixes: fixes, tips: function () { tips(tipDraft[tipKind] && tipDraft[tipKind].date); }, mine: mine, setup: setup };
   function route() {
     var t = location.hash.slice(1);
     tab = VIEWS[t] && (me.admin || t === 'mine') ? t : me.admin ? 'today' : 'mine';
