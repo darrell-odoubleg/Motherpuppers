@@ -1,72 +1,24 @@
 // Timeclock pages. Owners: Today, Hours, Fix requests, Setup and My clock. Staff (later): My clock.
 (function () {
   'use strict';
-  var $ = TC.$, esc = TC.esc, view = $('view'), me = null, tab = '', timer = null, hoursDate = '', dayDate = '', seq = 0;
+  var $ = TC.$, esc = TC.esc, view = $('view'), me = null, tab = '', hoursDate = '', dayDate = '', seq = 0;
   var TABS = [['today', 'Today'], ['hours', 'Hours'], ['fixes', 'Fix requests'], ['tips', 'Tips'], ['schedule', 'Scheduling'], ['mine', 'My clock'], ['setup', 'Setup']];
-  function each(root, sel, fn) { Array.prototype.forEach.call(root.querySelectorAll(sel), fn); }
-  function toast(t) { $('toast').textContent = t; TC.show($('toast'), true); clearTimeout(timer); timer = setTimeout(function () { TC.show($('toast'), false); }, 3500); }
   function out() { location.href = '/'; }
   function fail(msg, code) { if (code === 401 || code === 404 && !me) out(); else toast(msg); }
+  var ui = TC.ui(out), each = ui.each, toast = ui.toast, box = ui.box, span = ui.span, paid = ui.paid;
+  // My clock is shared with the phone app (mine.js)
+  var drawMine = TC.mine({ ui: ui, out: out, me: function () { return me; }, showing: function () { return tab === 'mine'; } });
+  function mine() { get('mine', drawMine); }
   // Loads a tab's data; an answer that arrives after switching tabs is dropped.
   function get(url, fn) { var n = ++seq; TC.call('GET', url, null, function (r) { if (n === seq) fn(r); }, function (msg, code) { if (code === 401) return out(); if (n === seq) view.innerHTML = '<div class="card bad">' + esc(msg) + '</div>'; }); }
   function send(method, url, body, fn) { TC.call(method, url, body, fn, fail); }
-  // Pop-up form: fields html, then save(form, done, error)
-  function box(title, html, save, opts) {
-    opts = opts || {};
-    $('boxHead').textContent = title;
-    var f = $('boxForm');
-    f.innerHTML = html + '<div class="err" role="alert"></div><div class="acts">' + (opts.del ? '<button type="button" class="btn no left" data-del>' + opts.del + '</button>' : '') + '<button type="button" class="btn" data-x>Cancel</button><button class="btn main">' + (opts.ok || 'Save') + '</button></div>';
-    var lock = function (on) { each(f, 'button', function (b) { b.disabled = on; }); };
-    var bad = function (m, code) { if (code === 401) return out(); lock(false); f.querySelector('.err').textContent = m; };
-    var done = function (msg) { TC.show($('shade'), false); f.innerHTML = ''; if (msg) toast(msg); };
-    f.onsubmit = function (e) { e.preventDefault(); f.querySelector('.err').textContent = ''; lock(true); save(f, done, bad); };
-    f.querySelector('[data-x]').onclick = function () { done(); };
-    if (opts.del) f.querySelector('[data-del]').onclick = function () { lock(true); opts.onDel(f, done, bad); };
-    TC.show($('shade'), true);
-  }
-  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !$('shade').classList.contains('hidden')) $('boxForm').querySelector('[data-x]').click(); });
   function name(p) { return '<span class="dot" style="background:' + esc(p.color) + '"></span><b>' + esc(p.name) + '</b>'; }
-  function span(s) { return TC.t12(s['in'].time) + ' – ' + (s.out ? (s.out.date !== s['in'].date ? TC.day(s.out.date) + ' ' : '') + TC.t12(s.out.time) : s.open ? '<span class="good">now</span>' : '<span class="bad">no clock out</span>'); }
+
 
   // Where a punch came from. Phone punches carry a location; the iPad stays at work.
   function feet(m) { return m > 1600 ? (m / 1609).toFixed(1) + ' mi' : Math.round(m * 3.281 / 10) * 10 + ' ft'; }
   function spot(how, g) { return !how ? '' : how === 'admin' ? 'Entered by an admin' : !g ? (how === 'phone' ? '<span class="bad">Phone, no location shared</span>' : esc(how)) : 'Phone, <a target="_blank" rel="noopener" href="https://www.google.com/maps?q=' + Number(g.lat) + ',' + Number(g.lng) + '">' + feet(g.dist) + ' away</a> (± ' + feet(g.acc) + ')' + (g.away ? ' <span class="bad">Not at the building</span>' : ''); }
   function where(s) { return '<div class="muted noprint">In: ' + spot(s.in_how, s.in_spot) + (s.out ? ' · Out: ' + spot(s.out_how, s.out_spot) : '') + '</div>'; }
-  // The rounded times, when they differ from the punches.
-  function paid(s) { var p = s.pay; return p && (p['in'].time !== s['in'].time || p.out.time !== s.out.time) ? '<div class="muted">Counts as ' + TC.t12(p['in'].time) + ' – ' + TC.t12(p.out.time) + '</div>' : ''; }
-
-  // ---- My clock ----
-  function mine() { get('mine', drawMine); }
-  function drawMine(r) {
-    var o = r.open, on = o && o.open;
-    view.innerHTML = '<div class="card mid">' + (me.on ? '<h2>' + (on ? 'You’re clocked in' : 'You’re not clocked in') + '</h2><div>' + (on ? 'Since ' + (o['in'].date === r.today ? '' : TC.day(o['in'].date) + ', ') + TC.t12(o['in'].time) : o ? '<span class="bad">You didn’t clock out after ' + TC.day(o['in'].date) + ', ' + TC.t12(o['in'].time) + '. Send in when you left, below.</span>' : '') + '</div><button type="button" class="punch' + (on ? ' out' : '') + '" id="go">' + (on ? 'Clock out' : 'Clock in') + '</button><div class="err" id="goErr" role="alert"></div><div class="muted">Your phone’s location is saved each time you tap this button, and at no other time.</div>'
-      : '<h2>You’re not on the timeclock</h2><div>' + (me.admin ? 'Turn yourself on under Setup to try it.' : 'Ask an admin to set you up.') + '</div>') + '<p>This week so far: <b>' + TC.hm(r.week) + '</b></p></div>'
-      + (r.fixes.length ? '<div class="card"><h2>My fix requests</h2><table>' + r.fixes.map(function (f) { return '<tr><td>' + TC.when(f.want_in) + ' – ' + (f.want_out ? TC.time(f.want_out) : 'still working') + '<div class="muted">' + esc(f.reason) + (f.note ? '<br>Admin: ' + esc(f.note) : '') + '</div></td><td class="n">' + ({ pending: 'Waiting', approved: '<span class="good">Approved</span>', denied: '<span class="bad">Not approved</span>' }[f.status]) + '</td></tr>'; }).join('') + '</table></div>' : '')
-      + '<div class="card"><h2>My last 3 weeks</h2>' + (r.shifts.length ? '<table>' + r.shifts.map(function (s) { return '<tr><td>' + TC.day(s['in'].date) + '<div class="muted">' + span(s) + (s.edited ? ' · corrected' : '') + '</div>' + paid(s) + '</td><td class="n">' + (s.out ? TC.hm(s.min) : '') + '</td><td class="n"><button type="button" class="btn sm" data-fix="' + s.id + '">Fix</button></td></tr>'; }).join('') + '</table>' : '<p class="muted">No shifts yet.</p>') + '<p><button type="button" class="btn" data-fix="">Add a shift I missed</button></p></div>';
-    if ($('go')) $('go').onclick = function () { phonePunch(on ? 'out' : 'in'); };
-    each(view, '[data-fix]', function (b) { b.onclick = function () {
-      var s = r.shifts.filter(function (x) { return String(x.id) === b.getAttribute('data-fix'); })[0];
-      box(s ? 'Fix this shift' : 'Add a shift', '<p class="muted">Enter the times you really worked. An admin has to approve it.</p>' + TC.timeBoxes(s, r.today) + '<label>What happened? <input name="reason" maxlength="500" placeholder="Forgot to clock out"></label>', function (f, done, bad) {
-        var d = TC.readBoxes(f); d.reason = f.elements.reason.value; d.shift_id = s ? s.id : null;
-        TC.call('POST', 'fix', d, function (x) { done('Sent to an admin'); drawMine(x); }, bad);
-      }, { ok: 'Send' });
-    }; });
-  }
-  function phonePunch(action) {
-    var b = $('go'), label = b.textContent;
-    var stop = function (m) { b.disabled = false; b.textContent = label; $('goErr').textContent = m; };
-    $('goErr').textContent = ''; b.disabled = true; b.textContent = 'Checking where you are…';
-    // Clocks in or out either way; without a location the admins just see that it wasn't shared.
-    var go = function (p) {
-      b.textContent = 'Saving…';
-      TC.call('POST', 'punch', p ? { action: action, lat: p.coords.latitude, lng: p.coords.longitude, accuracy: p.coords.accuracy } : { action: action }, function (r) { toast((action === 'in' ? 'Clocked in at ' : 'Clocked out at ') + TC.time(r.at) + (p ? '' : '. Your location wasn’t shared.')); if (tab === 'mine') drawMine(r.mine); }, function (m, code) { if (code === 401) return out(); stop(m); });
-    };
-    if (!navigator.geolocation) return go(null);
-    var sent = false, once = function (p) { if (!sent) { sent = true; go(p); } };
-    setTimeout(function () { once(null); }, 20000);   // some phones never answer
-    navigator.geolocation.getCurrentPosition(once, function () { once(null); }, { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 });
-  }
-
   // ---- Today ----
   function today() {
     get('today' + (dayDate ? '?date=' + dayDate : ''), function (r) {
@@ -182,6 +134,7 @@
         var auto = r.sched.filter(function (x) { return x.user_id === p.id; })[0];
         return '<tr><td><label class="tick"><input type="checkbox" data-on="' + p.id + '"' + (p.on ? ' checked' : '') + '>' + esc(p.name) + '</label></td><td>' + (p.on ? '<button type="button" class="btn sm" data-pin="' + p.id + '">' + (p.pin ? 'Change PIN' : 'Set PIN') + '</button>' : '') + '</td><td>' + (!p.on ? '' : '<select data-sp="' + p.id + '">' + opt('', auto ? auto.name + ' (linked)' : 'Not on it', p.sched_person || '') + r.sched.filter(function (x) { return !auto || x.id !== auto.id; }).map(function (x) { return opt(x.id, x.name, p.sched_person); }).join('') + '</select>') + '</td></tr>'; }).join('') + '</table></div></div>'
         + '<div class="card"><h2>Shared iPads</h2>' + (r.devices.length ? '<table>' + r.devices.map(function (d) { return '<tr><td><b>' + esc(d.name) + '</b><div class="muted">Last used ' + (d.last_seen ? TC.when(d.last_seen) : 'never') + '</div></td><td class="n"><button type="button" class="btn no sm" data-dev="' + d.id + '">Turn off</button></td></tr>'; }).join('') + '</table>' : '<p class="muted">No iPad is set up yet.</p>') + '<p>Open this page on the iPad you want to use, then tap:</p><button type="button" class="btn main" id="dev">Make this device a clock</button>' + (r.here ? ' <a class="btn" href="/timeclock/kiosk">Open the clock here</a>' : '') + '</div>'
+        + '<div class="card"><h2>Phones signed in</h2><p class="muted">The phone app: <a href="/timeclock/phone" target="_blank" rel="noopener">thepack.motherpuppers.net/timeclock/phone</a>. Each person signs in once and stays signed in.</p>' + (r.phones.length ? '<table>' + r.phones.map(function (d) { return '<tr><td><b>' + esc(d.who) + '</b> ' + esc(d.name) + '<div class="muted">Last used ' + TC.when(d.last_seen) + '</div></td><td class="n"><button type="button" class="btn no sm" data-ph="' + d.id + '">Sign out</button></td></tr>'; }).join('') + '</table>' : '<p>No phone is signed in yet.</p>') + '</div>'
         + '<div class="card"><h2>Pay period and overtime</h2><form class="set" id="fPay"><label>Pay period <select name="period_type">' + [['weekly', 'Every week'], ['biweekly', 'Every 2 weeks'], ['semimonthly', '1st–15th and 16th–end of month'], ['monthly', 'Once a month']].map(function (x) { return opt(x[0], x[1], s.period_type); }).join('') + '</select></label><label id="anc">First day of any pay period <input type="date" name="period_anchor" value="' + esc(s.period_anchor) + '"></label><label>Work week starts on <select name="week_start">' + WD.map(function (d, i) { return opt(i, d, s.week_start); }).join('') + '</select></label><label>Rounding <select name="round">' + opt(15, 'Nearest 15 minutes', s.round) + opt(0, 'None, exact minutes', s.round) + '</select></label><label>Overtime after this many hours a week <input type="number" name="ot_hours" value="' + s.ot_hours + '" step="0.5"></label><label>Count as late after this many minutes <input type="number" name="grace" value="' + s.grace + '"></label><button class="btn main">Save</button></form></div>'
         + '<div class="card"><h2>Clocking in by phone</h2>' + (s.place_set ? '' : '<div class="warn">The location is set from the street address, so it may be a little off. Next time you’re at the building, tap “I’m at the building now”.</div>') + '<form class="set" id="fPh"><label class="tick"><input type="checkbox" name="phones"' + (s.phones ? ' checked' : '') + '>Let people clock in on their phone</label><label>Flag clock-ins farther away than this, in feet <input type="number" name="feet" value="' + Math.round(s.radius * 3.281 / 10) * 10 + '"></label><button class="btn main">Save</button> <button type="button" class="btn" id="here">I’m at the building now</button> <a class="btn" target="_blank" rel="noopener" href="https://www.google.com/maps?q=' + s.lat + ',' + s.lng + '">See it on a map</a></form></div>';
       var anc = function () { TC.show($('anc'), /weekly/.test($('fPay').elements.period_type.value)); };
@@ -189,6 +142,7 @@
       each(view, '[data-on]', function (c) { c.onchange = function () { TC.call('PUT', 'people/' + c.getAttribute('data-on'), { on: c.checked }, function () { if (Number(c.getAttribute('data-on')) === me.id) me.on = c.checked; setup(); }, function (m, code) { c.checked = !c.checked; fail(m, code); }); }; });
       each(view, '[data-sp]', function (c) { c.onchange = function () { send('PUT', 'people/' + c.getAttribute('data-sp'), { sched_person: c.value }, function () { toast('Saved'); }); }; });
       each(view, '[data-pin]', function (b) { b.onclick = function () { var p = r.people.filter(function (x) { return String(x.id) === b.getAttribute('data-pin'); })[0]; box('PIN for ' + p.name, '<label>4 numbers <input name="pin" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off"></label>', function (f, done, bad) { TC.call('PUT', 'people/' + p.id, { pin: f.elements.pin.value }, function () { done('PIN saved'); setup(); }, bad); }); $('boxForm').elements.pin.focus(); }; });
+      each(view, '[data-ph]', function (b) { b.onclick = function () { if (confirm('Sign this phone out of the timeclock?')) send('DELETE', 'phones/' + b.getAttribute('data-ph'), null, setup); }; });
       each(view, '[data-dev]', function (b) { b.onclick = function () { if (confirm('Turn off this clock? Nobody can clock in on it until it’s set up again.')) send('DELETE', 'devices/' + b.getAttribute('data-dev'), null, setup); }; });
       $('dev').onclick = function () { box('Make this device a clock', '<p>This device will show everyone’s names for clocking in, and you’ll be signed out on it.</p><label>Name for it <input name="name" maxlength="60" value="Front iPad"></label>', function (f, done, bad) { TC.call('POST', 'devices', { name: f.elements.name.value }, function () { location.href = '/timeclock/kiosk'; }, bad); }, { ok: 'Make it a clock' }); };
       $('fPay').onsubmit = function (e) { e.preventDefault(); var x = this.elements; send('PUT', 'settings', { period_type: x.period_type.value, period_anchor: x.period_anchor.value, week_start: x.week_start.value, ot_hours: x.ot_hours.value, round: x.round.value, grace: x.grace.value }, function () { toast('Saved'); }); };

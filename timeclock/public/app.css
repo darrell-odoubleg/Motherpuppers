@@ -65,6 +65,11 @@ td select { min-width: 130px; margin: 0; }
 .sheet .pct { background: #8ed973; white-space: nowrap; }
 .sheet .pct input { display: inline-block; width: 70%; }
 .sheet .house td:last-child { background: #d86dcd; font-weight: 700; }
+/* phone app */
+.phone main { max-width: 520px; padding-bottom: 20px; }
+.phone .punch { padding: 34px 22px; font-size: 32px; }
+.phone .right { margin-top: 12px; }
+#leave { margin: 0 0 90px; }
 /* scheduling (trial) */
 main.wide { max-width: none; }
 .schedbar select { display: inline-block; width: auto; min-width: 190px; margin: 0 6px 8px 0; }

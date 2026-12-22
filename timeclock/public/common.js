@@ -24,6 +24,7 @@ var TC = (function () {
     x.open(method, '/timeclock/api/' + url);
     var file = !!window.FormData && body instanceof FormData;
     x.timeout = url.indexOf('sched/') === 0 ? 100000 : 20000;   // HR may be sending an email or taking a photo
+    if (window.TC_PHONE) x.setRequestHeader('X-Clock', 'phone');   // use the phone's own sign-in
     if (body && !file) x.setRequestHeader('Content-Type', 'application/json');
     x.onload = function () {
       var r = null;

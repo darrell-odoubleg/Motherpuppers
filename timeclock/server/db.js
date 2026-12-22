@@ -10,6 +10,10 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS people (user_id INTEGER PRIMARY KEY, on_clock INTEGER, pin TEXT, pin_at INTEGER, sched_person INTEGER);
   CREATE TABLE IF NOT EXISTS devices (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, token TEXT NOT NULL UNIQUE,
     created_by INTEGER NOT NULL, created_at INTEGER NOT NULL, last_seen INTEGER, revoked_at INTEGER);
+  -- Phone app sign-ins (2026-12-22): good for the person's own clock only, never the admin pages.
+  -- pass = fingerprint of their password when they signed in; a new password signs the phone out.
+  CREATE TABLE IF NOT EXISTS phones (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, name TEXT NOT NULL, token TEXT NOT NULL UNIQUE,
+    pass TEXT NOT NULL, created_at INTEGER NOT NULL, last_seen INTEGER NOT NULL, revoked_at INTEGER);
   -- stuck = forgot to clock out: no longer "clocked in", but has no end until an admin fixes it.
   -- Shifts are never really deleted (deleted_at), so there is always a record.
   CREATE TABLE IF NOT EXISTS shifts (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL,

@@ -12,3 +12,12 @@ app/android/app/build/
 
 # website: uploaded photos are data, like db/
 site/media/
+
+# timeclock Android app: build output and signing
+timeclock/dist/
+timeclock/android/local.properties
+timeclock/android/keystore.properties
+timeclock/android/.gradle/
+timeclock/android/.kotlin/
+timeclock/android/build/
+timeclock/android/app/build/
