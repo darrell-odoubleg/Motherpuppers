@@ -122,7 +122,14 @@ const decide = db.transaction((id, b, admin) => {
 });
 
 // ---- views ----
-const spotOf = (s, w) => (s[`${w}_lat`] == null ? null : { lat: s[`${w}_lat`], lng: s[`${w}_lng`], acc: s[`${w}_acc`], dist: s[`${w}_dist`] });
+// Measured from the building as it's set now, so correcting its location corrects past punches too.
+// Phones are often a little off: up to 75 m of the phone's own margin is allowed before it's a flag.
+function spotOf(s, w) {
+  const lat = s[`${w}_lat`], lng = s[`${w}_lng`], acc = s[`${w}_acc`];
+  if (lat == null) return null;
+  const b = settings(), dist = T.meters(b.lat, b.lng, lat, lng);
+  return { lat, lng, acc, dist, vague: acc > 500, away: acc <= 500 && dist - Math.min(acc, 75) > b.radius };
+}
 const shiftView = (s, step = settings().round) => ({ id: s.id, pay: s.out_at && step ? { in: T.parts(T.payTime(s.in_at, step)), out: T.parts(T.payTime(s.out_at, step)) } : null, in_at: s.in_at, out_at: s.out_at, in: T.parts(s.in_at), out: s.out_at ? T.parts(s.out_at) : null, in_how: s.in_how, out_how: s.out_how, in_spot: spotOf(s, 'in'), out_spot: spotOf(s, 'out'),
   edited: !!s.edited, open: !s.out_at && !s.stuck && !isStale(s), forgot: !s.out_at && (!!s.stuck || isStale(s)) });
 function report(from, to, uid) {
@@ -176,6 +183,11 @@ function day(date) {
     }
     if (sh.some((s) => !used.has(s.id))) flags.push({ bad: 1, t: 'Not on the schedule' });
     if (sh.some((s) => shiftView(s).forgot)) flags.push({ bad: 1, t: 'Forgot to clock out' });
+    for (const w of ['in', 'out']) {
+      const on = sh.filter((s) => s[`${w}_how`] === 'phone').map((s) => spotOf(s, w));
+      if (on.some((g) => g && g.away)) flags.push({ bad: 1, t: `Clocked ${w} away from the building` });
+      if (on.some((g) => !g || g.vague)) flags.push({ bad: 1, t: `Clocked ${w} without a clear location` });
+    }
     if (!pl.length && !sh.length) continue;
     rows.push({ id: p.id, name: p.name, color: p.color, plan: pl.map(({ start, end }) => ({ start, end })), shifts: sh.map((x) => shiftView(x)), flags });
   }
@@ -229,14 +241,12 @@ r.get('/api/mine', who, h((req, res) => res.json(mine(req.user.id))));
 r.post('/api/punch', who, h((req, res) => {
   const p = onClock(req.user.id), s = settings(), b = req.body || {};
   if (!s.phones) throw err(403, 'Clocking in from a phone is turned off. Please use the iPad at work.');
-  if (s.lat == null) throw err(403, 'The building’s location isn’t set yet. Please use the iPad at work.');
+  // Nobody is turned away for where they are (Darrell 2026-12-22): the place is saved and the admins
+  // see a flag when it's away from the building or the phone didn't share it.
   const lat = Number(b.lat), lng = Number(b.lng), acc = Number(b.accuracy);
-  if (b.lat == null || b.lng == null || ![lat, lng, acc].every(Number.isFinite) || Math.abs(lat) > 90 || Math.abs(lng) > 180 || acc < 0) throw err(400, 'Your phone didn’t send its location. Allow location for this site and try again.');
-  if (acc > 500) throw err(403, 'Your phone isn’t sure where it is. Turn on Precise Location, or use the iPad at work.');
-  const d = T.meters(s.lat, s.lng, lat, lng);
-  // Phones are often a little off, so up to 75 m of the phone's own margin is allowed.
-  if (d - Math.min(acc, 75) > s.radius) throw err(403, `You need to be at Mother Puppers to clock ${b.action === 'out' ? 'out' : 'in'}. Your phone says you’re about ${d > 1600 ? `${(d / 1609).toFixed(1)} miles` : `${Math.round(d * 3.281 / 10) * 10} feet`} away.`);
-  res.json({ ...punch(p.id, b.action, 'phone', { lat, lng, acc, dist: d }), mine: mine(p.id) });
+  const good = b.lat != null && b.lng != null && b.accuracy != null && [lat, lng, acc].every(Number.isFinite) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && acc >= 0;
+  const spot = good ? { lat, lng, acc, dist: T.meters(s.lat, s.lng, lat, lng) } : {};
+  res.json({ ...punch(p.id, b.action, 'phone', spot), mine: mine(p.id) });
 }));
 r.post('/api/fix', who, h((req, res) => { onClock(req.user.id); askFix(req.user.id, req.body || {}); res.json(mine(req.user.id)); }));
 
