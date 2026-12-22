@@ -23,6 +23,10 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS history (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, by_id INTEGER NOT NULL,
     user_id INTEGER, what TEXT NOT NULL);
 `);
+// Added 2026-12-22: where the phone was at each clock-in/out (iPad punches have none), and fix emails.
+const addCol = (t, c, type) => { if (!db.prepare(`SELECT 1 FROM pragma_table_info('${t}') WHERE name = ?`).get(c)) db.exec(`ALTER TABLE ${t} ADD COLUMN ${c} ${type}`); };
+for (const w of ['in', 'out']) for (const c of ['lat', 'lng', 'acc', 'dist']) addCol('shifts', `${w}_${c}`, 'REAL');
+addCol('fixes', 'emailed_at', 'INTEGER'); addCol('fixes', 'email_error', 'TEXT');
 const users = new Database(process.env.CLEANING_DB || path.join(__dirname, '..', '..', 'db', 'cleaning.db'), { readonly: true, fileMustExist: true, timeout: 5000 });
 const sched = new Database(process.env.SCHEDULES_DB || path.join(__dirname, '..', '..', 'schedules', 'db', 'schedules.db'), { readonly: true, fileMustExist: true, timeout: 5000 });
 const DEFAULTS = { week_start: 1, ot_hours: 40, period_type: 'biweekly', period_anchor: '2026-12-21', period_set: 0, grace: 7, round: 15, phones: 1, lat: 47.493758, lng: -111.224899, radius: 150, place_set: 0 };

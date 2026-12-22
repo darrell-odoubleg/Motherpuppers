@@ -9,6 +9,7 @@ const express = require('express');
 const mpauth = require('../../shared/mpauth');
 const T = require('./time');
 const { db, users, sched, settings, set } = require('./db');
+const email = require('./email');
 
 const PORT = Number(process.env.PORT) || 6300;
 const AUTH = { adminIdleMs: 30 * 60000 };
@@ -41,16 +42,17 @@ const isStale = (s) => !!s && Date.now() - s.in_at > STALE_MS;
 const shiftsIn = (from, to, uid) => db.prepare(`SELECT * FROM shifts WHERE deleted_at IS NULL AND in_at < ? AND COALESCE(out_at, in_at) >= ? ${uid ? 'AND user_id = ?' : ''} ORDER BY in_at`)
   .all(...[T.toMs(T.addDays(to, 1), '00:00'), T.toMs(from, '00:00')].concat(uid ? [uid] : []));
 // Someone who forgot to clock out can always clock in again; the old shift waits for a fix.
-const punch = db.transaction((uid, action, how) => {
+const punch = db.transaction((uid, action, how, g = {}) => {
+  const spot = [g.lat, g.lng, g.acc, g.dist].map((v) => (v == null ? null : v));
   const o = openShift(uid), now = Date.now();
   if (action === 'in') {
     if (isStale(o)) db.prepare('UPDATE shifts SET stuck = 1 WHERE id = ?').run(o.id);
     else if (o) throw err(409, `You’re already clocked in since ${when(o.in_at)}.`);
-    db.prepare('INSERT INTO shifts (user_id, in_at, in_how) VALUES (?, ?, ?)').run(uid, now, how);
+    db.prepare('INSERT INTO shifts (user_id, in_at, in_how, in_lat, in_lng, in_acc, in_dist) VALUES (?, ?, ?, ?, ?, ?, ?)').run(uid, now, how, ...spot);
   } else if (action === 'out') {
     if (!o) throw err(409, 'You’re not clocked in.');
     if (isStale(o)) throw err(409, `You’ve been clocked in since ${when(o.in_at)}. Send in the time you really left instead.`);
-    db.prepare('UPDATE shifts SET out_at = ?, out_how = ? WHERE id = ?').run(now, how, o.id);
+    db.prepare('UPDATE shifts SET out_at = ?, out_how = ?, out_lat = ?, out_lng = ?, out_acc = ?, out_dist = ? WHERE id = ?').run(now, how, ...spot, o.id);
   } else throw err(400, 'Clock in or out?');
   return { action, at: now };
 });
@@ -96,10 +98,15 @@ function askFix(uid, b) {
   checkTimes(uid, inAt, outAt, s && s.id);
   if (s && db.prepare("SELECT 1 FROM fixes WHERE shift_id = ? AND status = 'pending'").get(s.id)) throw err(409, 'You already asked for a fix to that shift. It’s waiting for an admin.');
   if (!s && db.prepare("SELECT 1 FROM fixes WHERE user_id = ? AND shift_id IS NULL AND want_in = ? AND status = 'pending'").get(uid, inAt)) throw err(409, 'You already sent this. It’s waiting for an admin.');
-  db.transaction(() => {
-    db.prepare('INSERT INTO fixes (user_id, shift_id, want_in, want_out, reason, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(uid, s ? s.id : null, inAt, outAt, reason, Date.now());
+  const id = db.transaction(() => {
+    const n = db.prepare('INSERT INTO fixes (user_id, shift_id, want_in, want_out, reason, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(uid, s ? s.id : null, inAt, outAt, reason, Date.now()).lastInsertRowid;
     if (s && isStale(s) && !s.out_at) db.prepare('UPDATE shifts SET stuck = 1 WHERE id = ?').run(s.id);
+    return n;
   })();
+  if (!email.ready(PRIVATE)) return;   // the request is saved either way; a failed email shows on Fix requests
+  email.fixAsked({ name: person(uid).name, says: s && `${when(s.in_at)} – ${s.out_at ? when(s.out_at) : 'no clock out'}`, wants: `${when(inAt)} – ${outAt ? when(outAt) : 'still working'}`, reason }, PRIVATE)
+    .then(() => db.prepare('UPDATE fixes SET emailed_at = ? WHERE id = ?').run(Date.now(), id))
+    .catch((e) => { console.error('fix email failed:', e.message); db.prepare('UPDATE fixes SET email_error = ? WHERE id = ?').run(String(e.message).slice(0, 300), id); });
 }
 const decide = db.transaction((id, b, admin) => {
   const f = db.prepare("SELECT * FROM fixes WHERE id = ?").get(Number(id));
@@ -115,7 +122,8 @@ const decide = db.transaction((id, b, admin) => {
 });
 
 // ---- views ----
-const shiftView = (s, step = settings().round) => ({ id: s.id, pay: s.out_at && step ? { in: T.parts(T.payTime(s.in_at, step)), out: T.parts(T.payTime(s.out_at, step)) } : null, in_at: s.in_at, out_at: s.out_at, in: T.parts(s.in_at), out: s.out_at ? T.parts(s.out_at) : null, in_how: s.in_how, out_how: s.out_how,
+const spotOf = (s, w) => (s[`${w}_lat`] == null ? null : { lat: s[`${w}_lat`], lng: s[`${w}_lng`], acc: s[`${w}_acc`], dist: s[`${w}_dist`] });
+const shiftView = (s, step = settings().round) => ({ id: s.id, pay: s.out_at && step ? { in: T.parts(T.payTime(s.in_at, step)), out: T.parts(T.payTime(s.out_at, step)) } : null, in_at: s.in_at, out_at: s.out_at, in: T.parts(s.in_at), out: s.out_at ? T.parts(s.out_at) : null, in_how: s.in_how, out_how: s.out_how, in_spot: spotOf(s, 'in'), out_spot: spotOf(s, 'out'),
   edited: !!s.edited, open: !s.out_at && !s.stuck && !isStale(s), forgot: !s.out_at && (!!s.stuck || isStale(s)) });
 function report(from, to, uid) {
   const s = settings(), names = new Map(everyone().map((p) => [p.id, p]));
@@ -228,7 +236,7 @@ r.post('/api/punch', who, h((req, res) => {
   const d = T.meters(s.lat, s.lng, lat, lng);
   // Phones are often a little off, so up to 75 m of the phone's own margin is allowed.
   if (d - Math.min(acc, 75) > s.radius) throw err(403, `You need to be at Mother Puppers to clock ${b.action === 'out' ? 'out' : 'in'}. Your phone says you’re about ${d > 1600 ? `${(d / 1609).toFixed(1)} miles` : `${Math.round(d * 3.281 / 10) * 10} feet`} away.`);
-  res.json({ ...punch(p.id, b.action, 'phone'), mine: mine(p.id) });
+  res.json({ ...punch(p.id, b.action, 'phone', { lat, lng, acc, dist: d }), mine: mine(p.id) });
 }));
 r.post('/api/fix', who, h((req, res) => { onClock(req.user.id); askFix(req.user.id, req.body || {}); res.json(mine(req.user.id)); }));
 

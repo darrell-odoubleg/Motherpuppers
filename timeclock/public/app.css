@@ -9,6 +9,7 @@ body { margin: 0; background: #f7f5fa; color: #2a2a2a; font: 16px/1.45 system-ui
 .testing { background: #fff4dd; color: #6b4a00; text-align: center; padding: 5px; font-size: 14px; font-weight: 700; }
 nav { max-width: 1000px; margin: 0 auto; padding: 0 10px; overflow-x: auto; white-space: nowrap; }
 nav a { display: inline-block; padding: 10px 12px; color: #6b6775; font-weight: 700; text-decoration: none; border-bottom: 3px solid transparent; }
+main a:not(.btn) { color: #7357a4; }
 nav a.on { color: #7357a4; border-color: #d4a574; }
 .badge { display: inline-block; min-width: 20px; padding: 0 6px; border-radius: 10px; background: #d92d20; color: #fff; font-size: 13px; text-align: center; }
 main { max-width: 1000px; margin: 0 auto; padding: 18px 16px 60px; }
@@ -56,7 +57,7 @@ td select { min-width: 130px; margin: 0; }
   body { background: #17151c; color: #eeecf2; }
   .top, .card, .box { background: #211e28; border-color: #35313e; }
   .row img { background: #fff; border-radius: 8px; padding: 3px; }
-  h2, nav a.on { color: #a78bdb; }
+  h2, nav a.on, main a:not(.btn) { color: #a78bdb; }
   .sub, .muted, th, nav a { color: #a49fae; }
   td { border-color: #35313e; }
   .btn { background: #2a2632; border-color: #4a4456; color: #eeecf2; }
