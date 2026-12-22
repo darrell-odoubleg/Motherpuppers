@@ -26,6 +26,7 @@ const exitForms = require('./exitform');
 const notify = require('./notify');
 const timeoffMod = require('./timeoff');
 const noticesMod = require('./notices');
+const adminNotesMod = require('./adminnotes');
 
 const PORT = Number(process.env.PORT) || 5300;
 const TZ = process.env.TZ_NAME || 'America/Denver';
@@ -351,6 +352,7 @@ const docsToSign = (uid) => db.prepare(`
 const timeoff = timeoffMod({ db, tz: TZ, userName, emailOf, notify, log, str, httpErr, optDate, today, addDays });
 // Notices (2026-12-15): see server/notices.js. Read on The Pack, written on the Notices tab.
 const notices = noticesMod({ db, users, userName, notify, log, str, httpErr });
+const adminNotes = adminNotesMod({ db, userName, log, httpErr });   // owners' notes on The Pack (2026-12-22)
 
 // Everything someone still has to sign: documents, plus their MW-4 if it's missing.
 const signTodo = (uid) => [...docsToSign(uid).map((d) => d.title), ...(mw4Missing(uid) ? ['Montana MW-4 (state tax withholding form)'] : []), ...(i9Missing(uid) ? ['Form I-9, Section 1 (employment eligibility)'] : []), ...(exitf.open(uid) ? [EXIT_ITEM] : [])];
@@ -1114,6 +1116,13 @@ app.post('/api/admin/notices', requireAdmin, h((req, res) => res.json({ ok: true
 app.put('/api/admin/notices/:id', requireAdmin, h((req, res) => { notices.update(Number(req.params.id), req.body || {}, req.user); res.json({ ok: true }); }));
 app.put('/api/admin/notices/:id/archive', requireAdmin, h((req, res) => { notices.archive(Number(req.params.id), !!(req.body && req.body.archived), req.user); res.json({ ok: true }); }));
 app.delete('/api/admin/notices/:id', requireAdmin, h((req, res) => { notices.remove(Number(req.params.id), req.user); res.json({ ok: true }); }));
+
+// ---- admin notes: owners only, shown on The Pack (nginx sends /api/admin-notes there to this app) ----
+const requireOwner = (req, res, next) => requireLogin(req, res, () => (req.user.is_admin ? next() : res.status(403).json({ error: 'Admins only' })));
+app.get('/api/admin-notes', requireOwner, (req, res) => res.json(adminNotes.list()));
+app.post('/api/admin-notes', requireOwner, h((req, res) => { adminNotes.create(req.body || {}, req.user); res.json(adminNotes.list()); }));
+app.put('/api/admin-notes/:id', requireOwner, h((req, res) => { adminNotes.update(Number(req.params.id), req.body || {}, req.user); res.json(adminNotes.list()); }));
+app.delete('/api/admin-notes/:id', requireOwner, h((req, res) => { adminNotes.remove(Number(req.params.id), req.user); res.json(adminNotes.list()); }));
 
 app.get('/api/exit', requireUser, (req, res) => {
   const o = exitf.open(req.user.id);
