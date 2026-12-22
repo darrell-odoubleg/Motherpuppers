@@ -48,6 +48,7 @@
     $('go').className = 'big' + (o && o.open ? ' out' : '');
     $('meState').textContent = !o ? 'You’re not clocked in.' : o.open ? 'Clocked in since ' + (o['in'].date === r.today ? '' : TC.day(o['in'].date) + ', ') + TC.t12(o['in'].time)
       : 'You didn’t clock out after ' + TC.day(o['in'].date) + ', ' + TC.t12(o['in'].time) + '. Tap “Forgot to clock in or out?” below to send in when you left. You can still clock in now.';
+    r.entered.forEach(function (s) { $('meState').textContent += ' An admin already entered ' + TC.t12(s['in'].time) + ' – ' + TC.t12(s.out.time) + ' for you today. You don’t need to clock in or out for it.'; });
     $('meWeek').textContent = 'This week so far: ' + TC.hm(r.week);
     pane('me', 30);
   }

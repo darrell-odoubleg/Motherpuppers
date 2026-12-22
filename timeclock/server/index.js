@@ -57,8 +57,10 @@ const punch = db.transaction((uid, action, how, g = {}) => {
   } else throw err(400, 'Clock in or out?');
   return { action, at: now };
 });
-function checkTimes(uid, inAt, outAt, skipId) {
-  if (inAt > Date.now() + T.MIN || (outAt && outAt > Date.now() + T.MIN)) throw err(400, 'That time hasn’t happened yet');
+// Owners may enter shifts ahead of time, up to a year (Darrell 2026-12-22); fix requests may not.
+function checkTimes(uid, inAt, outAt, skipId, ahead) {
+  if (ahead) { if (Math.max(inAt, outAt || 0) > Date.now() + 366 * 86400000) throw err(400, 'That’s more than a year away. Check the dates.'); }
+  else if (inAt > Date.now() + T.MIN || (outAt && outAt > Date.now() + T.MIN)) throw err(400, 'That time hasn’t happened yet');
   if (outAt && outAt <= inAt) throw err(400, 'The end has to be after the start');
   if (outAt && outAt - inAt > 24 * 3600000) throw err(400, 'That’s more than 24 hours. Check the dates.');
   const end = outAt || inAt + T.MIN;
@@ -78,7 +80,8 @@ function saveShift(uid, shiftId, inAt, outAt, by, why) {
   if (s && s.user_id !== uid) throw err(400, 'That shift belongs to someone else');
   if (s) { inAt = sameMin(inAt, s.in_at); outAt = sameMin(outAt, s.out_at); }
   if (!outAt && (!s || s.out_at || s.stuck)) throw err(400, 'Enter when the shift ended');
-  checkTimes(uid, inAt, outAt, shiftId);
+  if (!outAt && inAt > Date.now() + T.MIN) throw err(400, 'Enter when the shift ends too');
+  checkTimes(uid, inAt, outAt, shiftId, true);
   if (s) {
     db.prepare("UPDATE shifts SET in_at = ?, out_at = ?, out_how = CASE WHEN ? IS NULL THEN NULL ELSE COALESCE(out_how, 'admin') END, stuck = 0, edited = 1 WHERE id = ?").run(inAt, outAt, outAt, s.id);
     history(by, uid, `Changed ${when(s.in_at)} – ${when(s.out_at)} to ${when(inAt)} – ${when(outAt)}. ${why}`);
@@ -131,11 +134,20 @@ function spotOf(s, w) {
   const b = settings(), dist = T.meters(b.lat, b.lng, lat, lng);
   return { lat, lng, acc, dist, vague: acc > 500, away: acc <= 500 && dist - Math.min(acc, 75) > b.radius };
 }
+// Entered ahead of time and not over yet.
+const isAhead = (s) => !!s.out_at && s.out_at > Date.now() + T.MIN;
+// Shifts that run into each other would pay the same time twice, e.g. someone clocks in although an owner already entered it.
+function clashes(list) {
+  const end = (s) => s.out_at || (s.stuck || isStale(s) ? s.in_at : Date.now()), ids = new Set();
+  for (const a of list) for (const b of list) if (a.id < b.id && a.in_at < end(b) && b.in_at < end(a)) { ids.add(a.id); ids.add(b.id); }
+  return ids;
+}
 const shiftView = (s, step = settings().round) => ({ id: s.id, pay: s.out_at && step ? { in: T.parts(T.payTime(s.in_at, step)), out: T.parts(T.payTime(s.out_at, step)) } : null, in_at: s.in_at, out_at: s.out_at, in: T.parts(s.in_at), out: s.out_at ? T.parts(s.out_at) : null, in_how: s.in_how, out_how: s.out_how, in_spot: spotOf(s, 'in'), out_spot: spotOf(s, 'out'),
-  edited: !!s.edited, open: !s.out_at && !s.stuck && !isStale(s), forgot: !s.out_at && (!!s.stuck || isStale(s)) });
+  edited: !!s.edited, ahead: isAhead(s), open: !s.out_at && !s.stuck && !isStale(s), forgot: !s.out_at && (!!s.stuck || isStale(s)) });
+const clashesByPerson = (all) => { const by = new Map(); for (const x of all) by.set(x.user_id, (by.get(x.user_id) || []).concat(x)); return new Set([...by.values()].flatMap((l) => [...clashes(l)])); };
 function report(from, to, uid) {
   const s = settings(), names = new Map(everyone().map((p) => [p.id, p]));
-  const all = shiftsIn(T.weekOf(from, s.week_start), to, uid), by = new Map();
+  const all = shiftsIn(T.weekOf(from, s.week_start), to, uid).filter((x) => !uid || !isAhead(x)), twice = clashesByPerson(all), by = new Map();
   for (const x of all) { if (!by.has(x.user_id)) by.set(x.user_id, []); by.get(x.user_id).push(x); }
   const people = [];
   for (const [id, list] of by) {
@@ -144,7 +156,7 @@ function report(from, to, uid) {
     if (!shown.length) continue;
     const p = names.get(id) || { name: `#${id}`, color: '#777' };
     people.push({ id, name: p.name, color: p.color, reg: t.reg, ot: t.ot, open: shown.filter((x) => !x.out_at).length,
-      shifts: shown.map((x) => ({ ...shiftView(x), reg: rows.get(x.id).reg, ot: rows.get(x.id).ot })) });
+      shifts: shown.map((x) => ({ ...shiftView(x), clash: twice.has(x.id), reg: rows.get(x.id).reg, ot: rows.get(x.id).ot })) });
   }
   // Tips saved for days in this period; someone with tips but no hours (a groomer, say) is listed too.
   if (!uid) {
@@ -192,6 +204,8 @@ function day(date) {
       if (last.out_at && w.end - last.out_at > grace && now > last.out_at) flags.push({ bad: 1, t: `Left ${Math.round((w.end - T.floorMin(last.out_at)) / T.MIN)} min early` });
     }
     if (sh.some((s) => !used.has(s.id))) flags.push({ bad: 1, t: 'Not on the schedule' });
+    if (clashes(sh).size) flags.push({ bad: 1, t: 'Two shifts overlap' });
+    if (sh.some(isAhead)) flags.push({ t: 'Entered ahead of time' });
     if (sh.some((s) => shiftView(s).forgot)) flags.push({ bad: 1, t: 'Forgot to clock out' });
     for (const w of ['in', 'out']) {
       const on = sh.filter((s) => s[`${w}_how`] === 'phone').map((s) => spotOf(s, w));
@@ -205,11 +219,15 @@ function day(date) {
   return rows;
 }
 const nowIn = () => { const n = new Map(everyone().map((p) => [p.id, p])); return db.prepare('SELECT * FROM shifts WHERE out_at IS NULL AND stuck = 0 AND deleted_at IS NULL ORDER BY in_at').all().map((s) => ({ ...shiftView(s), name: (n.get(s.user_id) || {}).name || '?', color: (n.get(s.user_id) || {}).color })); };
+// Working now on a shift an owner entered ahead of time.
+const underway = () => { const n = new Map(everyone().map((p) => [p.id, p])); return db.prepare('SELECT * FROM shifts WHERE deleted_at IS NULL AND in_at <= ? AND out_at > ? ORDER BY in_at').all(Date.now(), Date.now() + T.MIN).map((s) => ({ ...shiftView(s), name: (n.get(s.user_id) || {}).name || '?', color: (n.get(s.user_id) || {}).color })); };
 function mine(uid) {
   const s = settings(), today = T.parts(Date.now()).date, wk = T.weekOf(today, s.week_start), o = openShift(uid), r = report(wk, T.addDays(wk, 6), uid).people[0];
   const p = T.periodFor(today, s);
   return { now: Date.now(), open: o ? shiftView(o) : null, week: r ? r.reg + r.ot : 0, today,
-    shifts: shiftsIn(T.addDays(today, -21), today, uid).reverse().map((x) => ({ ...shiftView(x), min: x.out_at ? T.segments(x.in_at, x.out_at, s.round).reduce((a, g) => a + g.min, 0) : 0 })),
+    // Today's time that an owner already entered, so they know not to clock in for it.
+    entered: shiftsIn(today, today, uid).filter(isAhead).map((x) => shiftView(x)),
+    shifts: shiftsIn(T.addDays(today, -21), today, uid).filter((x) => !isAhead(x)).reverse().map((x) => ({ ...shiftView(x), min: x.out_at ? T.segments(x.in_at, x.out_at, s.round).reduce((a, g) => a + g.min, 0) : 0 })),
     period: p, fixes: db.prepare('SELECT * FROM fixes WHERE user_id = ? ORDER BY id DESC LIMIT 15').all(uid) };
 }
 
@@ -323,13 +341,13 @@ r.post('/api/kiosk/punch', kiosk, h((req, res) => { const p = byPin(req); res.js
 r.post('/api/kiosk/fix', kiosk, h((req, res) => { const p = byPin(req); askFix(p.id, req.body); res.json({ ok: true }); }));
 
 // ---- admins ----
-r.get('/api/today', admin, h((req, res) => { const today = T.parts(Date.now()).date, d = T.isDate(req.query.date) ? req.query.date : today; res.json({ date: d, today, now: Date.now(), in: nowIn(), rows: day(d) }); }));
+r.get('/api/today', admin, h((req, res) => { const today = T.parts(Date.now()).date, d = T.isDate(req.query.date) ? req.query.date : today; res.json({ date: d, today, now: Date.now(), in: nowIn().concat(underway()), rows: day(d) }); }));
 const range = (q) => { const s = settings(); if (T.isDate(q.from) && T.isDate(q.to) && q.to >= q.from) return { from: q.from, to: q.to }; return T.periodFor(T.isDate(q.date) ? q.date : T.parts(Date.now()).date, s); };
 r.get('/api/hours', admin, h((req, res) => { const p = range(req.query), s = settings(); res.json({ ...report(p.from, p.to), prev: T.addDays(p.from, -1), next: T.addDays(p.to, 1), ot_hours: s.ot_hours, round: s.round, period_set: s.period_set, staff: everyone().filter((x) => x.on).map(({ id, name }) => ({ id, name })) }); }));
 r.get('/api/hours.xlsx', admin, h(async (req, res) => {
   const X = require('exceljs'), p = range(req.query), d = report(p.from, p.to), wb = new X.Workbook(), hrs = (m) => Math.round(m / 60 * 100) / 100;
   const sheet = (name, cols, rows) => { const w = wb.addWorksheet(name, { views: [{ state: 'frozen', ySplit: 1 }] }); w.columns = cols.map(([header, width, numFmt]) => ({ header, width, style: numFmt ? { numFmt } : {} })); rows.forEach((x) => w.addRow(x)); w.getRow(1).font = { bold: true }; return w; };
-  const note = (x) => [x.forgot ? 'Needs an end time (not counted)' : x.open ? 'Still clocked in (not counted)' : '', x.edited ? 'Corrected by an admin' : ''].filter(Boolean).join('; ');
+  const note = (x) => [x.forgot ? 'Needs an end time (not counted)' : x.open ? 'Still clocked in (not counted)' : '', x.ahead ? 'Entered ahead, not over yet' : '', x.clash ? 'Overlaps another shift' : '', x.edited ? 'Entered or corrected by an admin' : ''].filter(Boolean).join('; ');
   sheet('Totals', [['Employee', 24], ['Regular hours', 15, '0.00'], ['Overtime hours', 15, '0.00'], ['Total hours', 13, '0.00'], ['Card tips', 12, '$#,##0.00'], ['Cash tips', 12, '$#,##0.00'], ['Total tips', 12, '$#,##0.00'], ['Check', 34]], d.people.map((x) => [x.name, hrs(x.reg), hrs(x.ot), hrs(x.reg + x.ot), x.card / 100, x.cash / 100, (x.card + x.cash) / 100, x.open ? `${x.open} shift(s) without an end time` : '']));
   sheet('Shifts', [['Employee', 24], ['Start date', 12], ['Clock in', 10], ['End date', 12], ['Clock out', 10], ['Paid from', 10], ['Paid to', 10], ['Regular hours', 14, '0.00'], ['Overtime hours', 14, '0.00'], ['Note', 40]],
     d.people.flatMap((x) => x.shifts.map((y) => [x.name, y.in.date, y.in.time, y.out ? y.out.date : '', y.out ? y.out.time : '', y.out ? (y.pay || y).in.time : '', y.out ? (y.pay || y).out.time : '', hrs(y.reg), hrs(y.ot), note(y)])));
