@@ -76,6 +76,7 @@ const val = (f, name) => (f.elements[name] ? f.elements[name].value : '');
 function showLogin(msg) {
   me = null;
   if (window.hrAssistant) window.hrAssistant.stop();
+  mpNotes.off();
   // Inside the staff app: back to its one sign-in screen.
   if (window.top !== window) window.parent.postMessage('mp-signed-out', 'https://app.motherpuppers.net');
   if ($('dlg').open) $('dlg').close();
@@ -97,6 +98,7 @@ async function start() {
   $('exitTab').classList.toggle('hidden', !me.exit);
   document.body.classList.toggle('admin', me.is_admin);
   if (window.hrAssistant) window.hrAssistant.start(me);   // owners' Claude chat
+  if (me.is_admin) mpNotes.on(me.name);   // owners' notes (shared/notes.js)
   // The website editor sends people here to sign in (?next=website); admins go back to it.
   if (new URLSearchParams(location.search).get('next') === 'website') {
     history.replaceState(null, '', location.pathname + location.hash);

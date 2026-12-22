@@ -8,6 +8,7 @@
 <meta name="theme-color" content="#7357a4">
 <link rel="icon" type="image/png" href="/favicon.png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/mp-notes.css?v=1">
 <style>
   :root { --bg: #f7f5fa; --card: #fff; --ink: #2a2a2a; --muted: #6b6775; --line: #e5e0ec; --accent: #7357a4; --soft: #f0ebf8; --err: #b42318; }
   @media (prefers-color-scheme: dark) {
@@ -80,9 +81,6 @@
   .anotes { margin: 20px 0 0; }
   .anotes .only { color: var(--muted); font-size: 14px; margin: 0 0 8px; }
   button.post { border: 0; font-family: inherit; line-height: inherit; cursor: pointer; }
-  textarea { width: 100%; padding: 10px 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; min-height: 220px; max-height: 50vh; resize: vertical; }
-  .btn.save { background: #7357a4; border-color: #7357a4; color: #fff; }
-  .btn.del { color: var(--err); margin-right: auto; }
 </style>
 </head>
 <body>
@@ -126,10 +124,9 @@
         <b>Schedule</b><span>The staff work schedule</span></a>
     </div>
     <section class="notices anotes hidden" id="aNotes" aria-labelledby="aHead">
-      <div class="nhead"><h2 id="aHead">🔒 Admin notes</h2><button class="post" type="button" id="aNew">+ New note</button></div>
+      <div class="nhead"><h2 id="aHead">🔒 Admin notes</h2><button class="post" type="button" data-new>+ New note</button></div>
       <p class="only">Only Mother Puppers admins can see these.</p>
-      <ul class="nlist" id="aList"></ul>
-      <div class="err hidden" id="aLoadErr" role="alert"></div>
+      <div class="mpn-list"></div>
     </section>
     <p class="hidden" id="none">Your login doesn’t have Cleaning or HR turned on yet. Please ask Tammie.</p>
   </main>
@@ -142,24 +139,15 @@
   <div class="acts"><span class="acked hidden" id="dAcked"></span><button class="btn" type="button" id="dClose">Close</button><button class="btn ack" type="button" id="dAck">Acknowledge</button></div>
 </div></dialog>
 
-<dialog id="aDlg" aria-labelledby="aDlgHead"><div class="dlg">
-  <h3 id="aDlgHead"></h3><div class="meta" id="aMeta"></div>
-  <label for="aTitle">Title</label>
-  <input type="text" id="aTitle" maxlength="150" autocomplete="off">
-  <label for="aBody">Note</label>
-  <textarea id="aBody" maxlength="20000"></textarea>
-  <div class="err" id="aErr" role="alert"></div>
-  <div class="acts"><button class="btn del" type="button" id="aDel">Delete</button><button class="btn" type="button" id="aClose">Close</button><button class="btn save" type="button" id="aSave">Save</button></div>
-</div></dialog>
-
 <script src="/mp-idle.js?v=1"></script>
+<script src="/mp-notes.js?v=1"></script>
 <script>
 // The same shared sign-in as the other Mother Puppers sites (nginx sends /api/ here to the cleaning
 // app, which owns the logins). Hiding a tile is only a convenience: each site checks access itself.
 const $ = (id) => document.getElementById(id);
 const WEBSITE_EDITOR = 'https://new.motherpuppers.net/admin/';
 function showLogin(msg) {
-  hideAdminNotes();
+  mpNotes.off();
   if ($('nDlg').open) $('nDlg').close();
   $('home').classList.add('hidden');
   if (!$('login').classList.contains('hidden')) return;
@@ -188,8 +176,8 @@ async function boot() {
   $('login').classList.add('hidden');
   $('home').classList.remove('hidden');
   loadNotices();
-  isOwner = !!me.is_admin; myName = me.name;
-  if (isOwner) loadAdminNotes().then(restoreDraft); else { draft = null; hideAdminNotes(); }
+  mpNotes.section = $('aNotes');   // owners' notes (shared/notes.js)
+  if (me.is_admin) mpNotes.on(me.name);
 }
 
 // ---- notices (served by the HR portal app; nginx sends /api/notices/ there) ----
@@ -256,83 +244,8 @@ $('dAck').onclick = async () => {
   $('nDlg').close();
 };
 
-// ---- admin notes (2026-12-22): owners only; the server refuses everyone else ----
-let isOwner = false, myName = '', aNotes = [], aOpen = null, aStart = '', draft = null;
-const aNow = () => JSON.stringify([$('aTitle').value, $('aBody').value]);
-// Signing out (or the idle sign-out) takes the notes off the page. Unsaved wording is kept in
-// this page's memory only, and comes back if the same person signs in again.
-function hideAdminNotes() {
-  if ($('aDlg').open) {
-    if (aNow() !== aStart) draft = { who: myName, note: aOpen, title: $('aTitle').value, body: $('aBody').value };
-    $('aDlg').close();
-  }
-  $('aTitle').value = $('aBody').value = $('aMeta').textContent = '';
-  aNotes = []; aOpen = null; isOwner = false;
-  $('aList').innerHTML = '';
-  $('aNotes').classList.add('hidden');
-}
-async function loadAdminNotes() {
-  const res = await fetch('/api/admin-notes', { cache: 'no-store' }).catch(() => null);
-  if (res && res.status === 401) return showLogin();
-  if (!isOwner) return;
-  $('aNotes').classList.remove('hidden');
-  const bad = !res || !res.ok;
-  $('aLoadErr').classList.toggle('hidden', !bad);
-  $('aLoadErr').textContent = bad ? 'Couldn’t load the notes. Try again in a moment.' : '';
-  if (!bad) renderAdminNotes(await res.json());
-}
-function renderAdminNotes(r) {
-  if (!isOwner) return;
-  aNotes = r.notes;
-  $('aList').innerHTML = aNotes.length ? aNotes.map((n) => `<li><button type="button" data-id="${n.id}">
-    <span class="t"><b>${escH(n.title)}</b><small>${escH(n.by)} · ${fmt(n.at)}</small></span></button></li>`).join('') : '<li><p class="empty">No notes yet.</p></li>';
-  for (const b of $('aList').querySelectorAll('button')) b.onclick = () => openAdminNote(aNotes.find((n) => n.id === Number(b.dataset.id)));
-}
-function openAdminNote(n) {
-  aOpen = n || null;
-  $('aDlgHead').textContent = n ? 'Admin note' : 'New admin note';
-  $('aMeta').textContent = n ? `Last saved by ${n.by} · ${fmt(n.at)}` : 'Only admins can see this.';
-  $('aTitle').value = n ? n.title : '';
-  $('aBody').value = n ? n.body : '';
-  aStart = aNow();
-  $('aErr').textContent = '';
-  $('aDel').classList.toggle('hidden', !n);
-  $('aSave').disabled = $('aDel').disabled = false;
-  $('aDlg').showModal();
-  if (!n) $('aTitle').focus();
-}
-function restoreDraft() {
-  const d = draft;
-  draft = null;
-  if (!d || !isOwner || d.who !== myName) return;
-  openAdminNote(d.note);
-  $('aTitle').value = d.title; $('aBody').value = d.body;
-  $('aErr').textContent = 'You were signed out before this was saved. Tap Save to keep it.';
-}
-async function sendAdminNote(method, body) {
-  $('aErr').textContent = '';
-  $('aSave').disabled = $('aDel').disabled = true;
-  const res = await fetch(`/api/admin-notes${aOpen ? `/${aOpen.id}` : ''}`, { method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) }).catch(() => null);
-  $('aSave').disabled = $('aDel').disabled = false;
-  if (res && res.status === 401) return showLogin();
-  if (!res || !res.ok) {
-    $('aErr').textContent = (res && (await res.json().catch(() => ({}))).error) || 'Couldn’t save. Check your connection and try again.';
-    if (res && res.status === 409) loadAdminNotes();   // so opening it again shows the newer one
-    return;
-  }
-  const r = await res.json();
-  $('aDlg').close();
-  renderAdminNotes(r);
-}
-const okToClose = () => aNow() === aStart || confirm('Close without saving your changes?');
-$('aNew').onclick = () => openAdminNote(null);
-$('aSave').onclick = () => sendAdminNote(aOpen ? 'PUT' : 'POST', { title: $('aTitle').value, body: $('aBody').value, version: aOpen && aOpen.version });
-$('aDel').onclick = () => { if (confirm('Delete this note for all admins? This can’t be undone.')) sendAdminNote('DELETE'); };
-$('aClose').onclick = () => { if (okToClose()) $('aDlg').close(); };
-$('aDlg').addEventListener('cancel', (e) => { if (!okToClose()) e.preventDefault(); });
-
 // Check for new notices when the page comes back into view.
-document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('home').classList.contains('hidden')) { loadNotices(); if (isOwner) loadAdminNotes(); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('home').classList.contains('hidden')) loadNotices() });
 $('loginForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   $('loginErr').textContent = '';

@@ -70,6 +70,7 @@
   // notice and sends them there, back here after signing in. Framed (staff app, HR's Work
   // schedule tab) it shows the notice without moving the frame.
   function showLogin(msg) {
+    mpNotes.off();
     const showing = !$('#login').classList.contains('hidden');
     if (showing && !msg) return;
     $('#app').classList.add('hidden');
@@ -452,6 +453,7 @@
     $('#login').classList.add('hidden');
     $('#app').classList.remove('hidden');
     $('#meName').textContent = me.name;
+    if (me.is_admin) mpNotes.on(me.name);   // owners' notes (shared/notes.js)
     $$('.admin-only').forEach(el => el.classList.toggle('hidden', !me.is_admin));
     $('#onlyMeWrap').classList.toggle('hidden', !me.person_id);
     try { $('#onlyMe').checked = !!me.person_id && localStorage.getItem('mp_only_me') === '1'; } catch (e) {}

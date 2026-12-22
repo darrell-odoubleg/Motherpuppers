@@ -1,0 +1,34 @@
+/* Admin notes window (shared/notes.js). Plain colors, so old iPads need no conversion. */
+#mpNotes { border: 0; border-radius: 14px; padding: 0; width: 560px; max-width: 94%; background: #fff; color: #2a2a2a; font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; text-align: left; }
+#mpNotes::backdrop { background: rgba(20,15,30,.55); }
+#mpNotes .mpn-in { padding: 20px 22px; }
+#mpNotes .mpn-off, .mpn-btn.mpn-off { display: none !important; }
+#mpNotes h3 { margin: 0 0 2px; color: #7357a4; font-size: 21px; }
+#mpNotes .mpn-sub { color: #6b6775; font-size: 14px; margin: 0 0 10px; }
+#mpNotes label { display: block; font-size: 14px; font-weight: 600; margin: 10px 0 4px; color: inherit; }
+#mpNotes input, #mpNotes textarea { display: block; box-sizing: border-box; width: 100%; margin: 0; padding: 10px 11px; border: 1px solid #cfc7db; border-radius: 8px; background: #f7f5fa; color: inherit; font: inherit; }
+#mpNotes textarea { height: 240px; max-height: 45vh; resize: vertical; }
+#mpNotes .mpn-err { color: #b42318; font-size: 14px; min-height: 20px; margin-top: 8px; }
+#mpNotes .mpn-acts { text-align: right; margin-top: 6px; }
+#mpNotes .mpn-acts button { border: 1px solid #cfc7db; background: transparent; color: inherit; border-radius: 8px; padding: 10px 16px; margin: 4px 0 0 8px; font: inherit; font-weight: 700; cursor: pointer; }
+#mpNotes .mpn-acts .mpn-main { background: #7357a4; border-color: #7357a4; color: #fff; }
+#mpNotes .mpn-acts .mpn-del { float: left; margin-left: 0; color: #b42318; }
+#mpNotes button:disabled { opacity: .55; }
+#mpNotes .mpn-list { max-height: 55vh; overflow: auto; -webkit-overflow-scrolling: touch; }
+.mpn-list ul { list-style: none; margin: 0; padding: 0; }
+.mpn-list li { border-top: 1px solid rgba(130,115,155,.3); margin: 0; padding: 0; }
+.mpn-list li:first-child { border-top: 0; }
+.mpn-list button { display: block; width: 100%; box-sizing: border-box; border: 0; border-radius: 0; background: none; color: inherit; font: inherit; text-align: left; padding: 11px 4px; margin: 0; cursor: pointer; }
+.mpn-list button:hover { background: rgba(115,87,164,.12); }
+.mpn-list b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mpn-list small, .mpn-list p { opacity: .75; font-size: 14px; }
+.mpn-list p { margin: 4px 0 8px; }
+@media (prefers-color-scheme: dark) {
+  #mpNotes { background: #211e28; color: #eeecf2; }
+  #mpNotes h3 { color: #a78bdb; }
+  #mpNotes .mpn-sub { color: #a49fae; }
+  #mpNotes input, #mpNotes textarea { background: #17151c; border-color: #4a4456; }
+  #mpNotes .mpn-acts button { border-color: #4a4456; }
+  #mpNotes .mpn-err, #mpNotes .mpn-acts .mpn-del { color: #ff7b72; }
+}
+@media print { #mpNotes, .mpn-btn { display: none !important; } }

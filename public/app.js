@@ -34,6 +34,7 @@ async function api(path, opts = {}) {
 // shared/moved.js shows the "moved" notice and sends them there (back here after signing in).
 // Inside the staff app (app.motherpuppers.net) the app shows its own sign-in instead.
 function showLogin(msg) {
+  mpNotes.off();
   state = null; // stops the background refresh
   const showing = !$('login').classList.contains('hidden');
   if (showing && !msg) return;   // background refreshes: don't restart the countdown
@@ -95,6 +96,7 @@ function render() {
   $('meName').textContent = s.me.name;
   $('meDot').style.background = s.me.color;
   $('adminLink').classList.toggle('hidden', !s.me.is_admin);
+  if (s.me.is_admin) mpNotes.on(s.me.name);   // owners' notes (shared/notes.js)
   $('histDate').classList.toggle('hidden', !s.me.is_admin);
   $('histDate').max = s.today;
   $('histDate').value = s.periods.date;

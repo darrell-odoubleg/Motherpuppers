@@ -241,6 +241,7 @@ const picked = (el) => [...el.querySelectorAll('input:checked')].map((x) => Numb
 
 async function loadSettings() {
   const s = await api('/api/admin/settings');
+  mpNotes.on('');   // only owners get this far; their notes (shared/notes.js)
   if (![...$('tz').options].some((o) => o.value === s.timezone)) $('tz').add(new Option(s.timezone, s.timezone));
   $('tz').value = s.timezone;
   monthChecks($('summer'), s.summer_months);
@@ -261,4 +262,4 @@ loadSettings();
 window.addEventListener('pageshow', (e) => { if (e.persisted) location.reload(); });
 
 // Signed out after 15 minutes with no taps or typing, with a warning a minute before (mp-idle.js).
-mpIdle({ ping: '/api/auth/ping', onSignedOut() { location.href = '/'; } });
+mpIdle({ ping: '/api/auth/ping', onSignedOut() { mpNotes.off(); location.href = '/'; } });
