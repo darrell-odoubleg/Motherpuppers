@@ -20,6 +20,9 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS fixes (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, shift_id INTEGER,
     want_in INTEGER NOT NULL, want_out INTEGER, reason TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
     created_at INTEGER NOT NULL, decided_by INTEGER, decided_at INTEGER, note TEXT);
+  -- Saved tip splits. data = the names, times walked and tips as they were when saved.
+  CREATE TABLE IF NOT EXISTS tips (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, date TEXT NOT NULL, total INTEGER NOT NULL,
+    pct REAL NOT NULL, data TEXT NOT NULL, saved_by INTEGER NOT NULL, saved_at INTEGER NOT NULL, deleted_at INTEGER);
   CREATE TABLE IF NOT EXISTS history (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, by_id INTEGER NOT NULL,
     user_id INTEGER, what TEXT NOT NULL);
 `);
@@ -29,7 +32,7 @@ for (const w of ['in', 'out']) for (const c of ['lat', 'lng', 'acc', 'dist']) ad
 addCol('fixes', 'emailed_at', 'INTEGER'); addCol('fixes', 'email_error', 'TEXT');
 const users = new Database(process.env.CLEANING_DB || path.join(__dirname, '..', '..', 'db', 'cleaning.db'), { readonly: true, fileMustExist: true, timeout: 5000 });
 const sched = new Database(process.env.SCHEDULES_DB || path.join(__dirname, '..', '..', 'schedules', 'db', 'schedules.db'), { readonly: true, fileMustExist: true, timeout: 5000 });
-const DEFAULTS = { week_start: 1, ot_hours: 40, period_type: 'biweekly', period_anchor: '2026-12-21', period_set: 0, grace: 7, round: 15, phones: 1, lat: 47.493758, lng: -111.224899, radius: 150, place_set: 0 };
+const DEFAULTS = { week_start: 1, ot_hours: 40, period_type: 'biweekly', period_anchor: '2026-12-21', period_set: 0, grace: 7, round: 15, tip_pct: 4, phones: 1, lat: 47.493758, lng: -111.224899, radius: 150, place_set: 0 };
 function settings() {
   const s = { ...DEFAULTS };
   for (const r of db.prepare('SELECT key, value FROM settings').all()) s[r.key] = JSON.parse(r.value);

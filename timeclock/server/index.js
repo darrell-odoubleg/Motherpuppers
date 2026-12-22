@@ -10,6 +10,7 @@ const mpauth = require('../../shared/mpauth');
 const T = require('./time');
 const { db, users, sched, settings, set } = require('./db');
 const email = require('./email');
+const splitTips = require('../public/tips');
 
 const PORT = Number(process.env.PORT) || 6300;
 const AUTH = { adminIdleMs: 30 * 60000 };
@@ -233,7 +234,7 @@ const kiosk = (req, res, next) => { req.device = deviceOf(req); if (!req.device)
 r.get('/api/tile', (req, res) => { const u = mpauth.userFrom(req, res, users, AUTH); if (!allowed(u)) return hidden(res); res.json({ title: 'Timeclock', text: PRIVATE ? 'Being built: only you can see this' : 'Clock in and out, and your hours' }); });
 r.get(['/', '/index.html'], (req, res) => { const u = mpauth.userFrom(req, res, users, AUTH); if (!u) return res.redirect('/'); if (!allowed(u)) return hidden(res); res.sendFile(path.join(PUB, 'index.html')); });
 r.get('/kiosk', (req, res) => (deviceOf(req) ? res.sendFile(path.join(PUB, 'kiosk.html')) : res.redirect('/')));
-r.get(/^\/(app|kiosk|common)\.(js|css)$/, (req, res) => (deviceOf(req) || allowed(mpauth.userFrom(req, res, users, AUTH)) ? res.sendFile(path.join(PUB, req.path)) : hidden(res)));
+r.get(/^\/(app|kiosk|common|tips)\.(js|css)$/, (req, res) => (deviceOf(req) || allowed(mpauth.userFrom(req, res, users, AUTH)) ? res.sendFile(path.join(PUB, req.path)) : hidden(res)));
 
 r.all('/api/ping', who, mpauth.pingRoute(users, AUTH));
 r.get('/api/me', who, (req, res) => res.json({ id: req.user.id, name: req.user.name, admin: !!req.user.is_admin, on: !!(person(req.user.id) || {}).on, private: PRIVATE }));
@@ -297,6 +298,44 @@ r.post('/api/fixes/:id', admin, h((req, res) => { decide(req.params.id, req.body
 r.get('/api/setup', admin, h((req, res) => res.json({ settings: settings(), here: !!deviceOf(req), people: everyone().filter((p) => p.active).map((p) => ({ ...p, pin: !!p.pin })),
   devices: db.prepare('SELECT id, name, created_at, last_seen FROM devices WHERE revoked_at IS NULL ORDER BY id').all(),
   sched: sched.prepare('SELECT id, name, user_id FROM people WHERE active = 1 AND is_open = 0 ORDER BY sort').all() })));
+// ---- tips (2026-12-22): Darrell's "Tip Calculator.xlsx", its Credit-Debit and Cash sheets ----
+// Rows are the people on the work schedule, in the spreadsheet's order and colors; Cash also has Grooming.
+const TIP_ROWS = [['Tammie', '#7030A0'], ['Sky/Tanner', '#00B050'], ['Megan', '#FF66FF'], ['Samantha', '#00B0F0'], ['Kelly', '#000000'], ['Raven', '#FF3F3F'], ['Hailie', '#E97132']];
+function tipRows(kind) {
+  const place = (n) => { const i = TIP_ROWS.findIndex((x) => x[0] === n); return i < 0 ? 99 : i; };
+  const rows = sched.prepare('SELECT name, color FROM people WHERE active = 1 AND is_open = 0 ORDER BY sort').all().map((p) => ({ name: p.name, color: (TIP_ROWS[place(p.name)] || [0, p.color])[1] }));
+  rows.sort((a, b) => place(a.name) - place(b.name));
+  return kind === 'cash' ? rows.concat({ name: 'Grooming', color: '' }) : rows;
+}
+const usd = (c) => `$${(c / 100).toFixed(2)}`;
+const KIND = { card: 'Credit-Debit', cash: 'Cash' };
+const tipList = () => ({ rows: { card: tipRows('card'), cash: tipRows('cash') }, pct: settings().tip_pct, today: T.parts(Date.now()).date,
+  saved: db.prepare('SELECT * FROM tips WHERE deleted_at IS NULL ORDER BY date DESC, id DESC LIMIT 100').all().map((t) => ({ id: t.id, kind: t.kind, date: t.date, total: t.total, pct: t.pct, ...JSON.parse(t.data), by: (person(t.saved_by) || {}).name || '' })) });
+const getTips = (id) => { const t = db.prepare('SELECT * FROM tips WHERE id = ? AND deleted_at IS NULL').get(Number(id)); if (!t) throw err(404, 'Those tips aren’t there any more'); return t; };
+function saveTips(b, by, id) {
+  if (!KIND[b.kind]) throw err(400, 'Credit-Debit or Cash?');
+  if (!T.isDate(b.date)) throw err(400, 'Pick a date');
+  const total = Number(b.total), pct = b.kind === 'cash' ? 0 : Number(b.pct);
+  if (!Number.isInteger(total) || total <= 0 || total > 10000000) throw err(400, 'Enter the tip total');
+  if (!Number.isFinite(pct) || pct < 0 || pct > 25) throw err(400, 'The card charge should be from 0% to 25%');
+  // An old split keeps the people it was saved with.
+  const names = id ? JSON.parse(getTips(id).data).rows : tipRows(b.kind);
+  if (!Array.isArray(b.walks) || b.walks.length !== names.length) throw err(409, 'The list of people changed. Reload the page and try again.');
+  const walks = b.walks.map(Number);
+  if (!walks.every((w) => Number.isFinite(w) && w >= 0 && w <= 10000)) throw err(400, 'Times walked should be numbers');
+  if (!walks.some((w) => w > 0)) throw err(400, 'Enter the times walked');
+  const r = splitTips(total, pct, walks), data = JSON.stringify({ rows: names.map((n, i) => ({ name: n.name, color: n.color, walks: walks[i], tip: r.each[i] })), fee: r.fee, house: r.house });
+  if (id) {
+    if (getTips(id).kind !== b.kind) throw err(400, 'That was saved on the other sheet');
+    db.prepare('UPDATE tips SET date = ?, total = ?, pct = ?, data = ?, saved_by = ?, saved_at = ? WHERE id = ?').run(b.date, total, pct, data, by, Date.now(), id);
+  } else db.prepare('INSERT INTO tips (kind, date, total, pct, data, saved_by, saved_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(b.kind, b.date, total, pct, data, by, Date.now());
+  if (b.kind === 'card') set('tip_pct', pct);   // starts there next time
+  history(by, null, `${id ? 'Changed' : 'Saved'} ${KIND[b.kind]} tips for ${b.date}: ${usd(total)}`);
+}
+r.get('/api/tips', admin, h((req, res) => res.json(tipList())));
+r.post('/api/tips', admin, h((req, res) => { saveTips(req.body || {}, req.user.id); res.json(tipList()); }));
+r.put('/api/tips/:id', admin, h((req, res) => { saveTips(req.body || {}, req.user.id, Number(req.params.id)); res.json(tipList()); }));
+r.delete('/api/tips/:id', admin, h((req, res) => { const t = getTips(req.params.id); db.prepare('UPDATE tips SET deleted_at = ? WHERE id = ?').run(Date.now(), t.id); history(req.user.id, null, `Removed ${KIND[t.kind]} tips for ${t.date}: ${usd(t.total)}`); res.json(tipList()); }));
 const SETTING = { round: 'rounding', grace: 'minutes late', radius: 'phone distance', ot_hours: 'overtime hours', week_start: 'work week', period_type: 'pay period', phones: 'clocking in by phone', lat: 'building location' };
 r.put('/api/settings', admin, h((req, res) => {
   const b = req.body || {}, put = {}, num = (k, lo, hi, what) => { if (b[k] === undefined) return; const n = Number(b[k]); if (b[k] === null || b[k] === '' || !Number.isFinite(n) || n < lo || n > hi) throw err(400, `${what} should be from ${lo} to ${hi}`); put[k] = n; };
