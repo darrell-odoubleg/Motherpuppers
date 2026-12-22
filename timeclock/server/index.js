@@ -10,6 +10,7 @@ const mpauth = require('../../shared/mpauth');
 const T = require('./time');
 const { db, users, sched, settings, set } = require('./db');
 const email = require('./email');
+const timeoff = require('./timeoff');
 const splitTips = require('../public/tips');
 
 const PORT = Number(process.env.PORT) || 6300;
@@ -296,6 +297,19 @@ r.post('/api/phone/login', h((req, res) => {
   res.json(phoneMe(u));
 }));
 r.get('/api/phone/me', phone, h((req, res) => res.json(phoneMe(req.user))));
+// Their own shifts on the work schedule, from this week's Monday, and their own time off.
+const WEEKS = 6;
+r.get('/api/phone/schedule', phone, h(async (req, res) => {
+  const today = T.parts(Date.now()).date, from = T.weekOf(today, 1), days = [];
+  for (let i = 0; i < WEEKS * 7; i++) { const date = T.addDays(from, i); days.push({ date, shifts: (scheduled(date).get(req.user.id) || []).map(({ start, end }) => ({ start, end })) }); }
+  let off = [], off_error = '';
+  try { off = (await timeoff.list(byId.get(req.user.id), req.ip)).filter((x) => x.status === 'approved' || x.status === 'pending'); } catch (e) { off_error = e.message; }
+  res.json({ today, days, off, off_error });
+}));
+const myOff = async (req, res) => res.json({ today: T.parts(Date.now()).date, off: await timeoff.list(byId.get(req.user.id), req.ip) });
+r.get('/api/phone/timeoff', phone, h(myOff));
+r.post('/api/phone/timeoff', phone, h(async (req, res) => { await timeoff.ask(byId.get(req.user.id), req.ip, req.body || {}); await myOff(req, res); }));
+r.post('/api/phone/timeoff/:id/cancel', phone, h(async (req, res) => { await timeoff.cancel(byId.get(req.user.id), req.ip, Number(req.params.id)); await myOff(req, res); }));
 r.post('/api/phone/logout', phone, h((req, res) => { db.prepare('UPDATE phones SET revoked_at = ? WHERE id = ?').run(Date.now(), req.user.phone); res.clearCookie(PHONE, PHONE_COOKIE); res.json({ ok: true }); }));
 r.delete('/api/phones/:id', admin, h((req, res) => { const d = db.prepare('SELECT * FROM phones WHERE id = ? AND revoked_at IS NULL').get(Number(req.params.id)); if (!d) throw err(404, 'Not found'); db.prepare('UPDATE phones SET revoked_at = ? WHERE id = ?').run(Date.now(), d.id); history(req.user.id, d.user_id, `Signed out their phone: ${d.name}`); res.json({ ok: true }); }));
 
@@ -482,5 +496,5 @@ require('./scheduling')(r, admin);   // scheduling (trial)
 app.get('/timeclock', (req, res, next) => (req.path === '/timeclock' ? res.redirect('/timeclock/') : next()));
 app.use('/timeclock', r);
 app.use((req, res) => hidden(res));
-app.use((e, req, res, next) => { if (!e.status) console.error(e); res.status(e.status || 500).json({ error: e.status && e.status < 500 ? e.message : 'Something went wrong' }); });   // eslint-disable-line no-unused-vars
+app.use((e, req, res, next) => { if (!e.status) console.error(e); res.status(e.status || 500).json({ error: e.status && (e.status < 500 || e.status === 502) ? e.message : 'Something went wrong' }); });   // eslint-disable-line no-unused-vars
 app.listen(PORT, '127.0.0.1', () => console.log(`motherpuppers-timeclock on 127.0.0.1:${PORT}${PRIVATE ? ` (only logins ${ONLY})` : ''}`));

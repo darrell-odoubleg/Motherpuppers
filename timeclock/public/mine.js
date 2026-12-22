@@ -25,16 +25,18 @@ TC.ui = function (out) {
   return { each: each, toast: toast, box: box, span: span, paid: paid };
 };
 
-// o: { ui, out: signed out, me: who's signed in, showing: is My clock still on the screen }
+// o: { ui, out: signed out, me: who's signed in, showing: is My clock still on the screen,
+//   part: the phone app splits it over two tabs: 'clock' (the button) and 'hours' (shifts and corrections) }
 TC.mine = function (o) {
   'use strict';
   var $ = TC.$, esc = TC.esc, view = $('view'), each = o.ui.each, toast = o.ui.toast, box = o.ui.box, span = o.ui.span, paid = o.ui.paid, out = o.out;
   function drawMine(r) {
     var op = r.open, on = op && op.open;
-    view.innerHTML = '<div class="card mid">' + (o.me().on ? '<h2>' + (on ? 'You’re clocked in' : 'You’re not clocked in') + '</h2><div>' + (on ? 'Since ' + (op['in'].date === r.today ? '' : TC.day(op['in'].date) + ', ') + TC.t12(op['in'].time) : op ? '<span class="bad">You didn’t clock out after ' + TC.day(op['in'].date) + ', ' + TC.t12(op['in'].time) + '. Send in when you left, below.</span>' : '') + '</div>' + r.entered.map(function (s) { return '<p class="good">An admin already entered ' + TC.t12(s['in'].time) + ' – ' + TC.t12(s.out.time) + ' for you today. You don’t need to clock in or out for it.</p>'; }).join('') + '<button type="button" class="punch' + (on ? ' out' : '') + '" id="go">' + (on ? 'Clock out' : 'Clock in') + '</button><div class="err" id="goErr" role="alert"></div><div class="muted">Your phone’s location is saved each time you tap this button, and at no other time.</div>'
-      : '<h2>You’re not on the timeclock</h2><div>' + (o.me().admin ? 'Turn yourself on under Setup to try it.' : 'Ask an admin to set you up.') + '</div>') + '<p>This week so far: <b>' + TC.hm(r.week) + '</b></p></div>'
-      + (r.fixes.length ? '<div class="card"><h2>My fix requests</h2><table>' + r.fixes.map(function (f) { return '<tr><td>' + TC.when(f.want_in) + ' – ' + (f.want_out ? TC.time(f.want_out) : 'still working') + '<div class="muted">' + esc(f.reason) + (f.note ? '<br>Admin: ' + esc(f.note) : '') + '</div></td><td class="n">' + ({ pending: 'Waiting', approved: '<span class="good">Approved</span>', denied: '<span class="bad">Not approved</span>' }[f.status]) + '</td></tr>'; }).join('') + '</table></div>' : '')
+    var part = o.part ? o.part() : '', clock = '<div class="card mid">' + (o.me().on ? '<h2>' + (on ? 'You’re clocked in' : 'You’re not clocked in') + '</h2><div>' + (on ? 'Since ' + (op['in'].date === r.today ? '' : TC.day(op['in'].date) + ', ') + TC.t12(op['in'].time) : op ? '<span class="bad">You didn’t clock out after ' + TC.day(op['in'].date) + ', ' + TC.t12(op['in'].time) + '. Send in when you left' + (part ? ', under My hours' : ', below') + '.</span>' : '') + '</div>' + r.entered.map(function (s) { return '<p class="good">An admin already entered ' + TC.t12(s['in'].time) + ' – ' + TC.t12(s.out.time) + ' for you today. You don’t need to clock in or out for it.</p>'; }).join('') + '<button type="button" class="punch' + (on ? ' out' : '') + '" id="go">' + (on ? 'Clock out' : 'Clock in') + '</button><div class="err" id="goErr" role="alert"></div><div class="muted">Your phone’s location is saved each time you tap this button, and at no other time.</div>'
+      : '<h2>You’re not on the timeclock</h2><div>' + (o.me().admin ? 'Turn yourself on under Setup to try it.' : 'Ask an admin to set you up.') + '</div>') + '<p>This week so far: <b>' + TC.hm(r.week) + '</b></p></div>',
+      hours = (r.fixes.length ? '<div class="card"><h2>' + (part ? 'My time corrections' : 'My fix requests') + '</h2><table>' + r.fixes.map(function (f) { return '<tr><td>' + TC.when(f.want_in) + ' – ' + (f.want_out ? TC.time(f.want_out) : 'still working') + '<div class="muted">' + esc(f.reason) + (f.note ? '<br>Admin: ' + esc(f.note) : '') + '</div></td><td class="n">' + ({ pending: 'Waiting', approved: '<span class="good">Approved</span>', denied: '<span class="bad">Not approved</span>' }[f.status]) + '</td></tr>'; }).join('') + '</table></div>' : '')
       + '<div class="card"><h2>My last 3 weeks</h2>' + (r.shifts.length ? '<table>' + r.shifts.map(function (s) { return '<tr><td>' + TC.day(s['in'].date) + '<div class="muted">' + span(s) + (s.edited ? ' · corrected' : '') + '</div>' + paid(s) + '</td><td class="n">' + (s.out ? TC.hm(s.min) : '') + '</td><td class="n"><button type="button" class="btn sm" data-fix="' + s.id + '">Fix</button></td></tr>'; }).join('') + '</table>' : '<p class="muted">No shifts yet.</p>') + '<p><button type="button" class="btn" data-fix="">Add a shift I missed</button></p></div>';
+    view.innerHTML = part === 'clock' ? clock : part === 'hours' ? '<div class="card"><h2>Request a time correction</h2><p>Wrong time on a shift? Tap <b>Fix</b> next to it. Forgot a whole shift? Tap <b>Add a shift I missed</b>. An admin has to approve it.</p></div>' + hours : clock + hours;
     if ($('go')) $('go').onclick = function () { phonePunch(on ? 'out' : 'in'); };
     each(view, '[data-fix]', function (b) { b.onclick = function () {
       var s = r.shifts.filter(function (x) { return String(x.id) === b.getAttribute('data-fix'); })[0];
@@ -46,7 +48,7 @@ TC.mine = function (o) {
   }
   function phonePunch(action) {
     var b = $('go'), label = b.textContent;
-    var stop = function (m) { b.disabled = false; b.textContent = label; $('goErr').textContent = m; };
+    var stop = function (m) { if (!$('goErr')) return toast(m); b.disabled = false; b.textContent = label; $('goErr').textContent = m; };
     $('goErr').textContent = ''; b.disabled = true; b.textContent = 'Checking where you are…';
     // Clocks in or out either way; without a location the admins just see that it wasn't shared.
     var go = function (p) {
