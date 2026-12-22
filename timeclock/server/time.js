@@ -26,6 +26,10 @@ const weekOf = (date, start) => addDays(date, -((dow(date) - start + 7) % 7));
 const daysBetween = (a, b) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86400000);
 const floorMin = (ms) => Math.floor(ms / MIN) * MIN;
 
+// The time a punch counts as for pay: seconds dropped, then to the nearest `step` minutes
+// (15: 7 minutes past goes back, 8 minutes past goes forward). 0 = the exact minute.
+const payTime = (ms, step) => (step ? Math.round(floorMin(ms) / (step * MIN)) * step * MIN : floorMin(ms));
+
 function periodFor(date, s) {
   if (s.period_type === 'monthly' || s.period_type === 'semimonthly') {
     const ym = date.slice(0, 7), last = addDays(`${addDays(`${ym}-28`, 4).slice(0, 7)}-01`, -1);
@@ -37,11 +41,10 @@ function periodFor(date, s) {
   return { from, to: addDays(from, len - 1) };
 }
 
-// A shift cut at midnight into days. Seconds are dropped from both ends, so the hours always
-// match the clock times people see.
-function segments(inAt, outAt) {
-  const out = [], end = floorMin(outAt);
-  let a = floorMin(inAt);
+// A shift's paid time, cut at midnight into days.
+function segments(inAt, outAt, step) {
+  const out = [], end = payTime(outAt, step);
+  let a = payTime(inAt, step);
   while (a < end) {
     const date = parts(a).date, b = Math.min(end, toMs(addDays(date, 1), '00:00'));
     out.push({ date, min: Math.round((b - a) / MIN) });
@@ -58,7 +61,7 @@ function tally(shifts, from, to, s) {
   let reg = 0, ot = 0;
   for (const sh of [...shifts].sort((a, b) => a.in_at - b.in_at)) {
     const row = { id: sh.id, reg: 0, ot: 0 };
-    for (const g of sh.out_at ? segments(sh.in_at, sh.out_at) : []) {
+    for (const g of sh.out_at ? segments(sh.in_at, sh.out_at, s.round) : []) {
       const w = weekOf(g.date, s.week_start), before = week[w] || 0;
       const r = Math.max(0, Math.min(g.min, limit - before));
       week[w] = before + g.min;
@@ -74,4 +77,4 @@ function meters(aLat, aLng, bLat, bLng) {
   const r = Math.PI / 180, h = Math.sin((bLat - aLat) * r / 2) ** 2 + Math.cos(aLat * r) * Math.cos(bLat * r) * Math.sin((bLng - aLng) * r / 2) ** 2;
   return 12742000 * Math.asin(Math.sqrt(h));
 }
-module.exports = { TZ, MIN, parts, isDate, isTime, toMs, addDays, dow, weekOf, periodFor, segments, tally, floorMin, meters };
+module.exports = { TZ, MIN, parts, isDate, isTime, toMs, addDays, dow, weekOf, periodFor, segments, tally, floorMin, payTime, meters };
