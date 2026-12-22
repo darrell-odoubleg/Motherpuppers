@@ -22,15 +22,16 @@ var TC = (function () {
   function call(method, url, body, ok, bad) {
     var x = new XMLHttpRequest();
     x.open(method, '/timeclock/api/' + url);
-    x.timeout = 20000;
-    if (body) x.setRequestHeader('Content-Type', 'application/json');
+    var file = !!window.FormData && body instanceof FormData;
+    x.timeout = url.indexOf('sched/') === 0 ? 100000 : 20000;   // HR may be sending an email or taking a photo
+    if (body && !file) x.setRequestHeader('Content-Type', 'application/json');
     x.onload = function () {
       var r = null;
       try { r = JSON.parse(x.responseText); } catch (e) {}
       if (x.status >= 200 && x.status < 300 && r) ok(r); else bad((r && r.error) || 'Something went wrong. Try again.', x.status);
     };
     x.onerror = x.ontimeout = function () { bad('Can’t reach the timeclock. Check the internet and try again.', 0); };
-    x.send(body ? JSON.stringify(body) : null);
+    x.send(file ? body : body ? JSON.stringify(body) : null);
   }
   function $(id) { return document.getElementById(id); }
   function show(el, on) { if (on) el.classList.remove('hidden'); else el.classList.add('hidden'); }

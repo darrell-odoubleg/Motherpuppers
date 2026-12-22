@@ -243,7 +243,7 @@ const kiosk = (req, res, next) => { req.device = deviceOf(req); if (!req.device)
 r.get('/api/tile', (req, res) => { const u = mpauth.userFrom(req, res, users, AUTH); if (!allowed(u)) return hidden(res); res.json({ title: 'Timeclock', text: PRIVATE ? 'Being built: only you can see this' : 'Clock in and out, and your hours' }); });
 r.get(['/', '/index.html'], (req, res) => { const u = mpauth.userFrom(req, res, users, AUTH); if (!u) return res.redirect('/'); if (!allowed(u)) return hidden(res); res.sendFile(path.join(PUB, 'index.html')); });
 r.get('/kiosk', (req, res) => (deviceOf(req) ? res.sendFile(path.join(PUB, 'kiosk.html')) : res.redirect('/')));
-r.get(/^\/(app|kiosk|common|tips)\.(js|css)$/, (req, res) => (deviceOf(req) || allowed(mpauth.userFrom(req, res, users, AUTH)) ? res.sendFile(path.join(PUB, req.path)) : hidden(res)));
+r.get(/^\/(app|kiosk|common|tips|scheduling)\.(js|css)$/, (req, res) => (deviceOf(req) || allowed(mpauth.userFrom(req, res, users, AUTH)) ? res.sendFile(path.join(PUB, req.path)) : hidden(res)));
 
 r.all('/api/ping', who, mpauth.pingRoute(users, AUTH));
 r.get('/api/me', who, (req, res) => res.json({ id: req.user.id, name: req.user.name, admin: !!req.user.is_admin, on: !!(person(req.user.id) || {}).on, private: PRIVATE }));
@@ -417,6 +417,7 @@ r.post('/api/devices', admin, h((req, res) => {
 }));
 r.delete('/api/devices/:id', admin, h((req, res) => { const d = db.prepare('SELECT * FROM devices WHERE id = ? AND revoked_at IS NULL').get(Number(req.params.id)); if (!d) throw err(404, 'Not found'); db.prepare('UPDATE devices SET revoked_at = ? WHERE id = ?').run(Date.now(), d.id); history(req.user.id, null, `Turned off the clock “${d.name}”`); res.json({ ok: true }); }));
 
+require('./scheduling')(r, admin);   // scheduling (trial)
 app.get('/timeclock', (req, res, next) => (req.path === '/timeclock' ? res.redirect('/timeclock/') : next()));
 app.use('/timeclock', r);
 app.use((req, res) => hidden(res));
