@@ -36,6 +36,7 @@ db.exec(`
 // Added 2026-12-22: where the phone was at each clock-in/out (iPad punches have none), and fix emails.
 const addCol = (t, c, type) => { if (!db.prepare(`SELECT 1 FROM pragma_table_info('${t}') WHERE name = ?`).get(c)) db.exec(`ALTER TABLE ${t} ADD COLUMN ${c} ${type}`); };
 for (const [c, t] of [['lock', 'INTEGER NOT NULL DEFAULT 0'], ['bio_key', 'TEXT'], ['active_at', 'INTEGER NOT NULL DEFAULT 0'], ['unlocked_at', 'INTEGER NOT NULL DEFAULT 0']]) addCol('phones', c, t);   // face / fingerprint lock
+addCol('passkeys', 'pack', 'INTEGER NOT NULL DEFAULT 0');   // 1 = also signs in to The Pack (their password was typed for it)
 for (const w of ['in', 'out']) for (const c of ['lat', 'lng', 'acc', 'dist']) addCol('shifts', `${w}_${c}`, 'REAL');
 addCol('fixes', 'emailed_at', 'INTEGER'); addCol('fixes', 'email_error', 'TEXT');
 const users = new Database(process.env.CLEANING_DB || path.join(__dirname, '..', '..', 'db', 'cleaning.db'), { readonly: true, fileMustExist: true, timeout: 5000 });

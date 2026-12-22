@@ -1,9 +1,11 @@
-// The phone app's passkeys and face / fingerprint lock (2026-12-22).
+// Passkeys for the phone app and The Pack, and the phone app's face / fingerprint lock (2026-12-22).
 //  - A passkey signs a person in with no username or password. It is tied to thepack.motherpuppers.net.
 //  - "Lock": this phone's sign-in only works after a face or fingerprint check (a passkey, or the Android
 //    app's own key), asked for when the app opens and after LOCK_MS away. The password always works too.
 //  - Changing a password ends that person's passkeys, like it signs out their phones (pass = its fingerprint).
-// Only good for the person's own clock, like the rest of the phone app.
+//  - The Pack opens HR, so a passkey only works there once their password was typed for it (pack = 1).
+//    One made in the phone app starts out good for their own clock only. The Pack's part is here, not in the
+//    cleaning app that owns the logins, because a phone keeps one passkey per person for this web address.
 const crypto = require('crypto');
 const wa = require('@simplewebauthn/server');
 const mpauth = require('../../shared/mpauth');
@@ -14,7 +16,7 @@ const LOCK_MS = 5 * 60000, OPEN_MS = 60000, CODE_MS = 10 * 60000;
 const err = (status, message) => Object.assign(new Error(message), { status });
 const NO = 'That didn’t work. Try again, or use your password.';
 
-module.exports = ({ db, r, h, phone, phoneRaw, admin, byId, allowed, hash, history, phoneKind, newPhone, phoneMe, limits }) => {
+module.exports = ({ db, r, h, phone, phoneRaw, admin, byId, allowed, hash, history, phoneKind, newPhone, phoneMe, limits, packUser }) => {
   // One-time codes: what each was made for keeps, say, an unlock from being used to add a key.
   const codes = new Map();
   const keep = (code, what) => { const now = Date.now(); for (const [c, v] of codes) if (v.until < now || codes.size > 5000) codes.delete(c); codes.set(code, { what, until: now + CODE_MS }); return code; };
@@ -35,7 +37,7 @@ module.exports = ({ db, r, h, phone, phoneRaw, admin, byId, allowed, hash, histo
         credential: { id: k.id, publicKey: new Uint8Array(k.public_key), counter: k.counter, transports: JSON.parse(k.transports || '[]') } });
     } catch (e) { console.error('passkey:', e.message); }
     if (!v || !v.verified) throw err(403, NO);
-    return { u, used: (phoneId) => db.prepare('UPDATE passkeys SET counter = ?, last_used = ?, phone_id = ? WHERE id = ?').run(v.authenticationInfo.newCounter, Date.now(), phoneId, k.id) };
+    return { u, k, used: (phoneId) => db.prepare('UPDATE passkeys SET counter = ?, last_used = ?, phone_id = ? WHERE id = ?').run(v.authenticationInfo.newCounter, Date.now(), phoneId, k.id) };
   }
   // The Android app's key: signs "clock-<purpose>:<code>" after a fingerprint or face check.
   function checkBio(purpose, b, spki, what) {
@@ -44,6 +46,22 @@ module.exports = ({ db, r, h, phone, phoneRaw, admin, byId, allowed, hash, histo
       const key = crypto.createPublicKey({ key: Buffer.from(String(spki), 'base64'), format: 'der', type: 'spki' });
       return key.asymmetricKeyType === 'ec' && crypto.verify('sha256', Buffer.from(`clock-${purpose}:${b.code}`), key, Buffer.from(String(b.signature || ''), 'base64'));
     } catch { return false; }
+  }
+  const newOptions = async (u, what) => {
+    const have = mineOf(u);
+    if (have.length >= 10) throw err(400, 'You have 10 passkeys already. Remove one first.');
+    const o = await wa.generateRegistrationOptions({ rpID: RP, rpName: 'Mother Puppers', userName: u.username, userDisplayName: u.name, userID: new Uint8Array(crypto.createHash('sha256').update(`mp-clock-user-${u.id}`).digest()),
+      attestationType: 'none', timeout: 120000, authenticatorSelection: { residentKey: 'required', userVerification: 'required' }, excludeCredentials: have.map((k) => ({ id: k.id, transports: JSON.parse(k.transports || '[]') })) });
+    keep(o.challenge, what); return o;
+  };
+  async function saveKey(req, u, what, phoneId, pack) {
+    let v;
+    try { v = await wa.verifyRegistrationResponse({ response: (req.body || {}).cred, expectedChallenge: (c) => take(c, what), expectedOrigin: ORIGINS, expectedRPID: RP, requireUserVerification: true }); } catch (e) { console.error('passkey:', e.message); }
+    if (!v || !v.verified) throw err(400, 'The passkey couldn’t be saved. Try again.');
+    const c = v.registrationInfo.credential, name = phoneKind(String(req.get('user-agent') || ''));
+    if (db.prepare('SELECT 1 FROM passkeys WHERE id = ?').get(c.id)) throw err(400, 'That passkey is already saved');
+    db.prepare('INSERT INTO passkeys (id, user_id, public_key, counter, transports, name, pass, phone_id, created_at, pack) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(c.id, u.id, Buffer.from(c.publicKey), c.counter, JSON.stringify(c.transports || []), name, hash(u.pass_hash), phoneId, Date.now(), pack);
+    history(u.id, u.id, `Added a passkey${pack ? ' for The Pack' : ''}: ${name}`);
   }
   const askFor = async (what, list) => {
     const o = await wa.generateAuthenticationOptions({ rpID: RP, userVerification: 'required', timeout: 120000, ...(list ? { allowCredentials: list.map((k) => ({ id: k.id, transports: JSON.parse(k.transports || '[]') })) } : {}) });
@@ -65,21 +83,11 @@ module.exports = ({ db, r, h, phone, phoneRaw, admin, byId, allowed, hash, histo
   // ---- managing them (signed in and unlocked) ----
   r.get('/api/phone/keys', phone, h((req, res) => res.json(view(req.user))));
   r.post('/api/phone/passkey/new', phone, h(async (req, res) => {
-    const u = byId.get(req.user.id), have = mineOf(u);
-    if (have.length >= 10) throw err(400, 'You have 10 passkeys already. Remove one first.');
-    const o = await wa.generateRegistrationOptions({ rpID: RP, rpName: 'Mother Puppers Timeclock', userName: u.username, userDisplayName: u.name, userID: new Uint8Array(crypto.createHash('sha256').update(`mp-clock-user-${u.id}`).digest()),
-      attestationType: 'none', timeout: 120000, authenticatorSelection: { residentKey: 'required', userVerification: 'required' }, excludeCredentials: have.map((k) => ({ id: k.id, transports: JSON.parse(k.transports || '[]') })) });
-    keep(o.challenge, `add ${req.user.phone}`);
+    const o = await newOptions(byId.get(req.user.id), `add ${req.user.phone}`);
     res.json({ options: o, code: code(`bio ${req.user.phone}`) });
   }));
   r.post('/api/phone/passkey', phone, h(async (req, res) => {
-    let v;
-    try { v = await wa.verifyRegistrationResponse({ response: (req.body || {}).cred, expectedChallenge: (c) => take(c, `add ${req.user.phone}`), expectedOrigin: ORIGINS, expectedRPID: RP, requireUserVerification: true }); } catch (e) { console.error('passkey:', e.message); }
-    if (!v || !v.verified) throw err(400, 'The passkey couldn’t be saved. Try again.');
-    const u = byId.get(req.user.id), c = v.registrationInfo.credential, name = phoneKind(String(req.get('user-agent') || ''));
-    if (db.prepare('SELECT 1 FROM passkeys WHERE id = ?').get(c.id)) throw err(400, 'That passkey is already saved');
-    db.prepare('INSERT INTO passkeys (id, user_id, public_key, counter, transports, name, pass, phone_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(c.id, u.id, Buffer.from(c.publicKey), c.counter, JSON.stringify(c.transports || []), name, hash(u.pass_hash), req.user.phone, Date.now());
-    history(u.id, u.id, `Added a passkey: ${name}`);
+    await saveKey(req, byId.get(req.user.id), `add ${req.user.phone}`, req.user.phone, 0);
     res.json(view(req.user));
   }));
   r.delete('/api/phone/passkey/:id', phone, h((req, res) => {
@@ -118,6 +126,51 @@ module.exports = ({ db, r, h, phone, phoneRaw, admin, byId, allowed, hash, histo
     limits.clear(keys);
     db.prepare('UPDATE phones SET active_at = ?, unlocked_at = ?, last_seen = ? WHERE id = ?').run(Date.now(), Date.now(), Date.now(), p.id);
     res.json(phoneMe(u));
+  }));
+
+  // ---- The Pack ----
+  // As mpauth.loginRoute: same cookie, and the login must have at least one site.
+  const letIn = (res, u) => {
+    if (!mpauth.parseApps(u.apps, u.is_admin).length) throw err(403, 'Your login isn’t set up for any Mother Puppers app yet. Ask an admin.');
+    mpauth.issue(res, u); res.json({ ok: true });
+  };
+  const pack = (req, res, next) => { const u = packUser(req, res); req.user = u && byId.get(u.id); return req.user ? next() : res.status(401).json({ error: 'Not signed in' }); };
+  const packKeys = (u) => ({ passkeys: mineOf(u).map(({ id, name, created_at, last_used, pack: p }) => ({ id, name, created_at, last_used, pack: !!p })) });
+  const waiting = new Map();   // a good passkey that still needs the password: code -> { id, user }
+  r.post('/api/pack/options', h(async (req, res) => res.json(await askFor('pack'))));
+  r.post('/api/pack/login', h(async (req, res) => {
+    const keys = [`ip ${req.ip}`]; limits.check(keys);
+    let k; try { k = await checkKey((req.body || {}).cred, 'pack'); } catch (e) { limits.miss(keys); throw e; }
+    limits.clear(keys);
+    k.used(k.k.phone_id);
+    if (k.k.pack) return letIn(res, k.u);
+    const c = code('pack confirm');
+    for (const [x] of waiting) if (!codes.has(x)) waiting.delete(x);
+    waiting.set(c, { id: k.k.id, user: k.u.id });
+    res.json({ confirm: c, name: k.u.name });
+  }));
+  r.post('/api/pack/confirm', h((req, res) => {
+    const b = req.body || {}, c = String(b.code || ''), w = waiting.get(c), v = codes.get(c), u = w && v && v.until > Date.now() && byId.get(w.user);
+    if (!u) throw err(410, 'That took too long. Tap Sign in with a passkey again.');
+    const keys = [`ip ${req.ip}`, `who ${u.username.toLowerCase()}`]; limits.check(keys);
+    if (!mpauth.checkPassword(String(b.password || ''), u.pass_hash)) { limits.miss(keys); throw err(403, 'Wrong password'); }
+    limits.clear(keys); codes.delete(c); waiting.delete(c);
+    db.prepare('UPDATE passkeys SET pack = 1 WHERE id = ? AND user_id = ?').run(w.id, u.id);
+    history(u.id, u.id, 'Turned on their passkey for The Pack');
+    letIn(res, u);
+  }));
+  r.get('/api/pack/keys', pack, h((req, res) => res.json(packKeys(req.user))));
+  // The password again: whoever finds a signed-in Pack must not be able to give themselves a way back in.
+  r.post('/api/pack/new', pack, h(async (req, res) => {
+    const u = req.user, keys = [`ip ${req.ip}`, `who ${u.username.toLowerCase()}`]; limits.check(keys);
+    if (!mpauth.checkPassword(String((req.body || {}).password || ''), u.pass_hash)) { limits.miss(keys); throw err(403, 'Wrong password'); }
+    limits.clear(keys);
+    res.json(await newOptions(u, `pack add ${u.id}`));
+  }));
+  r.post('/api/pack/keys', pack, h(async (req, res) => { await saveKey(req, req.user, `pack add ${req.user.id}`, null, 1); res.json(packKeys(req.user)); }));
+  r.delete('/api/pack/keys/:id', pack, h((req, res) => {
+    if (!db.prepare('DELETE FROM passkeys WHERE id = ? AND user_id = ?').run(req.params.id, req.user.id).changes) throw err(404, 'Not found');
+    history(req.user.id, req.user.id, 'Removed a passkey'); res.json(packKeys(req.user));
   }));
 
   // ---- owners ----

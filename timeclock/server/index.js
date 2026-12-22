@@ -260,7 +260,7 @@ const kiosk = (req, res, next) => { req.device = deviceOf(req); if (!req.device)
 
 // ---- phone app: sign in once with the same name and password as The Pack, stay signed in ----
 const PHONE = 'mp_clock_phone', PHONE_IDLE = 90 * 86400000, PHONE_COOKIE = { path: '/timeclock', httpOnly: true, sameSite: 'lax', secure: process.env.COOKIE_SECURE === '1' };
-const loginBy = (col) => users.prepare(`SELECT id, name, username, is_admin, pass_hash FROM users WHERE ${col} = ? AND active = 1`), byName = loginBy('username'), byId = loginBy('id');
+const loginBy = (col) => users.prepare(`SELECT id, name, username, is_admin, apps, pass_hash FROM users WHERE ${col} = ? AND active = 1`), byName = loginBy('username'), byId = loginBy('id');
 function phoneOf(req) {
   const t = cookie(req, PHONE), d = t && db.prepare('SELECT * FROM phones WHERE token = ? AND revoked_at IS NULL').get(hash(t)), u = d && byId.get(d.user_id);
   if (!u || hash(u.pass_hash) !== d.pass || Date.now() - d.last_seen > PHONE_IDLE || !allowed(u)) return null;
@@ -294,8 +294,9 @@ function phoneKind(ua) {
 }
 const phoneMe = (u) => ({ v: BOOT, name: u.name, on: !!(person(u.id) || {}).on, mine: mine(u.id) });
 r.get('/phone', (req, res) => res.sendFile(path.join(PUB, 'phone.html')));
-const keys = require('./passkeys')({ db, r, h, phone, phoneRaw, admin, byId, allowed, hash, history, phoneKind, newPhone, phoneMe, limits });
+const keys = require('./passkeys')({ db, r, h, phone, phoneRaw, admin, byId, allowed, hash, history, phoneKind, newPhone, phoneMe, limits, packUser: (req, res) => mpauth.userFrom(req, res, users, AUTH) });
 r.get(/^\/(phone\.js|keys\.js|mine\.js|common\.js|app\.css|phone\.webmanifest|clock-(?:180|192|512|mask)\.png)$/, (req, res) => res.sendFile(path.join(PUB, req.path)));
+r.get('/webauthn.js', (req, res) => res.sendFile(path.join(__dirname, '..', '..', 'shared', 'webauthn.js')));
 r.get('/clock.apk', (req, res, next) => { res.type('application/vnd.android.package-archive'); res.download(path.join(__dirname, '..', 'dist', 'clock.apk'), 'Mother-Puppers-Timeclock.apk', (e) => { if (e && !res.headersSent) next(err(404, 'Not found')); }); });
 r.post('/api/phone/login', h((req, res) => {
   if (req.get('x-clock') !== 'phone') throw err(400, 'Please sign in from the timeclock app');
@@ -394,7 +395,7 @@ r.post('/api/fixes/:id', admin, h((req, res) => { decide(req.params.id, req.body
 r.get('/api/setup', admin, h((req, res) => res.json({ settings: settings(), here: !!deviceOf(req), people: everyone().filter((p) => p.active).map((p) => ({ ...p, pin: !!p.pin })),
   devices: db.prepare('SELECT id, name, created_at, last_seen FROM devices WHERE revoked_at IS NULL ORDER BY id').all(),
   phones: db.prepare('SELECT id, user_id, name, last_seen, lock FROM phones WHERE revoked_at IS NULL AND last_seen > ? ORDER BY last_seen DESC').all(Date.now() - PHONE_IDLE).map((d) => ({ id: d.id, name: d.name, last_seen: d.last_seen, lock: !!d.lock, who: (person(d.user_id) || {}).name || '?' })),
-  passkeys: keys.all().map((k) => ({ id: k.id, name: k.name, created_at: k.created_at, last_used: k.last_used, who: (person(k.user_id) || {}).name || '?' })),
+  passkeys: keys.all().map((k) => ({ id: k.id, name: k.name, created_at: k.created_at, last_used: k.last_used, pack: !!k.pack, who: (person(k.user_id) || {}).name || '?' })),
   sched: sched.prepare('SELECT id, name, user_id FROM people WHERE active = 1 AND is_open = 0 ORDER BY sort').all() })));
 // ---- tips (2026-12-22): Darrell's "Tip Calculator.xlsx", its Credit-Debit and Cash sheets ----
 // Rows are the people on the work schedule in the week of that date (Darrell 2026-12-22), in the

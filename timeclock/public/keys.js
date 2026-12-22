@@ -4,27 +4,7 @@
 TC.keys = function (o) {
   'use strict';
   var $ = TC.$, esc = TC.esc, view = $('view'), ui = o.ui, app = window.MPApp && window.MPApp.bioStatus ? window.MPApp : null, oldApp = !!window.MPApp && !app;
-  var web = !!(window.PublicKeyCredential && navigator.credentials && window.Uint8Array), waiting = null;
-  function dec(s) { var b = atob(s.replace(/-/g, '+').replace(/_/g, '/')), a = new Uint8Array(b.length), i; for (i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return a.buffer; }
-  function enc(x) { var a = new Uint8Array(x), s = '', i; for (i = 0; i < a.length; i++) s += String.fromCharCode(a[i]); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
-  function ids(l) { return (l || []).map(function (c) { return { type: 'public-key', id: dec(c.id), transports: c.transports }; }); }
-  function why(e) { return e && (e.name === 'NotAllowedError' || e.name === 'AbortError') ? 'That was cancelled or took too long. Try again.' : 'This phone couldn’t do that. Try again.'; }
-  // These start straight from the tap: iPhones refuse if anything slow comes first, so the options are fetched ahead.
-  function get(q, ok, bad) {
-    var p = { challenge: dec(q.challenge), rpId: q.rpId, timeout: q.timeout, userVerification: q.userVerification };
-    if (q.allowCredentials && q.allowCredentials.length) p.allowCredentials = ids(q.allowCredentials);
-    navigator.credentials.get({ publicKey: p }).then(function (c) {
-      var r = c.response;
-      ok({ id: c.id, rawId: enc(c.rawId), type: c.type, clientExtensionResults: {}, response: { clientDataJSON: enc(r.clientDataJSON), authenticatorData: enc(r.authenticatorData), signature: enc(r.signature), userHandle: r.userHandle ? enc(r.userHandle) : undefined } });
-    }, function (e) { bad(why(e), e); });
-  }
-  function make(q, ok, bad) {
-    navigator.credentials.create({ publicKey: { challenge: dec(q.challenge), rp: q.rp, user: { id: dec(q.user.id), name: q.user.name, displayName: q.user.displayName }, pubKeyCredParams: q.pubKeyCredParams, timeout: q.timeout,
-      excludeCredentials: ids(q.excludeCredentials), authenticatorSelection: q.authenticatorSelection, attestation: q.attestation } }).then(function (c) {
-      var r = c.response;
-      ok({ id: c.id, rawId: enc(c.rawId), type: c.type, clientExtensionResults: {}, response: { clientDataJSON: enc(r.clientDataJSON), attestationObject: enc(r.attestationObject), transports: r.getTransports ? r.getTransports() : [] } });
-    }, function (e) { bad(why(e), e); });
-  }
+  var WA = mpWebAuthn, web = WA.ok, get = WA.get, make = WA.make, waiting = null, early = null, relock = null;   // WA: shared/webauthn.js
   // The Android app answers here: { ok, publicKey, signature, gone, msg }
   window.TCBio = function (r) { var w = waiting; waiting = null; if (w) w(r); };
   function bio() { try { return JSON.parse(app.bioStatus()); } catch (e) { return {}; } }
@@ -32,12 +12,13 @@ TC.keys = function (o) {
 
   // ---- sign-in page ----
   function signIn(b, box, ok) {
-    var q = null;
-    function ready() { TC.call('POST', 'phone/passkey/options', {}, function (r) { q = r; }, function () {}); }
+    early = early || WA.ahead(function (done) { TC.call('POST', 'phone/passkey/options', {}, done, function () {}); }, function () { return !!$('pk'); });
+    var ready = early.ready;
     b.onclick = function () {
       box.textContent = '';
-      if (!q) { ready(); box.textContent = 'Not ready yet. Try again in a moment.'; return; }
-      var use = q; q = null; b.disabled = true;
+      var use = early.take();
+      if (!use) { ready(); box.textContent = 'Not ready yet. Try again in a moment.'; return; }
+      b.disabled = true;
       var bad = function (m) { b.disabled = false; box.textContent = m; ready(); };
       get(use, function (c) { TC.call('POST', 'phone/passkey/login', { cred: c }, ok, bad); }, bad);
     };
@@ -73,8 +54,10 @@ TC.keys = function (o) {
     $('lkGo').onclick = go;
     $('lkPw').onsubmit = function (e) { e.preventDefault(); var f = this.elements.password, v = f.value; f.value = ''; say(''); send({ password: v }); };
     $('lkOut').onclick = function () { if (confirm('Sign out of the timeclock on this phone?')) TC.call('POST', 'phone/logout', {}, function () { forget(); o.out(); }, fail); };
+    relock = function () { if ($('lkGo') && !$('lkGo').disabled) ready(false); };   // back after a while: a fresh code
     ready(true);
   }
+  document.addEventListener('visibilitychange', function () { if (!document.hidden && relock) relock(); });
 
   // ---- turning the lock on ----
   // q = answer from phone/passkey/new, fetched before the tap
@@ -115,7 +98,7 @@ TC.keys = function (o) {
       var no = app ? bio().reason || 'This phone has no fingerprint or face check the app can use.' : oldApp ? '' : 'This device has no face or fingerprint check the timeclock can use.', q = null;
       view.innerHTML = '<div class="card"><h2>Face or fingerprint</h2><p>' + (r.lock ? '<b class="good">On for this phone.</b> The timeclock asks when you open it, or after 5 minutes away. Your password always works too.' : 'Have the timeclock ask for your face or fingerprint when you open it on this phone.') + '</p>'
         + (r.lock ? '<button type="button" class="btn" id="kOff">Turn off</button>' : yes ? '<button type="button" class="btn main" id="kOn" disabled>Turn on</button>' : oldApp ? '<p>You need the newer app for this.</p><a class="btn main" href="/timeclock/clock.apk">Download the update</a>' : '<p class="muted">' + esc(no) + '</p>') + '<div class="err" id="kErr" role="alert"></div></div>'
-        + '<div class="card"><h2>Passkeys</h2><p>A passkey signs you in with no username or password. It’s kept in your phone and opens with your face, fingerprint or phone passcode.</p>'
+        + '<div class="card"><h2>Passkeys</h2><p>A passkey signs you in with no username or password. It’s kept in your phone and opens with your face, fingerprint or phone passcode. To use it for The Pack too, you’ll type your password once there.</p>'
         + (r.passkeys.length ? '<table>' + r.passkeys.map(function (k) { return '<tr><td><b>' + esc(k.name) + '</b><div class="muted">Added ' + TC.when(k.created_at) + (k.last_used ? '<br>Last used ' + TC.when(k.last_used) : '') + '</div></td><td class="n"><button type="button" class="btn sm no" data-k="' + esc(k.id) + '">Remove</button></td></tr>'; }).join('') + '</table>' : '<p class="muted">You don’t have a passkey yet.</p>')
         + (web ? '<p><button type="button" class="btn" id="kAdd" disabled>Add a passkey</button></p>' : '<p class="muted">' + (oldApp ? 'Passkeys need the newer app.' : 'This phone doesn’t support passkeys here.') + '</p>') + '<div class="err" id="pErr" role="alert"></div><p class="muted">Changing your password removes your passkeys, and you can add them again.</p></div>';
       function set(on) { ['kOn', 'kAdd'].forEach(function (i) { if ($(i)) $(i).disabled = !on; }); }

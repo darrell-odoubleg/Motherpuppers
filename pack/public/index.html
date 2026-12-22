@@ -77,6 +77,12 @@
   .btn.ack { background: #1f7a4d; border-color: #1f7a4d; color: #fff; }
   .btn:disabled { opacity: .55; cursor: default; }
   .acked { color: #1f7a4d; font-weight: 700; margin-right: auto; align-self: center; }
+  /* Passkeys (2026-12-22) */
+  .login .alt { background: none; border: 1px solid var(--line); color: inherit; margin-top: 10px; }
+  .pkrow { margin: 24px 0 0; text-align: center; }
+  .dlg .nlist li { display: flex; gap: 10px; align-items: center; padding: 10px 0; }
+  .dlg .nlist .btn { all: revert; border: 1px solid var(--line); background: none; color: var(--err); border-radius: 8px; padding: 8px 12px; font: inherit; font-weight: 700; cursor: pointer; }
+  .dlg .note { color: var(--muted); font-size: 14px; }
   /* Admin notes (2026-12-22): owners only. */
   .anotes { margin: 20px 0 0; }
   .anotes .only { color: var(--muted); font-size: 14px; margin: 0 0 8px; }
@@ -94,6 +100,7 @@
     <label for="p">Password</label>
     <input type="password" id="p" autocomplete="off" required>
     <button type="submit">Sign in</button>
+    <button type="button" class="alt hidden" id="pkIn">Sign in with a passkey</button>
     <div class="err" id="loginErr" role="alert"></div>
   </form>
 </div>
@@ -128,6 +135,7 @@
       <p class="only">Only Mother Puppers admins can see these.</p>
       <div class="mpn-list"></div>
     </section>
+    <p class="pkrow hidden" id="pkRow"><button class="btn" type="button" id="pkOpen">🔑 Passkeys</button></p>
     <p class="hidden" id="none">Your login doesn’t have Cleaning or HR turned on yet. Please ask Tammie.</p>
   </main>
 </div>
@@ -139,7 +147,19 @@
   <div class="acts"><span class="acked hidden" id="dAcked"></span><button class="btn" type="button" id="dClose">Close</button><button class="btn ack" type="button" id="dAck">Acknowledge</button></div>
 </div></dialog>
 
+<dialog id="pkDlg"><div class="dlg">
+  <h3 id="pkHead">Passkeys</h3>
+  <p id="pkText"></p>
+  <ul class="nlist" id="pkList"></ul>
+  <form id="pkForm">
+    <div id="pkAsk"><label for="pkPw">Your password</label><input type="password" id="pkPw" autocomplete="off"></div>
+    <div class="err" id="pkErr" role="alert"></div>
+    <div class="acts"><button class="btn" type="button" id="pkClose">Close</button><button class="btn ack" type="submit" id="pkGo"></button></div>
+  </form>
+</div></dialog>
+
 <script src="/mp-idle.js?v=1"></script>
+<script src="/mp-webauthn.js?v=1"></script>
 <script src="/mp-notes.js?v=1"></script>
 <script>
 // The same shared sign-in as the other Mother Puppers sites (nginx sends /api/ here to the cleaning
@@ -150,11 +170,13 @@ function showLogin(msg) {
   mpNotes.off();
   if ($('tcTile')) $('tcTile').remove();
   if ($('nDlg').open) $('nDlg').close();
+  if ($('pkDlg').open) $('pkDlg').close();
   $('home').classList.add('hidden');
   if (!$('login').classList.contains('hidden')) return;
   $('login').classList.remove('hidden');
   $('loginForm').reset();
   $('loginErr').textContent = msg || '';
+  if (passkeys) { $('pkIn').classList.remove('hidden'); pkEarly.ready(); }
   $('u').focus();
 }
 async function boot() {
@@ -176,6 +198,7 @@ async function boot() {
   $('hi').textContent = `Hi ${me.name} 🐾`;
   $('login').classList.add('hidden');
   $('home').classList.remove('hidden');
+  $('pkRow').classList.toggle('hidden', !passkeys);
   loadNotices();
   timeclockTile(!!me.is_admin);
   mpNotes.section = $('aNotes');   // owners' notes (shared/notes.js)
@@ -194,6 +217,69 @@ async function timeclockTile(ask) {
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>
     <b>${escH(t.title)}</b><span>${escH(t.text)}</span></a>`);
 }
+
+// ---- passkeys (2026-12-22): kept by the timeclock app (timeclock/server/passkeys.js), shared with its phone app ----
+const passkeys = !!window.mpWebAuthn && mpWebAuthn.ok;   // not on old iPads
+async function pkApi(method, url, body) {
+  const res = await fetch('/timeclock/api/pack/' + url, { method, cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }).catch(() => null);
+  const r = res && await res.json().catch(() => null);
+  if (res && res.ok && r) return r;
+  throw Object.assign(new Error((r && r.error) || 'Passkeys aren’t answering right now. Use your password, or try again in a moment.'), { status: res ? res.status : 0 });
+}
+const pkEarly = passkeys && mpWebAuthn.ahead((done) => { pkApi('POST', 'options', {}).then(done, () => {}); }, () => !$('login').classList.contains('hidden'));
+$('pkIn').onclick = () => {
+  const q = pkEarly.take();
+  $('loginErr').textContent = '';
+  if (!q) { pkEarly.ready(); $('loginErr').textContent = 'Not ready yet. Try again in a moment.'; return; }
+  const bad = (m) => { $('pkIn').disabled = false; $('loginErr').textContent = m; pkEarly.ready(); };
+  $('pkIn').disabled = true;
+  mpWebAuthn.get(q, async (cred) => {
+    try {
+      const r = await pkApi('POST', 'login', { cred });
+      $('pkIn').disabled = false;
+      if (r.confirm) { pkEarly.ready(); pkConfirm(r); } else { $('loginForm').reset(); boot(); }
+    } catch (e) { bad(e.message); }
+  }, bad);
+};
+// The passkey window: step(form submitted) is what its main button does.
+let pkStep = null;
+function pkShow(head, text, go, ask, step) {
+  $('pkHead').textContent = head; $('pkText').textContent = text; $('pkGo').textContent = go;
+  $('pkAsk').classList.toggle('hidden', !ask); $('pkPw').value = ''; $('pkErr').textContent = ''; $('pkGo').disabled = false;
+  pkStep = step;
+  if (!$('pkDlg').open) $('pkDlg').showModal();
+  if (ask) $('pkPw').focus();
+}
+const pkFail = (e) => { $('pkGo').disabled = false; if (e.status === 401) return showLogin(); $('pkErr').textContent = e.message; };
+$('pkForm').onsubmit = (e) => { e.preventDefault(); $('pkErr').textContent = ''; $('pkGo').disabled = true; pkStep(); };
+$('pkClose').onclick = () => $('pkDlg').close();
+function pkConfirm(r) {   // made in the timeclock app: The Pack wants the password once
+  $('pkList').innerHTML = '';
+  pkShow('One more step', `Hi ${r.name}. This passkey is from the timeclock app. Type your password once to use it for The Pack too.`, 'Sign in', true, async () => {
+    try { await pkApi('POST', 'confirm', { code: r.confirm, password: $('pkPw').value }); $('pkDlg').close(); boot(); } catch (e) { pkFail(e); }
+  });
+}
+function pkList(r) {
+  $('pkList').innerHTML = r.passkeys.map((k) => `<li><span class="t"><b>${escH(k.name)}</b><small>Added ${fmt(k.created_at)}${k.last_used ? ` · last used ${fmt(k.last_used)}` : ''}${k.pack ? '' : ' · timeclock app only'}</small></span><button type="button" class="btn" data-pk="${escH(k.id)}">Remove</button></li>`).join('');
+  for (const b of $('pkList').querySelectorAll('button')) b.onclick = async () => {
+    if (!confirm('Remove this passkey? You can still sign in with your password.')) return;
+    b.disabled = true;
+    try { pkHome(await pkApi('DELETE', 'keys/' + b.dataset.pk)); } catch (e) { b.disabled = false; pkFail(e); }
+  };
+}
+function pkHome(r, said) {
+  pkList(r);
+  pkShow('Passkeys', `${said ? said + ' ' : ''}A passkey signs you in with your face, fingerprint or device passcode, so you don’t have to type your password. Only add one on your own phone or computer, never on a shared iPad. To add one here, type your password first.`, 'Next', true, async () => {
+    try {
+      const q = await pkApi('POST', 'new', { password: $('pkPw').value });
+      // A second tap on purpose: iPhones only make a passkey straight from a tap.
+      pkShow('Add a passkey', 'Your password is right. Now tap the button and follow what your device asks.', 'Create the passkey', false, () => mpWebAuthn.make(q, async (cred) => {
+        try { pkHome(await pkApi('POST', 'keys', { cred }), 'Passkey added.'); } catch (e) { if (e.status === 401) return showLogin(); pkHome(r); $('pkErr').textContent = e.message; }
+      }, (m, e) => { pkHome(r); $('pkErr').textContent = e && e.name === 'InvalidStateError' ? 'This device already has your passkey. If it doesn’t open The Pack yet, sign out, tap Sign in with a passkey, and type your password once.' : m; }));
+    } catch (e) { pkFail(e); }
+  });
+}
+$('pkOpen').onclick = async () => { $('pkOpen').disabled = true; try { pkHome(await pkApi('GET', 'keys')); } catch (e) { if (e.status === 401) showLogin(); else alert(e.message); } finally { $('pkOpen').disabled = false; } };
 
 // ---- notices (served by the HR portal app; nginx sends /api/notices/ there) ----
 let notes = [], openId = null;
