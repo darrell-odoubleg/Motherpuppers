@@ -1,7 +1,7 @@
 // Mother Puppers timeclock (2026-12-22, Darrell). Its own app, process and database, so working on it
 // never restarts Cleaning, HR, Schedule or The Pack. It only READS their databases (logins, work schedule).
 // Reached at thepack.motherpuppers.net/timeclock/ (nginx), with the shared Pack sign-in.
-// While it is being built only the logins in TIMECLOCK_ONLY (Darrell) can open it; everyone else gets
+// While it is being built only the logins in TIMECLOCK_ONLY (Darrell, Tammie, the test employee) can open it; everyone else gets
 // "not found". Take TIMECLOCK_ONLY out of .env to open it: owners get everything, staff get My clock.
 require('dotenv').config({ path: require('path').join(__dirname, '..', '.env') });
 const path = require('path'), crypto = require('crypto');
@@ -327,7 +327,7 @@ r.post('/api/phone/logout', phoneRaw, h((req, res) => { db.prepare('UPDATE phone
 r.delete('/api/phones/:id', admin, h((req, res) => { const d = db.prepare('SELECT * FROM phones WHERE id = ? AND revoked_at IS NULL').get(Number(req.params.id)); if (!d) throw err(404, 'Not found'); db.prepare('UPDATE phones SET revoked_at = ? WHERE id = ?').run(Date.now(), d.id); keys.gone(d.id); history(req.user.id, d.user_id, `Signed out their phone: ${d.name}`); res.json({ ok: true }); }));
 
 // The Pack asks this to decide whether to show the tile.
-r.get('/api/tile', (req, res) => { const u = mpauth.userFrom(req, res, users, AUTH); if (!allowed(u)) return hidden(res); res.json({ title: 'Timeclock', text: PRIVATE ? 'Being built: only you can see this' : 'Clock in and out, and your hours' }); });
+r.get('/api/tile', (req, res) => { const u = mpauth.userFrom(req, res, users, AUTH); if (!allowed(u)) return hidden(res); res.json({ title: 'Timeclock', text: PRIVATE ? 'Being tested: not open to staff yet' : 'Clock in and out, and your hours' }); });
 r.get(['/', '/index.html'], (req, res) => { const u = mpauth.userFrom(req, res, users, AUTH); if (!u) return res.redirect('/'); if (!allowed(u)) return hidden(res); res.sendFile(path.join(PUB, 'index.html')); });
 r.get('/kiosk', (req, res) => (deviceOf(req) ? res.sendFile(path.join(PUB, 'kiosk.html')) : res.redirect('/')));
 r.get(/^\/(app|kiosk|common|tips|scheduling)\.(js|css)$/, (req, res) => (deviceOf(req) || allowed(mpauth.userFrom(req, res, users, AUTH)) ? res.sendFile(path.join(PUB, req.path)) : hidden(res)));

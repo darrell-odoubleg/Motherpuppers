@@ -200,13 +200,13 @@ async function boot() {
   $('home').classList.remove('hidden');
   $('pkRow').classList.toggle('hidden', !passkeys);
   loadNotices();
-  timeclockTile(!!me.is_admin);
+  timeclockTile(true);
   mpNotes.section = $('aNotes');   // owners' notes (shared/notes.js)
   if (me.is_admin) mpNotes.on(me.name);
 }
 
-// Timeclock (2026-12-22): being built, so the timeclock app itself says who gets the tile (only
-// Darrell for now). When it opens to staff, ask for everyone, not just owners.
+// Timeclock (2026-12-22): being tested, so everyone asks and the timeclock app itself says who gets the
+// tile (Darrell, Tammie and the test employee for now).
 async function timeclockTile(ask) {
   const old = $('tcTile');
   if (old) old.remove();

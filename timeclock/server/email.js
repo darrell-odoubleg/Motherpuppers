@@ -1,6 +1,6 @@
 // Fix request emails (2026-12-22, Darrell: to Tammie). Sent through Mother Puppers' Microsoft 365 as
 // portal@, with the HR portal's sender. While the timeclock is private they go to
-// NOTIFY_WHILE_PRIVATE (Darrell) instead: Tammie can't open the timeclock yet.
+// NOTIFY_WHILE_PRIVATE (Darrell) instead.
 const hr = require('../../hr/server/notify');
 const to = (priv) => (priv ? process.env.NOTIFY_WHILE_PRIVATE : process.env.NOTIFY_FIXES) || '';
 const ready = (priv) => !!to(priv) && hr.staffReady();
