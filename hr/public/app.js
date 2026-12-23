@@ -115,10 +115,17 @@ $('logout').addEventListener('click', async () => {
 
 // ---- drop-down tabs (owners only, 2026-12-22) ----
 // The tabs' own links move into a menu under one button. Staff keep their plain tabs.
-const TAB_GROUPS = [['Schedules', ['schedule', 'timeoff', 'workschedule']], ['MW-4 & I-9', ['mw4', 'i9']]];
+const TAB_GROUPS = [['MW-4 & I-9', ['mw4', 'i9']]];
+// Owners do all scheduling in the timeclock (2026-12-22, Darrell): these HR tabs are gone for them, and
+// old links go there. Staff keep Schedule and Time off here. To undo: empty MOVED and put
+// ['Schedules', ['schedule', 'timeoff', 'workschedule']] back in TAB_GROUPS.
+const CLOCK = 'https://thepack.motherpuppers.net/timeclock/';
+const MOVED = { schedule: 'schedule', timeoff: 'timeoff', workschedule: 'work' };
+const hrefOf = (tab) => (me.is_admin && MOVED[tab] ? `${CLOCK}#${MOVED[tab]}` : `#${tab}`);
 const tabGroups = [];
 function groupTabs() {
   if (tabGroups.length) return;
+  for (const t of Object.keys(MOVED)) document.querySelector(`#tabs a[data-tab="${t}"]`).remove();
   for (const [label, tabs] of TAB_GROUPS) {
     const links = tabs.map((t) => document.querySelector(`#tabs a[data-tab="${t}"]`));
     const btn = document.createElement('button'), menu = document.createElement('div');
@@ -165,6 +172,7 @@ const VIEWS = {};
 async function route() {
   if (!me) return;
   let [tab, arg] = (location.hash.slice(1) || 'home').split('/');
+  if (me.is_admin && MOVED[tab]) return location.replace(hrefOf(tab));
   if (!VIEWS[tab] || (VIEWS[tab].admin && !me.is_admin)) tab = 'home';
   for (const a of document.querySelectorAll('#tabs a, .tabmenu a')) a.classList.toggle('on', a.dataset.tab === tab);
   for (const g of tabGroups) { g.close(); g.btn.classList.toggle('on', g.tabs.includes(tab)); }
@@ -184,11 +192,6 @@ async function updateBadges() {
     const n = docs.filter((d) => d.requires_ack && !(d.my_ack && d.my_ack.current)).length;
     $('signBadge').textContent = n; $('signBadge').classList.toggle('hidden', !n);
   } catch {}
-  if (me.is_admin) try {
-    const n = (await api('/api/admin/timeoff')).pending.length;
-    $('toBadge').textContent = n; $('toBadge').classList.toggle('hidden', !n);
-    for (const g of tabGroups) if (g.tabs.includes('timeoff')) { g.badge.textContent = n; g.badge.classList.toggle('hidden', !n); }
-  } catch {}
 }
 
 // ================= Home =================
@@ -198,13 +201,13 @@ VIEWS.home = { async render(v) {
   for (const d of h.to_sign) alerts.push(`<div class="alert warn">Please read and sign <a href="#policies">${esc(d.title)}</a>.</div>`);
   for (const f of h.my_expiring) alerts.push(`<div class="alert warn">Your <b>${esc(f.title)}</b> ${f.expires < me.today ? 'expired' : 'expires'} ${fmtD(f.expires)}. Upload the new one on <a href="#myinfo">My info</a>.</div>`);
   if (!me.email) alerts.push('<div class="alert">Add your email on <a href="#myinfo">My files</a> so we can let you know when there’s something to sign.</div>');
-  for (const r of h.timeoff_decided) alerts.push(`<div class="alert${r.status === 'denied' ? ' warn' : ''}">Your time off for <b>${esc(toWhen(r))}</b> was <b>${r.status === 'approved' ? 'approved' : 'not approved'}</b>${r.decided_by_name ? ` by ${esc(r.decided_by_name)}` : ''}.${r.decision_note ? ` “${esc(r.decision_note)}”` : ''} <a href="#timeoff">My time off</a></div>`);
+  for (const r of h.timeoff_decided) alerts.push(`<div class="alert${r.status === 'denied' ? ' warn' : ''}">Your time off for <b>${esc(toWhen(r))}</b> was <b>${r.status === 'approved' ? 'approved' : 'not approved'}</b>${r.decided_by_name ? ` by ${esc(r.decided_by_name)}` : ''}.${r.decision_note ? ` “${esc(r.decision_note)}”` : ''} <a href="${hrefOf('timeoff')}">My time off</a></div>`);
   if (h.exit_open) alerts.push('<div class="alert warn">Please fill out the <a href="#exit">Exit Feedback Form</a>. Thank you for your honest feedback!</div>');
   if (h.mw4_missing) alerts.push('<div class="alert warn">Please fill out and sign your <a href="#mw4">Montana MW-4</a> (state tax withholding form).</div>');
   if (h.i9_docs) alerts.push('<div class="alert warn">For your <a href="#i9">Form I-9</a>: please get a <b>copy of your documents to Tammie</b>, and bring the originals for Tammie to see, within 3 business days of your first day.</div>');
   if (h.i9_missing) alerts.push('<div class="alert warn">Please fill out and sign <a href="#i9">Section 1 of your Form I-9</a> (employment eligibility) by your first day of work.</div>');
   if (h.admin) {
-    if (h.admin.timeoff_pending) alerts.push(`<div class="alert warn"><b>${h.admin.timeoff_pending}</b> time-off request${h.admin.timeoff_pending === 1 ? ' is' : 's are'} waiting for an answer. <a class="btn sm primary" href="#timeoff">Answer</a></div>`);
+    if (h.admin.timeoff_pending) alerts.push(`<div class="alert warn"><b>${h.admin.timeoff_pending}</b> time-off request${h.admin.timeoff_pending === 1 ? ' is' : 's are'} waiting for an answer. <a class="btn sm primary" href="${hrefOf('timeoff')}">Answer in the timeclock</a></div>`);
     for (const a of h.admin.countersign) alerts.push(`<div class="alert warn">${a.mine ? `Your <b>${esc(a.title)}</b> is waiting for the other owner to sign for Mother Puppers.`
       : `<b>${esc(a.name)}</b> signed <b>${esc(a.title)}</b> — it needs a Mother Puppers signature. <button class="btn sm primary" data-csign="${a.doc_id}:${a.user_id}">Sign</button>`}</div>`);
     for (const r of h.admin.i9_section2) alerts.push(r.mine ? '<div class="alert">Your I-9 Section 1 is signed: the other owner needs to do Section 2.</div>'
@@ -215,16 +218,16 @@ VIEWS.home = { async render(v) {
     for (const d of h.admin.unsigned) alerts.push(`<div class="alert">Not signed yet: <a href="#policies">${esc(d.title)}</a> — ${esc(d.missing.join(', '))}</div>`);
     for (const f of h.admin.expiring) alerts.push(`<div class="alert warn"><a href="#staff/${f.user_id}">${esc(f.name)}</a>: ${esc(f.title)} ${f.expires < me.today ? 'expired' : 'expires'} ${fmtD(f.expires)}</div>`);
   }
-  const toCards = (h.my_timeoff.length ? `<div class="card"><div class="row"><h2>My time off</h2><span class="spacer"></span><a class="btn small" href="#timeoff">Ask for time off</a></div>
+  const toCards = (h.my_timeoff.length ? `<div class="card"><div class="row"><h2>My time off</h2><span class="spacer"></span><a class="btn small" href="${hrefOf('timeoff')}">${me.is_admin ? 'Time off' : 'Ask for time off'}</a></div>
       <ul class="list">${h.my_timeoff.map((r) => `<li><b>${esc(toWhen(r))}</b> <span class="pill ${r.status}">${TO_STATUS[r.status]}</span></li>`).join('')}</ul></div>` : '')
-    + (h.admin && h.admin.off_soon.length ? `<div class="card"><div class="row"><h2>Off in the next 2 weeks</h2><span class="spacer"></span><a class="btn small" href="#timeoff">Time off</a></div>
+    + (h.admin && h.admin.off_soon.length ? `<div class="card"><div class="row"><h2>Off in the next 2 weeks</h2><span class="spacer"></span><a class="btn small" href="${hrefOf('timeoff')}">Time off</a></div>
       <ul class="list">${h.admin.off_soon.map((r) => `<li><a href="#staff/${r.user_id}"><b>${esc(r.name)}</b></a> · ${esc(toWhen(r))}</li>`).join('')}</ul></div>` : '');
   v.innerHTML = `
     <h2>Hi ${esc(me.name)} 🐾</h2>
     ${alerts.join('') || ''}
     ${toCards ? `<div class="grid" style="margin-bottom:16px">${toCards}</div>` : ''}
     ${h.my_source === 'none' ? '' : `<div class="grid"><div class="card">
-        <div class="row"><h2>My shifts</h2><span class="spacer"></span><a class="btn small" href="#schedule">Full schedule</a></div>
+        <div class="row"><h2>My shifts</h2><span class="spacer"></span><a class="btn small" href="${hrefOf('schedule')}">Full schedule</a></div>
         <p class="help" style="margin-top:-6px">Next 2 weeks, from PawPartner</p>
         ${scheduleList(h.my_shifts, { empty: 'No shifts in PawPartner for the next 2 weeks.', weeks: false })}
       </div></div>`}`;

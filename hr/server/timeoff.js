@@ -138,6 +138,7 @@ module.exports = function timeoff({ db, tz, userName, emailOf, notify, log, str,
   // ---- email -----------------------------------------------------------------------
   // Links go to The Pack (2026-12-17): sign in there, tap HR, then Time off.
   const WHERE = 'Sign in at The Pack, tap HR, then Time off.';
+  const OWNERS = 'Sign in at The Pack, tap Timeclock, then Scheduling → Time off.';   // owners answer there (2026-12-22)
   const box = (title, lines, button, link) => `<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.5;color:#2a2a2a;max-width:560px">
 <h2 style="color:#7357a4;margin:0 0 10px">${notify.esc(title)}</h2>
 ${lines.map((l) => `<p style="margin:0 0 8px">${l}</p>`).join('\n')}
@@ -153,8 +154,8 @@ ${lines.map((l) => `<p style="margin:0 0 8px">${l}</p>`).join('\n')}
     const subject = what === 'new' ? `Time off request: ${r.name}` : `Time off cancelled: ${r.name}`;
     const head = what === 'new' ? `${r.name} asked for time off` : `${r.name} cancelled approved time off`;
     const lines = [`<b>${e(when(r))}</b>${r.start_time ? '' : ` (${days(r)} day${days(r) === 1 ? '' : 's'})`}`,
-      what === 'new' ? 'Approve or deny it in the HR portal. They get an email with your answer.' : 'It has been taken off the work schedule.', WHERE];
-    const text = [`${head}.`, '', when(r), '', lines[1], '', WHERE, link].join('\n');
+      what === 'new' ? 'Approve or deny it in the timeclock. They get an email with your answer.' : 'It has been taken off the work schedule.', OWNERS];
+    const text = [`${head}.`, '', when(r), '', lines[1], '', OWNERS, link].join('\n');
     try {
       await notify.sendAdmin({ subject, text, html: box(head, lines, 'Open The Pack', link) });
       db.prepare('UPDATE timeoff SET admin_emailed_at = ?, admin_email_error = NULL WHERE id = ?').run(Date.now(), id);
