@@ -118,3 +118,5 @@ main.wide { max-width: none; }
   h2 { color: #000; }
   .sheet, .sheet * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
+.appic img { width: 112px; height: 112px; border-radius: 25px; }
+.appic p { margin: 6px 0 14px; font-size: 20px; }

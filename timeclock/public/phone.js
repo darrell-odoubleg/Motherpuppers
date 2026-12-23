@@ -29,9 +29,9 @@
     if (inApp) return '';
     // Newer iPads say they are Macs, but Macs have no touch screen.
     var apple = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1), droid = /Android/.test(ua);
-    var a = '<div class="card tip' + (apple ? ' hidden' : '') + '"><h2>Android</h2><p><a class="btn main" href="/timeclock/clock.apk">Download the app</a></p><ol><li>Open the file when it finishes downloading.</li><li>If your phone asks, allow installing from your browser.</li><li>Tap <b>Install</b>, or <b>Update</b> if you already have it.</li></ol></div>';
+    var a = '<div class="card tip' + (apple ? ' hidden' : '') + '"><h2>Android</h2><p><a class="btn main" href="/timeclock/clock.apk">Download the app</a></p><ol><li>Open the file when it finishes downloading. If you see more than one, pick the newest.</li><li>If your phone asks, allow installing from your browser.</li><li>Tap <b>Install</b>, or <b>Update</b> if you already have it.</li></ol></div>';
     var i = '<div class="card tip' + (droid ? ' hidden' : '') + '"><h2>iPhone or iPad</h2><ol><li>Open this page in <b>Safari</b>.</li><li>Tap <b>Share</b> (the square with an arrow).</li><li>Tap <b>Add to Home Screen</b>, then <b>Add</b>.</li><li>Open <b>MP Timeclock</b> from your Home Screen and sign in there.</li></ol></div>';
-    return '<div id="get">' + a + i + (apple || droid ? '<p class="mid"><button type="button" class="btn sm" id="other">I have a different kind of phone</button></p>' : '') + '</div>';
+    return '<div id="get"><div class="mid appic"><img src="/timeclock/clock-180.png?v=2" alt="" width="112" height="112"><p><b>MP Timeclock</b></p></div>' + a + i + (apple || droid ? '<p class="mid"><button type="button" class="btn sm" id="other">I have a different kind of phone</button></p>' : '') + '</div>';
   }
   function tipLink() {
     if ($('other')) $('other').onclick = function () { ui.each($('get'), '.tip', function (c) { TC.show(c, true); }); TC.show($('other'), false); };

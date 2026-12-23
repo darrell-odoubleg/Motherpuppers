@@ -4,7 +4,7 @@
 // Open to all staff since 2026-12-22: owners get everything, staff get My clock. To close it again, put
 // TIMECLOCK_ONLY=<user ids> in .env and restart: everyone else then gets "not found".
 require('dotenv').config({ path: require('path').join(__dirname, '..', '.env') });
-const path = require('path'), crypto = require('crypto');
+const fs = require('fs'), path = require('path'), crypto = require('crypto');
 const express = require('express');
 const mpauth = require('../../shared/mpauth');
 const T = require('./time');
@@ -304,7 +304,9 @@ r.get('/phone', (req, res) => res.sendFile(path.join(PUB, 'phone.html')));
 const keys = require('./passkeys')({ db, r, h, phone, phoneRaw, admin, byId, allowed, hash, history, phoneKind, newPhone, phoneMe, limits, packUser: (req, res) => mpauth.userFrom(req, res, users, AUTH) });
 r.get(/^\/(phone\.js|keys\.js|mine\.js|common\.js|app\.css|phone\.webmanifest|clock-(?:180|192|512|mask)\.png)$/, (req, res) => res.sendFile(path.join(PUB, req.path)));
 r.get('/webauthn.js', (req, res) => res.sendFile(path.join(__dirname, '..', '..', 'shared', 'webauthn.js')));
-r.get('/clock.apk', (req, res, next) => { res.type('application/vnd.android.package-archive'); res.download(path.join(__dirname, '..', 'dist', 'clock.apk'), 'Mother-Puppers-Timeclock.apk', (e) => { if (e && !res.headersSent) next(err(404, 'Not found')); }); });
+// The version is in the file name, so a new download isn't mixed up with an old one on the phone.
+const APP = (/versionName '([\d.]+)'/.exec(fs.readFileSync(path.join(__dirname, '..', 'android', 'app', 'build.gradle'), 'utf8')) || [])[1] || 'new';
+r.get('/clock.apk', (req, res, next) => { res.type('application/vnd.android.package-archive'); res.download(path.join(__dirname, '..', 'dist', 'clock.apk'), `MP-Timeclock-${APP}.apk`, (e) => { if (e && !res.headersSent) next(err(404, 'Not found')); }); });
 r.post('/api/phone/login', h((req, res) => {
   if (req.get('x-clock') !== 'phone') throw err(400, 'Please sign in from the timeclock app');
   const b = req.body || {}, name = String(b.username || '').trim().slice(0, 100), keys = [`ip ${req.ip}`, `who ${name.toLowerCase()}`];
