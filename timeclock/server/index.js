@@ -1,8 +1,8 @@
 // Mother Puppers timeclock (2026-12-22, Darrell). Its own app, process and database, so working on it
 // never restarts Cleaning, HR, Schedule or The Pack. It only READS their databases (logins, work schedule).
 // Reached at thepack.motherpuppers.net/timeclock/ (nginx), with the shared Pack sign-in.
-// While it is being built only the logins in TIMECLOCK_ONLY (Darrell, Tammie, the test employee) can open it; everyone else gets
-// "not found". Take TIMECLOCK_ONLY out of .env to open it: owners get everything, staff get My clock.
+// Open to all staff since 2026-12-22: owners get everything, staff get My clock. To close it again, put
+// TIMECLOCK_ONLY=<user ids> in .env and restart: everyone else then gets "not found".
 require('dotenv').config({ path: require('path').join(__dirname, '..', '.env') });
 const path = require('path'), crypto = require('crypto');
 const express = require('express');

@@ -205,8 +205,7 @@ async function boot() {
   if (me.is_admin) mpNotes.on(me.name);
 }
 
-// Timeclock (2026-12-22): being tested, so everyone asks and the timeclock app itself says who gets the
-// tile (Darrell, Tammie and the test employee for now).
+// Timeclock (2026-12-22): open to all staff; the timeclock app itself says who gets the tile.
 async function timeclockTile(ask) {
   const old = $('tcTile');
   if (old) old.remove();
