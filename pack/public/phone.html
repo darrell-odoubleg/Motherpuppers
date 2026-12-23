@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Get The Pack app · Mother Puppers</title>
+<meta name="theme-color" content="#7357a4">
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2">
+<meta name="apple-mobile-web-app-title" content="The Pack">
+<!-- Install page for The Pack (2026-12-22). No sign-in needed. Plain CSS and script: old iPhones and iPads get it unconverted. -->
+<style>
+  body { margin: 0; padding: 28px 16px 40px; background: #f7f5fa; color: #2a2a2a; font: 17px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 460px; margin: 0 auto; }
+  .top { text-align: center; }
+  .top img { width: 112px; height: 112px; border-radius: 25px; }
+  h1 { color: #7357a4; font-size: 28px; margin: 10px 0 0; }
+  .muted { color: #6b6775; }
+  .top p { margin: 2px 0 20px; }
+  section { background: #fff; border: 1px solid #e5e0ec; border-radius: 14px; padding: 18px 20px; margin-bottom: 16px; }
+  h2 { font-size: 20px; margin: 0 0 8px; }
+  ol { padding-left: 22px; margin: 12px 0 0; }
+  li { margin-bottom: 6px; }
+  .btn { display: block; text-align: center; background: #7357a4; color: #fff; border-radius: 10px; padding: 13px; font-weight: 700; text-decoration: none; }
+  .plain { text-align: center; }
+  a { color: #7357a4; }
+  .hidden { display: none; }
+  @media (prefers-color-scheme: dark) {
+    body { background: #17151c; color: #eeecf2; } section { background: #211e28; border-color: #35313e; }
+    .muted { color: #a49fae; } h1, .plain a { color: #a78bdb; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <div class="top"><img src="/apple-touch-icon.png?v=2" alt="" width="112" height="112"><h1>The Pack</h1><p class="muted">The Mother Puppers staff app</p></div>
+  <section id="android">
+    <h2>Android</h2>
+    <a class="btn" href="/the-pack.apk">Download the app</a>
+    <ol><li>Open the file when it finishes downloading.</li><li>If your phone asks, allow installing from your browser.</li><li>Tap <b>Install</b>, or <b>Update</b> if you already have it.</li></ol>
+  </section>
+  <section id="iphone">
+    <h2>iPhone or iPad</h2>
+    <a class="btn" href="/">Open The Pack</a>
+    <ol><li>Use <b>Safari</b>. Tap the button above first.</li><li>On that page, tap <b>Share</b> (the square with an arrow).</li><li>Tap <b>Add to Home Screen</b>, then <b>Add</b>.</li></ol>
+  </section>
+  <p class="plain hidden" id="more"><a href="#" id="all">I have a different kind of phone</a></p>
+  <p class="plain muted">Sign in with your usual Mother Puppers username and password.</p>
+</main>
+<script>
+  // Show only the part for this phone; computers see both.
+  (function () {
+    var ua = navigator.userAgent, id = function (x) { return document.getElementById(x); };
+    var other = /Android/.test(ua) ? id('iphone') : /iPhone|iPad|iPod/.test(ua) ? id('android') : null;
+    if (!other) return;
+    other.className = 'hidden'; id('more').className = 'plain';
+    id('all').onclick = function () { other.className = ''; id('more').className = 'plain hidden'; return false; };
+  })();
+</script>
+</body>
+</html>
