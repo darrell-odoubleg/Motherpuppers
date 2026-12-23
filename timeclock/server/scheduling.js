@@ -1,5 +1,5 @@
-// Scheduling tabs (2026-12-22). The owners' only place for scheduling: HR's own tabs are hidden for
-// them (MOVED in hr/public/app.js). The records stay in the HR portal: this only passes the owners' requests on to HR, as the same signed-in owner, so both
+// Scheduling tabs (2026-12-22). The owners' only place for Schedule and Work schedule: HR's own tabs are
+// hidden for them (MOVED in hr/public/app.js); Time off is in both. The records stay in the HR portal: this only passes the owners' requests on to HR, as the same signed-in owner, so both
 // places show one set of records and HR sends the same emails. To remove: delete this file and
 // public/scheduling.js, and the lines marked "scheduling" in index.js, index.html, app.js and app.css.
 const http = require('http');
