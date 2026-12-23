@@ -35,7 +35,7 @@
   // ---- Hours ----
   function editShift(staff, s, uid, done0) {
     var body = function (f) { var d = TC.readBoxes(f); d.reason = f.elements.reason.value; if (!s) d.user_id = f.elements.user_id.value; return d; };
-    box(s ? 'Change this shift' : 'Add a shift', (s ? '' : '<label>Who <select name="user_id">' + staff.map(function (p) { return '<option value="' + p.id + '">' + esc(p.name) + '</option>'; }).join('') + '</select></label>') + TC.timeBoxes(s, TC.parts(Date.now()).date, true) + '<p class="muted">You can enter times that haven’t happened yet.</p><label>Why <input name="reason" maxlength="500" placeholder="Kept with the record"></label>',
+    box(s ? 'Change this shift' : 'Add a shift', (s ? '' : '<label>Who <select name="user_id">' + staff.map(function (p) { return '<option value="' + p.id + '">' + esc(p.name) + '</option>'; }).join('') + '</select></label>') + TC.timeBoxes(s, TC.parts(Date.now()).date, true) + '<p class="muted">Leave the end time empty if they’re still working: they’ll be clocked in and can clock out as usual. A shift that hasn’t started yet needs an end time.</p><label>Why <input name="reason" maxlength="500" placeholder="Kept with the record"></label>',
       function (f, done, bad) { TC.call(s ? 'PUT' : 'POST', 'shifts' + (s ? '/' + s.id : ''), body(f), function () { done('Saved'); done0(); }, bad); },
       s ? { del: 'Remove', onDel: function (f, done, bad) { if (!f.elements.reason.value) return bad('Say why first, so there’s a record'); if (!confirm('Remove this shift?')) return bad(''); TC.call('DELETE', 'shifts/' + s.id, { reason: f.elements.reason.value }, function () { done('Removed'); done0(); }, bad); } } : {});
   }

@@ -63,7 +63,7 @@ function checkTimes(uid, inAt, outAt, skipId, ahead) {
   else if (inAt > Date.now() + T.MIN || (outAt && outAt > Date.now() + T.MIN)) throw err(400, 'That time hasn’t happened yet');
   if (outAt && outAt <= inAt) throw err(400, 'The end has to be after the start');
   if (outAt && outAt - inAt > 24 * 3600000) throw err(400, 'That’s more than 24 hours. Check the dates.');
-  const end = outAt || inAt + T.MIN;
+  const end = outAt || (isStale({ in_at: inAt }) ? inAt + T.MIN : Math.max(inAt, Date.now()) + T.MIN);   // no end = still working, unless it's an old one
   const clash = db.prepare(`SELECT * FROM shifts WHERE user_id = ? AND deleted_at IS NULL AND id != ? AND in_at < ? AND COALESCE(out_at, CASE WHEN stuck = 1 THEN in_at + 60000 ELSE ? END) > ?`)
     .get(uid, skipId || 0, end, Date.now() + T.MIN, inAt);
   if (clash) throw err(400, `That overlaps another shift: ${when(clash.in_at)} to ${clash.out_at ? when(clash.out_at) : 'no end yet'}`);
@@ -79,14 +79,22 @@ function saveShift(uid, shiftId, inAt, outAt, by, why) {
   const s = shiftId ? getShift(shiftId) : null;
   if (s && s.user_id !== uid) throw err(400, 'That shift belongs to someone else');
   if (s) { inAt = sameMin(inAt, s.in_at); outAt = sameMin(outAt, s.out_at); }
-  if (!outAt && (!s || s.out_at || s.stuck)) throw err(400, 'Enter when the shift ended');
-  if (!outAt && inAt > Date.now() + T.MIN) throw err(400, 'Enter when the shift ends too');
+  // Start only (Darrell 2026-12-22): a recent one is a clock-in, and they clock out as usual; one older than
+  // STALE_MS is kept as needing an end time, and isn't counted until it has one.
+  const old = !outAt && isStale({ in_at: inAt });
+  if (!outAt && inAt > Date.now() + T.MIN) throw err(400, 'That start time hasn’t happened yet, so enter when the shift ends too');
+  if (!outAt && !old) {
+    const o = openShift(uid), p = person(uid);
+    if (o && o.id !== shiftId && !isStale(o)) throw err(400, `${p.name} is already clocked in since ${when(o.in_at)}. Change that shift instead, or enter an end time.`);
+    if (!s && !p.on) throw err(400, `${p.name} isn’t on the timeclock, so they couldn’t clock out. Enter an end time too, or tick them on under Setup.`);
+    if (o && o.id !== shiftId) db.prepare('UPDATE shifts SET stuck = 1 WHERE id = ?').run(o.id);
+  }
   checkTimes(uid, inAt, outAt, shiftId, true);
   if (s) {
-    db.prepare("UPDATE shifts SET in_at = ?, out_at = ?, out_how = CASE WHEN ? IS NULL THEN NULL ELSE COALESCE(out_how, 'admin') END, stuck = 0, edited = 1 WHERE id = ?").run(inAt, outAt, outAt, s.id);
+    db.prepare("UPDATE shifts SET in_at = ?, out_at = ?, out_how = CASE WHEN ? IS NULL THEN NULL ELSE COALESCE(out_how, 'admin') END, stuck = ?, edited = 1 WHERE id = ?").run(inAt, outAt, outAt, old ? 1 : 0, s.id);
     history(by, uid, `Changed ${when(s.in_at)} – ${when(s.out_at)} to ${when(inAt)} – ${when(outAt)}. ${why}`);
   } else {
-    db.prepare("INSERT INTO shifts (user_id, in_at, out_at, in_how, out_how, edited) VALUES (?, ?, ?, 'admin', 'admin', 1)").run(uid, inAt, outAt);
+    db.prepare("INSERT INTO shifts (user_id, in_at, out_at, in_how, out_how, stuck, edited) VALUES (?, ?, ?, 'admin', ?, ?, 1)").run(uid, inAt, outAt, outAt ? 'admin' : null, old ? 1 : 0);
     history(by, uid, `Added ${when(inAt)} – ${when(outAt)}. ${why}`);
   }
 }

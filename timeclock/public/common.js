@@ -41,7 +41,7 @@ var TC = (function () {
   function timeBoxes(s, today, ahead) {   // ahead: later dates are fine (owners)
     var max = ahead ? '' : '" max="' + today, i = s && s['in'], o = s && s.out;
     return '<div class="pair"><label>Started <input type="date" name="in_date" value="' + ((i && i.date) || today) + max + '"></label><label>Time <input type="time" name="in_time" value="' + ((i && i.time) || '') + '"></label></div>'
-      + '<div class="pair"><label>Ended <input type="date" name="out_date" value="' + ((o && o.date) || (i && i.date) || today) + max + '"></label><label>Time <input type="time" name="out_time" value="' + ((o && o.time) || '') + '"></label></div>';
+      + '<div class="pair"><label>Ended' + (ahead ? ' (optional)' : '') + ' <input type="date" name="out_date" value="' + ((o && o.date) || (i && i.date) || today) + max + '"></label><label>Time <input type="time" name="out_time" value="' + ((o && o.time) || '') + '"></label></div>';
   }
   function readBoxes(f) {
     var g = function (n) { return f.elements[n].value; }, out = g('out_time').slice(0, 5);
