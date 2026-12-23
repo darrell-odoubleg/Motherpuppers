@@ -15,15 +15,26 @@
     var p = document.createElement('p'); p.className = 'mid';
     p.innerHTML = '<button type="button" class="btn sm">Face, fingerprint &amp; passkeys</button> <button type="button" class="btn sm">Sign out</button>';
     p.firstChild.onclick = function () { go('keys'); };
+    if (!inApp) {
+      var g = document.createElement('button'); g.type = 'button'; g.className = 'btn sm'; g.innerHTML = 'Get the app';
+      p.insertBefore(g, p.lastChild); p.insertBefore(document.createTextNode(' '), p.lastChild);
+      g.onclick = function () { var d = document.createElement('div'); d.innerHTML = tip(); p.appendChild(d); g.parentNode.removeChild(g); tipLink(); d.scrollIntoView(); };
+    }
     p.lastChild.onclick = function () { if (confirm('Sign out of the timeclock on this phone? You’ll need your password or a passkey to get back in.')) TC.call('POST', 'phone/logout', {}, function () { keys.forget(); signIn(); }, function (m, c) { if (c === 401) signIn(); else ui.toast(m); }); };
     var old = $('leave'); if (old) old.parentNode.removeChild(old);
     p.id = 'leave'; view.parentNode.insertBefore(p, view.nextSibling);
   }
+  // How to get the app: this phone's part first, the other behind a link; computers see both (like The Pack's /phone page).
   function tip() {
     if (inApp) return '';
-    if (/iPhone|iPad|iPod/.test(ua)) return '<div class="card tip"><h2>Put it on your iPhone</h2><ol><li>Open this page in <b>Safari</b>.</li><li>Tap the <b>Share</b> button (the square with an arrow).</li><li>Tap <b>Add to Home Screen</b>, then <b>Add</b>.</li><li>Open <b>MP Timeclock</b> from your Home Screen and sign in there.</li></ol></div>';
-    if (/Android/.test(ua)) return '<div class="card tip"><h2>Get the Android app</h2><p><a class="btn main" href="/timeclock/clock.apk">Download the app</a></p><p class="muted">Open the file when it finishes. If your phone asks, allow installing from your browser.</p></div>';
-    return '';
+    // Newer iPads say they are Macs, but Macs have no touch screen.
+    var apple = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1), droid = /Android/.test(ua);
+    var a = '<div class="card tip' + (apple ? ' hidden' : '') + '"><h2>Android</h2><p><a class="btn main" href="/timeclock/clock.apk">Download the app</a></p><ol><li>Open the file when it finishes downloading.</li><li>If your phone asks, allow installing from your browser.</li><li>Tap <b>Install</b>, or <b>Update</b> if you already have it.</li></ol></div>';
+    var i = '<div class="card tip' + (droid ? ' hidden' : '') + '"><h2>iPhone or iPad</h2><ol><li>Open this page in <b>Safari</b>.</li><li>Tap <b>Share</b> (the square with an arrow).</li><li>Tap <b>Add to Home Screen</b>, then <b>Add</b>.</li><li>Open <b>MP Timeclock</b> from your Home Screen and sign in there.</li></ol></div>';
+    return '<div id="get">' + a + i + (apple || droid ? '<p class="mid"><button type="button" class="btn sm" id="other">I have a different kind of phone</button></p>' : '') + '</div>';
+  }
+  function tipLink() {
+    if ($('other')) $('other').onclick = function () { ui.each($('get'), '.tip', function (c) { TC.show(c, true); }); TC.show($('other'), false); };
   }
   // Nothing of theirs stays on the screen, signed out or locked.
   function clear() {
@@ -34,6 +45,7 @@
   function signIn() {
     clear();
     view.innerHTML = tip() + '<div class="card"><h2>Sign in</h2><p class="muted">Use the same username and password as The Pack. You only do this once on this phone.</p><form id="in"><label>Username <input name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required></label><label>Password <input name="password" type="password" autocomplete="current-password" required></label><div class="err" id="inErr" role="alert"></div><button class="btn main">Sign in</button></form>' + (keys.web ? '<p class="muted">or</p><button type="button" class="btn" id="pk">Sign in with a passkey</button><div class="err" id="pkErr" role="alert"></div>' : '') + '</div>';
+    tipLink();
     if (keys.web) keys.signIn($('pk'), $('pkErr'), show);
     $('in').onsubmit = function (e) {
       e.preventDefault();
