@@ -117,7 +117,7 @@ $('logout').addEventListener('click', async () => {
 // The tabs' own links move into a menu under one button. Staff keep their plain tabs.
 const TAB_GROUPS = [['MW-4 & I-9', ['mw4', 'i9']]];
 // Owners use the timeclock for Schedule and Work schedule (2026-12-22, Darrell): those HR tabs are gone for
-// them, and old links go there. Time off is in both places (put back here the same day). Staff keep
+// them, and old links go there. Time off is only here, for everyone. Staff keep
 // Schedule and Time off here. To undo: empty MOVED.
 const CLOCK = 'https://thepack.motherpuppers.net/timeclock/';
 const MOVED = { schedule: 'schedule', workschedule: 'work' };

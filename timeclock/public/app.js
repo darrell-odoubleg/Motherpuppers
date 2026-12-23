@@ -162,9 +162,9 @@
     });
   }
 
-  // scheduling (trial): three pages under one tab
-  var sched = TC.scheduling({ get: get, box: box, toast: toast, fail: fail, each: each, at: function (t) { return tab === t; } }), UNDER = { timeoff: 'schedule', work: 'schedule' };
-  var VIEWS = { schedule: sched.schedule, timeoff: sched.timeoff, work: sched.work, today: today, hours: hours, fixes: fixes, tips: function () { tips(tipDraft[tipKind] && tipDraft[tipKind].date); }, mine: mine, setup: setup };
+  // scheduling: two pages under one tab
+  var sched = TC.scheduling({ get: get, box: box, toast: toast, fail: fail, each: each, at: function (t) { return tab === t; } }), UNDER = { work: 'schedule' };
+  var VIEWS = { schedule: sched.schedule, work: sched.work, today: today, hours: hours, fixes: fixes, tips: function () { tips(tipDraft[tipKind] && tipDraft[tipKind].date); }, mine: mine, setup: setup };
   function route() {
     var t = location.hash.slice(1);
     tab = VIEWS[t] && (me.admin || t === 'mine') ? t : me.admin ? 'today' : 'mine';
@@ -177,9 +177,9 @@
     me = r;
     $('who').textContent = r.name;
     TC.show($('testing'), r['private']);
-    $('tabs').innerHTML = TABS.filter(function (t) { return r.admin || t[0] === 'mine'; }).map(function (t) { return '<a href="#' + t[0] + '">' + t[1] + (t[0] === 'fixes' ? ' <span class="badge hidden" id="fixN"></span>' : t[0] === 'schedule' ? ' <span class="badge hidden" data-wait></span>' : '') + '</a>'; }).join('');
+    $('tabs').innerHTML = TABS.filter(function (t) { return r.admin || t[0] === 'mine'; }).map(function (t) { return '<a href="#' + t[0] + '">' + t[1] + (t[0] === 'fixes' ? ' <span class="badge hidden" id="fixN"></span>' : '') + '</a>'; }).join('');
     window.addEventListener('hashchange', route);
-    route(); badge(); if (r.admin) sched.count();
+    route(); badge();
     setInterval(function () { if (!document.hidden && tab === 'today' && !dayDate) today(); }, 60000);
     if (window.fetch && window.mpIdle) window.mpIdle({ ping: '/timeclock/api/ping', onSignedOut: out });
   }, out);
