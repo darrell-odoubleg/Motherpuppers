@@ -523,7 +523,7 @@ r.get('/api/tips', admin, h((req, res) => res.json(tipList(req.query.date))));
 r.post('/api/tips', admin, h((req, res) => { saveTips(req.body || {}, req.user.id); res.json(tipList(req.body.date)); }));
 r.put('/api/tips/:id', admin, h((req, res) => { saveTips(req.body || {}, req.user.id, Number(req.params.id)); res.json(tipList(req.body.date)); }));
 r.delete('/api/tips/:id', admin, h((req, res) => { const t = getTips(req.params.id); db.prepare('UPDATE tips SET deleted_at = ? WHERE id = ?').run(Date.now(), t.id); history(req.user.id, null, `Removed ${KIND[t.kind]} tips for ${t.date}: ${usd(t.total + (JSON.parse(t.data).groom_total || 0))}`); res.json(tipList(req.query.date)); }));
-const SETTING = { round: 'rounding', grace: 'minutes late', radius: 'phone distance', ot_hours: 'overtime hours', week_start: 'work week', period_type: 'pay period', phones: 'clocking in by phone', remind: 'shift reminders', lat: 'building location' };
+const SETTING = { round: 'rounding', grace: 'minutes late', radius: 'phone distance', ot_hours: 'overtime hours', week_start: 'work week', period_type: 'pay period', phones: 'clocking in by phone', remind: 'shift reminders', remind_at: 'reminder times', lat: 'building location' };
 r.put('/api/settings', admin, h((req, res) => {
   const b = req.body || {}, put = {}, num = (k, lo, hi, what) => { if (b[k] === undefined) return; const n = Number(b[k]); if (b[k] === null || b[k] === '' || !Number.isFinite(n) || n < lo || n > hi) throw err(400, `${what} should be from ${lo} to ${hi}`); put[k] = n; };
   num('grace', 0, 60, 'Minutes late'); num('radius', 30, 2000, 'Distance'); num('ot_hours', 1, 168, 'Overtime hours'); num('week_start', 0, 6, 'Week start');
@@ -531,6 +531,7 @@ r.put('/api/settings', admin, h((req, res) => {
   if (b.round !== undefined) { if (![0, 15].includes(Number(b.round))) throw err(400, 'Pick how to round'); put.round = Number(b.round); }
   if (b.phones !== undefined) put.phones = b.phones ? 1 : 0;
   if (b.remind !== undefined) put.remind = b.remind ? 1 : 0;
+  if (b.remind_at !== undefined) put.remind_at = remind.times(b.remind_at);
   if (b.period_type !== undefined) {
     if (!['weekly', 'biweekly', 'semimonthly', 'monthly'].includes(b.period_type)) throw err(400, 'Pick a pay period');
     put.period_type = b.period_type; put.period_set = 1;

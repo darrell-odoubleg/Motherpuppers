@@ -157,13 +157,23 @@
   }
 
   // ---- Setup ----
+  function pick(list, cur, name) { return list.map(function (v) { return '<option value="' + v + '"' + (v === cur ? ' selected' : '') + '>' + esc(name(v)) + '</option>'; }).join(''); }
+  // The times picked on the form, and what they mean for a 6 AM shift.
+  function remTimes() { var x = $('fRem').elements, a = []; for (var i = 1; i <= Number(x.n.value); i++) a.push(Number(x['w' + i].value)); return a; }
+  function remShow() {
+    var a = remTimes();
+    each($('fRem'), '[data-when]', function (l) { TC.show(l, Number(l.getAttribute('data-when')) <= a.length); });
+    $('remEx').textContent = 'For a shift at 6:00 AM: ' + a.slice().sort(function (p, q) { return q - p; }).map(function (m) { var t = 360 - m, d = 0; while (t < 0) { t += 1440; d++; } return TC.t12((t < 600 ? '0' : '') + Math.floor(t / 60) + ':' + (t % 60 < 10 ? '0' : '') + t % 60) + (d === 1 ? ' the day before' : d ? ' ' + d + ' days before' : ''); }).join(', then ') + '.';
+  }
   function remindCard(m) {
+    var spare = [720, 120, 30, 60].filter(function (c) { return m.at.indexOf(c) < 0; });
     var st = { sent: '<span class="good">Sent</span>', failed: '<span class="bad">Failed</span>', sending: 'Not finished', unsure: 'Not sure' };
-    return '<div class="card"><h2>Shift reminders</h2><p class="muted">One hour before each shift on the work schedule, unless the person is already clocked in. Email addresses come from HR, on each person’s Staff page.</p>'
+    return '<div class="card"><h2>Shift reminders</h2><p class="muted">Sent before each shift on the work schedule, unless the person is already clocked in that day. Email addresses come from HR, on each person’s Staff page.</p>'
       + (m.email_ready ? '' : '<div class="warn">Email isn’t set up on the server, so no emails will go out.</div>') + (m.text_ready ? '' : '<div class="warn">Texts aren’t set up yet, so only emails go out. You can already add cell numbers.</div>')
-      + '<label class="tick"><input type="checkbox" id="remOn"' + (m.on ? ' checked' : '') + '>Send shift reminders</label><div class="scroll"><table><tr><th>Employee</th><th>Email</th><th>Text</th><th></th></tr>'
+      + '<label class="tick"><input type="checkbox" id="remOn"' + (m.on ? ' checked' : '') + '>Send shift reminders</label>'
+      + '<form class="set" id="fRem"><label>Reminders for each shift <select name="n">' + pick(TC.nums(m.most), m.at.length, String) + '</select></label>' + TC.nums(m.most).map(function (n) { return '<label data-when="' + n + '">' + (['First', 'Second', 'Third'][n - 1] || 'Next') + ' reminder <select name="w' + n + '">' + pick(m.choices, m.at[n - 1] || spare[n - m.at.length - 1], function (c) { return TC.lead(c) + ' before'; }) + '</select></label>'; }).join('') + '<p class="muted" id="remEx"></p><button class="btn main">Save</button></form><div class="scroll" style="margin-top:16px"><table><tr><th>Employee</th><th>Email</th><th>Text</th><th></th></tr>'
       + m.people.map(function (p) { return '<tr><td><b>' + esc(p.name) + '</b></td><td>' + (!p.email ? '<span class="bad">No address</span>' : p.email_on ? esc(p.email) : 'Off') + '</td><td>' + (p.text_on ? esc(TC.phoneNo(p.phone)) : 'Off') + '</td><td class="n"><button type="button" class="btn sm" data-rem="' + p.id + '">Change</button></td></tr>'; }).join('') + '</table></div>'
-      + (m.log.length ? '<h2>Last reminders</h2><table>' + m.log.map(function (x) { return '<tr><td><b>' + esc(x.name) + '</b> ' + (x.kind === 'text' ? 'text' : 'email') + '<div class="muted">For the shift on ' + TC.when(x.start_at) + '</div></td><td class="n">' + st[x.status] + (x.status === 'sent' ? ' ' + TC.time(x.at) : '') + '</td></tr>' + (x.error ? '<tr><td colspan="2" class="muted">' + esc(x.error) + '</td></tr>' : ''); }).join('') + '</table>' : '') + '</div>';
+      + (m.log.length ? '<h2>Last reminders</h2><table>' + m.log.map(function (x) { return '<tr><td><b>' + esc(x.name) + '</b> ' + (x.kind === 'text' ? 'text' : 'email') + '<div class="muted">' + TC.lead(x.lead) + ' before the shift on ' + TC.when(x.start_at) + '</div></td><td class="n">' + st[x.status] + (x.status === 'sent' ? ' ' + TC.time(x.at) : '') + '</td></tr>' + (x.error ? '<tr><td colspan="2" class="muted">' + esc(x.error) + '</td></tr>' : ''); }).join('') + '</table>' : '') + '</div>';
   }
   function setup() {
     get('setup', function (r) {
@@ -180,6 +190,8 @@
         + '<div class="card"><h2>Clocking in by phone</h2>' + (s.place_set ? '' : '<div class="warn">The location is set from the street address, so it may be a little off. Next time you’re at the building, tap “I’m at the building now”.</div>') + '<form class="set" id="fPh"><label class="tick"><input type="checkbox" name="phones"' + (s.phones ? ' checked' : '') + '>Let people clock in on their phone</label><label>Flag clock-ins farther away than this, in feet <input type="number" name="feet" value="' + Math.round(s.radius * 3.281 / 5) * 5 + '"></label><button class="btn main">Save</button> <button type="button" class="btn" id="here">I’m at the building now</button> <a class="btn" target="_blank" rel="noopener" href="https://www.google.com/maps?q=' + s.lat + ',' + s.lng + '">See it on a map</a></form></div>';
       var anc = function () { TC.show($('anc'), /weekly/.test($('fPay').elements.period_type.value)); };
       $('remOn').onchange = function () { var c = this; TC.call('PUT', 'settings', { remind: c.checked }, function () { toast(c.checked ? 'Shift reminders are on' : 'Shift reminders are off'); }, function (m, code) { c.checked = !c.checked; fail(m, code); }); };
+      remShow(); $('fRem').onchange = remShow;
+      $('fRem').onsubmit = function (e) { e.preventDefault(); send('PUT', 'settings', { remind_at: remTimes() }, function () { toast('Reminder times saved'); setup(); }); };
       each(view, '[data-rem]', function (b) { b.onclick = function () { var p = r.remind.people.filter(function (x) { return String(x.id) === b.getAttribute('data-rem'); })[0]; TC.remindBox({ box: box }, p, p.name, 'remind/' + p.id, setup); }; });
       anc(); $('fPay').elements.period_type.onchange = anc;
       each(view, '[data-on]', function (c) { c.onchange = function () { TC.call('PUT', 'people/' + c.getAttribute('data-on'), { on: c.checked }, function () { if (Number(c.getAttribute('data-on')) === me.id) me.on = c.checked; setup(); }, function (m, code) { c.checked = !c.checked; fail(m, code); }); }; });

@@ -1,13 +1,17 @@
 // Shared by the timeclock page (app.js) and the phone app (phone.js): pop-ups, My clock and shift reminders.
 // "+14065550123" -> "(406) 555-0123"
 TC.phoneNo = function (n) { return n ? '(' + n.slice(2, 5) + ') ' + n.slice(5, 8) + '-' + n.slice(8) : ''; };
+// 90 -> "1½ hours"; [720, 60] -> "12 hours and 1 hour before each shift"
+TC.lead = function (m) { return m < 60 ? m + ' minutes' : m === 60 ? '1 hour' : m === 90 ? '1½ hours' : m / 60 + ' hours'; };
+TC.leads = function (list) { var t = list.map(TC.lead), last = t.pop(); return (t.length ? t.join(', ') + ' and ' : '') + last + ' before each shift'; };
+TC.nums = function (n) { var a = []; for (var i = 1; i <= n; i++) a.push(i); return a; };
 // The reminder choices. w = theirs now, who = '' for yourself, or the person an owner is setting up.
 TC.remindBox = function (ui, w, who, url, ok) {
   var esc = TC.esc, texts = who || w.text_ready;
-  ui.box(who ? 'Reminders for ' + who : 'Shift reminders', '<p class="muted">Sent one hour before each shift on the work schedule.</p>'
+  ui.box(who ? 'Reminders for ' + who : 'Shift reminders', '<p class="muted">Sent ' + TC.leads(w.at) + ' on the work schedule.</p>'
     + '<label class="tick"><input type="checkbox" name="email_on"' + (w.email_on ? ' checked' : '') + '>Email' + (w.email ? ' to ' + esc(w.email) : '') + '</label>' + (w.email ? '' : '<p class="bad">No email address yet. ' + (who ? 'Add it in HR, on their Staff page.' : 'Ask an admin to add yours.') + '</p>')
     + (texts ? '<label class="tick"><input type="checkbox" name="text_on"' + (w.text_on ? ' checked' : '') + '>Text message</label><label>Cell phone <input name="phone" type="tel" autocomplete="' + (who ? 'off' : 'tel') + '" maxlength="20" value="' + esc(TC.phoneNo(w.phone)) + '"></label>'
-      + '<label class="tick"><input type="checkbox" name="agree"' + (w.text_on ? ' checked' : '') + '>' + (who ? esc(who) + ' agreed to get shift reminder texts from Mother Puppers at this number.' : 'I agree to get shift reminder texts from Mother Puppers at this number.') + '</label><p class="muted">One text for each shift. Message and data rates may apply. Reply STOP to end them or HELP for help. Texts are optional and not a condition of the job. <a href="https://motherpuppers.net/privacy-policy/" target="_blank" rel="noopener">Privacy Policy</a> and <a href="https://motherpuppers.net/terms-and-conditions/" target="_blank" rel="noopener">Terms</a>.</p>' : ''),
+      + '<label class="tick"><input type="checkbox" name="agree"' + (w.text_on ? ' checked' : '') + '>' + (who ? esc(who) + ' agreed to get shift reminder texts from Mother Puppers at this number.' : 'I agree to get shift reminder texts from Mother Puppers at this number.') + '</label><p class="muted">Up to 3 texts for each shift. Message and data rates may apply. Reply STOP to end them or HELP for help. Texts are optional and not a condition of the job. <a href="https://motherpuppers.net/privacy-policy/" target="_blank" rel="noopener">Privacy Policy</a> and <a href="https://motherpuppers.net/terms-and-conditions/" target="_blank" rel="noopener">Terms</a>.</p>' : ''),
     function (f, done, bad) {
       var x = f.elements, d = { email_on: x.email_on.checked };
       if (texts) { d.text_on = x.text_on.checked; d.phone = x.phone.value; d.agree = x.agree.checked; }
@@ -50,7 +54,7 @@ TC.mine = function (o) {
     var on = [];
     if (w.email_on && w.email) on.push('email');
     if (w.text_on && w.text_ready) on.push('text');
-    return '<div class="card mid"><h2>Shift reminders</h2><p>' + (on.length ? 'You get ' + (on[0] === 'email' ? 'an ' : 'a ') + on.join(' and a ') + ' one hour before each shift.' : 'You don’t get reminders before your shifts.') + '</p><button type="button" class="btn sm" id="rem">Change</button></div>';
+    return '<div class="card mid"><h2>Shift reminders</h2><p>' + (on.length ? 'You get ' + (on[0] === 'email' ? 'an ' : 'a ') + on.join(' and a ') + ' ' + TC.leads(w.at) + '.' : 'You don’t get reminders before your shifts.') + '</p><button type="button" class="btn sm" id="rem">Change</button></div>';
   }
   function drawMine(r) {
     var op = r.open, on = op && op.open;
