@@ -116,7 +116,7 @@
   }
 
   // ---------- Pages ----------
-  const ORDER = ['', 'hours', 'boarding', 'daycare', 'grooming', 'retail', 'bubble', 'etta', 'hills', 'petlink', 'contacts', 'about', 'faq', 'pup-perks', 'privacy-policy'];
+  const ORDER = ['', 'hours', 'boarding', 'daycare', 'grooming', 'retail', 'bubble', 'etta', 'hills', 'petlink', 'contacts', 'about', 'faq', 'pup-perks', 'privacy-policy', 'terms-and-conditions'];
   function pagesTab(v, arg) {
     const pages = [...state.pages].sort((a, b) => ORDER.indexOf(a.slug) - ORDER.indexOf(b.slug));
     const slug = arg === undefined ? (current ? current.slug : '') : arg === 'home' ? '' : arg;

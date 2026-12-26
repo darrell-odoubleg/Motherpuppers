@@ -375,11 +375,11 @@ body.inner .heading-2, body.inner .list-heading, body.inner .gallery h2, body.in
 .heading.left { text-align: left; }
 .heading-sub { font: italic 400 24px/1.4 var(--body); }
 body.inner .text, body.inner .intro .rich { font-size: 24px; line-height: 1.6; }
-body.page-boarding .text, body.page-privacy-policy .text, body.page-faq .text { font-size: 20px; }
+body.page-boarding .text, body.page-privacy-policy .text, body.page-terms-and-conditions .text, body.page-faq .text { font-size: 20px; }
 body.page-contacts .text { font-size: 18px; }
 body.page-boarding .heading + .text { border-bottom: 1px solid #999; padding-bottom: 12px; }
 body.page-boarding .text p:first-child, body.page-faq .text { font-size: 22px; }
-.page-privacy-policy .rich h2 { margin-top: 1em; }
+.page-privacy-policy .rich h2, .page-terms-and-conditions .rich h2 { margin-top: 1em; }
 .text + .list { margin-top: 36px; }
 .icon-list { margin-top: 18px; }
 .icon-list li { gap: 12px; font-size: 24px; line-height: 1.75; margin: 0; }

@@ -130,7 +130,7 @@ app.get(['/sitemap.xml', '/sitemap_index.xml', '/wp-sitemap.xml', '/page-sitemap
 });
 
 // ---------- old WordPress addresses ----------
-const OLD = { contact: 'contacts', 'contact-us': 'contacts', 'about-us': 'about', faqs: 'faq', 'privacy': 'privacy-policy', 'bubble-lick': 'bubble', 'etta-says': 'etta', hill: 'hills', "hills-science-diet": 'hills' };
+const OLD = { contact: 'contacts', 'contact-us': 'contacts', 'about-us': 'about', faqs: 'faq', 'privacy': 'privacy-policy', terms: 'terms-and-conditions', 'terms-of-service': 'terms-and-conditions', 'bubble-lick': 'bubble', 'etta-says': 'etta', hill: 'hills', "hills-science-diet": 'hills' };
 app.get(['/wp-admin', '/wp-admin/*', '/wp-login.php'], (req, res) => res.redirect(302, '/admin'));
 app.get(['/feed', '/feed/', '/comments/feed/', '/index.php', '/home', '/home/'], (req, res) => res.redirect(301, '/'));
 app.all(['/xmlrpc.php', '/wp-json*', '/wp-includes/*', '/wp-content/plugins/*', '/wp-content/themes/*'], (req, res) => res.status(410).type('text/plain').send('Gone'));
