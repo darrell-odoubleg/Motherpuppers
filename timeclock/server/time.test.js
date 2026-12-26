@@ -40,3 +40,17 @@ test('a week that began before the pay period still counts toward 40', () => {
   a.equal(r.reg, 0); a.equal(r.ot, 300);
 });
 test('distance', () => a.ok(Math.abs(t.meters(47.49, -111.23, 47.50, -111.23) - 1112) < 3));
+
+test('split days: each clock-in goes to the block it fits', () => {
+  const D = '2026-12-25', b = (i, o) => ({ start: t.toMs(D, i), end: t.toMs(D, o) }), s = (id, i, o, open) => ({ id, in_at: t.toMs(D, i), end: t.toMs(D, o), open });
+  const ids = (blocks, shifts) => t.match(blocks, shifts).map((l) => l.map((x) => x.id)), split = [b('13:00', '17:00'), b('19:00', '21:00')];
+  a.deepEqual(ids(split, [s(1, '12:54', '16:57'), s(2, '18:54', '20:59')]), [[1], [2]]);   // was "366 min early"
+  a.deepEqual(ids(split, [s(1, '12:54', '16:57')]), [[1], []]);   // evening missed
+  a.deepEqual(ids(split, [s(2, '18:54', '20:59')]), [[], [2]]);   // afternoon missed
+  a.deepEqual(ids(split, [s(1, '12:54', '20:59')]), [[1], [1]]);   // worked straight through
+  a.deepEqual(ids(split, [s(1, '12:54', '19:20'), s(2, '19:30', '21:00')]), [[1], [2]]);   // stayed late, came back
+  a.deepEqual(ids(split, [s(1, '12:54', '19:05', true)]), [[1], [1]]);   // still here from the afternoon
+  a.deepEqual(ids(split, [s(1, '12:40', '12:41', true)]), [[1], []]);   // just clocked in early
+  a.deepEqual(ids([b('13:00', '17:00')], [s(1, '09:00', '09:30'), s(2, '17:30', '18:00')]), [[]]);   // neither is this shift
+  a.deepEqual(t.match([], [s(1, '09:00', '10:00')]), []);
+});

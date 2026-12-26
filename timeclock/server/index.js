@@ -152,6 +152,8 @@ function clashes(list) {
 }
 const shiftView = (s, step = settings().round) => ({ id: s.id, pay: s.out_at && step ? { in: T.parts(T.payTime(s.in_at, step)), out: T.parts(T.payTime(s.out_at, step)) } : null, in_at: s.in_at, out_at: s.out_at, in: T.parts(s.in_at), out: s.out_at ? T.parts(s.out_at) : null, in_how: s.in_how, out_how: s.out_how, in_spot: spotOf(s, 'in'), out_spot: spotOf(s, 'out'),
   edited: !!s.edited, ahead: isAhead(s), open: !s.out_at && !s.stuck && !isStale(s), forgot: !s.out_at && (!!s.stuck || isStale(s)) });
+// Owners' notes on a clock-in or clock-out. Only for owners' pages: never add them to shiftView, which staff see too.
+const withNotes = (s) => ({ ...shiftView(s), in_note: s.in_note || '', out_note: s.out_note || '' });
 const clashesByPerson = (all) => { const by = new Map(); for (const x of all) by.set(x.user_id, (by.get(x.user_id) || []).concat(x)); return new Set([...by.values()].flatMap((l) => [...clashes(l)])); };
 function report(from, to, uid) {
   const s = settings(), names = new Map(everyone().map((p) => [p.id, p]));
@@ -164,7 +166,7 @@ function report(from, to, uid) {
     if (!shown.length) continue;
     const p = names.get(id) || { name: `#${id}`, color: '#777' };
     people.push({ id, name: p.name, color: p.color, reg: t.reg, ot: t.ot, open: shown.filter((x) => !x.out_at).length,
-      shifts: shown.map((x) => ({ ...shiftView(x), clash: twice.has(x.id), reg: rows.get(x.id).reg, ot: rows.get(x.id).ot })) });
+      shifts: shown.map((x) => ({ ...(uid ? shiftView(x) : withNotes(x)), clash: twice.has(x.id), reg: rows.get(x.id).reg, ot: rows.get(x.id).ot })) });
   }
   // Tips saved for days in this period; someone with tips but no hours (a groomer, say) is listed too.
   if (!uid) {
@@ -197,8 +199,9 @@ function day(date) {
   const worked = shiftsIn(date, date);
   for (const p of everyone().filter((x) => x.on || worked.some((s) => s.user_id === x.id))) {
     const sh = worked.filter((s) => s.user_id === p.id), pl = plan.get(p.id) || [], flags = [], used = new Set();
-    for (const w of pl) {
-      const hit = sh.filter((s) => s.in_at < w.end && (s.out_at || (s.stuck || isStale(s) ? s.in_at + T.MIN : now)) > w.start - 3 * 3600000);   // up to 3 hours early still counts as this shift
+    const fits = T.match(pl, sh.map((s) => ({ ...s, end: s.out_at || (s.stuck || isStale(s) ? s.in_at + T.MIN : now), open: !s.out_at && !s.stuck && !isStale(s) })));
+    for (const [i, w] of pl.entries()) {
+      const hit = fits[i], through = hit.length && used.has(hit[0].id);   // through: already here from the block before
       hit.forEach((s) => used.add(s.id));
       if (!hit.length) {
         if (now > w.end) flags.push({ bad: 1, t: 'Never clocked in' });
@@ -207,7 +210,7 @@ function day(date) {
         continue;
       }
       const late = T.floorMin(hit[0].in_at) - w.start, last = hit[hit.length - 1];
-      if (-late > grace) flags.push({ t: `${Math.round(-late / T.MIN)} min early` });
+      if (-late > grace && !through) flags.push({ t: `${Math.round(-late / T.MIN)} min early` });
       if (late > grace) flags.push({ bad: 1, t: `${Math.round(late / T.MIN)} min late` });
       if (last.out_at && w.end - last.out_at > grace && now > last.out_at) flags.push({ bad: 1, t: `Left ${Math.round((w.end - T.floorMin(last.out_at)) / T.MIN)} min early` });
     }
@@ -221,7 +224,7 @@ function day(date) {
       if (on.some((g) => !g || g.vague)) flags.push({ bad: 1, t: `Clocked ${w} without a clear location` });
     }
     if (!pl.length && !sh.length) continue;
-    rows.push({ id: p.id, name: p.name, color: p.color, plan: pl.map(({ start, end }) => ({ start, end })), shifts: sh.map((x) => shiftView(x)), flags });
+    rows.push({ id: p.id, name: p.name, color: p.color, plan: pl.map(({ start, end }) => ({ start, end })), shifts: sh.map(withNotes), flags });
   }
   rows.sort((a, b) => ((a.plan[0] || a.shifts[0] || {}).start || a.shifts[0]?.in_at || 0) - ((b.plan[0] || {}).start || b.shifts[0]?.in_at || 0));
   return rows;
@@ -388,8 +391,8 @@ r.get('/api/hours.xlsx', admin, h(async (req, res) => {
   const sheet = (name, cols, rows) => { const w = wb.addWorksheet(name, { views: [{ state: 'frozen', ySplit: 1 }] }); w.columns = cols.map(([header, width, numFmt]) => ({ header, width, style: numFmt ? { numFmt } : {} })); rows.forEach((x) => w.addRow(x)); w.getRow(1).font = { bold: true }; return w; };
   const note = (x) => [x.forgot ? 'Needs an end time (not counted)' : x.open ? 'Still clocked in (not counted)' : '', x.ahead ? 'Entered ahead, not over yet' : '', x.clash ? 'Overlaps another shift' : '', x.edited ? 'Entered or corrected by an admin' : ''].filter(Boolean).join('; ');
   sheet('Totals', [['Employee', 24], ['Regular hours', 15, '0.00'], ['Overtime hours', 15, '0.00'], ['Total hours', 13, '0.00'], ['Card tips', 12, '$#,##0.00'], ['Cash tips', 12, '$#,##0.00'], ['Total tips', 12, '$#,##0.00'], ['Check', 34]], d.people.map((x) => [x.name, hrs(x.reg), hrs(x.ot), hrs(x.reg + x.ot), x.card / 100, x.cash / 100, (x.card + x.cash) / 100, x.open ? `${x.open} shift(s) without an end time` : '']));
-  sheet('Shifts', [['Employee', 24], ['Start date', 12], ['Clock in', 10], ['End date', 12], ['Clock out', 10], ['Paid from', 10], ['Paid to', 10], ['Regular hours', 14, '0.00'], ['Overtime hours', 14, '0.00'], ['Note', 40]],
-    d.people.flatMap((x) => x.shifts.map((y) => [x.name, y.in.date, y.in.time, y.out ? y.out.date : '', y.out ? y.out.time : '', y.out ? (y.pay || y).in.time : '', y.out ? (y.pay || y).out.time : '', hrs(y.reg), hrs(y.ot), note(y)])));
+  sheet('Shifts', [['Employee', 24], ['Start date', 12], ['Clock in', 10], ['End date', 12], ['Clock out', 10], ['Paid from', 10], ['Paid to', 10], ['Regular hours', 14, '0.00'], ['Overtime hours', 14, '0.00'], ['Note', 40], ['Clock-in note', 40], ['Clock-out note', 40]],
+    d.people.flatMap((x) => x.shifts.map((y) => [x.name, y.in.date, y.in.time, y.out ? y.out.date : '', y.out ? y.out.time : '', y.out ? (y.pay || y).in.time : '', y.out ? (y.pay || y).out.time : '', hrs(y.reg), hrs(y.ot), note(y), y.in_note, y.out_note])));
   sheet('Tips', [['Employee', 24], ['Date', 12], ['Kind', 24], ['Amount', 12, '$#,##0.00']], d.people.flatMap((x) => x.tips.map((t) => [x.name, t.date, KIND[t.kind] + (t.grooming ? ', grooming' : ''), t.cents / 100])));
   res.set({ 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Content-Disposition': `attachment; filename="Mother Puppers hours ${p.from} to ${p.to}.xlsx"` });
   res.send(Buffer.from(await wb.xlsx.writeBuffer()));
@@ -397,6 +400,20 @@ r.get('/api/hours.xlsx', admin, h(async (req, res) => {
 const why = (b) => { const w = text(b.reason, 500, 'The reason'); if (!w) throw err(400, 'Say why, so there’s a record'); return `Reason: “${w}”`; };
 r.post('/api/shifts', admin, h((req, res) => { const b = req.body || {}, p = person(b.user_id), t = readTimes(b); if (!p) throw err(400, 'Pick a person'); db.transaction(() => saveShift(p.id, null, t.inAt, t.outAt, req.user.id, why(b)))(); res.json({ ok: true }); }));
 r.put('/api/shifts/:id', admin, h((req, res) => { const b = req.body || {}, s = getShift(req.params.id), t = readTimes(b); db.transaction(() => saveShift(s.user_id, s.id, t.inAt, t.outAt, req.user.id, why(b)))(); res.json({ ok: true }); }));
+r.put('/api/shifts/:id/notes', admin, h((req, res) => {
+  const b = req.body || {}, s = getShift(req.params.id);
+  db.transaction(() => {
+    for (const [w, label, at] of [['in', 'clock-in', s.in_at], ['out', 'clock-out', s.out_at]]) {
+      if (b[w] === undefined) continue;
+      const n = text(b[w], 500, `The ${label} note`), was = s[`${w}_note`] || '';
+      if (n === was) continue;
+      if (n && !at) throw err(400, 'They haven’t clocked out yet');
+      db.prepare(`UPDATE shifts SET ${w}_note = ? WHERE id = ?`).run(n || null, s.id);
+      history(req.user.id, s.user_id, n ? `${was ? 'Changed the' : 'Added a'} ${label} note (${when(at)}): “${n}”` : `Removed the ${label} note (${when(at || s.in_at)}): “${was}”`);
+    }
+  })();
+  res.json({ ok: true });
+}));
 r.delete('/api/shifts/:id', admin, h((req, res) => { const s = getShift(req.params.id), w = why(req.body || {}); db.transaction(() => { db.prepare('UPDATE shifts SET deleted_at = ? WHERE id = ?').run(Date.now(), s.id); db.prepare("UPDATE fixes SET status = 'denied', note = 'The shift was removed', decided_by = ?, decided_at = ? WHERE shift_id = ? AND status = 'pending'").run(req.user.id, Date.now(), s.id); history(req.user.id, s.user_id, `Removed ${when(s.in_at)} – ${when(s.out_at)}. ${w}`); })(); res.json({ ok: true }); }));
 r.get('/api/fixes', admin, h((req, res) => {
   const n = new Map(everyone().map((p) => [p.id, p.name])), nm = (id) => (id ? n.get(id) || `#${id}` : '');

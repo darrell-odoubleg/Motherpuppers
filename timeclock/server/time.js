@@ -73,8 +73,22 @@ function tally(shifts, from, to, s) {
   return { reg, ot, rows };
 }
 
+// Which clocked time belongs to which scheduled block, for one person's day. A clock-in goes to the
+// block it fits best, so the afternoon of a split day is not also taken for an early start to the
+// evening. Someone who works straight through belongs to every block they were there for. Time that
+// touches no block counts toward the next one if it ended less than 3 hours before it.
+// blocks: [{ start, end }]; shifts: [{ in_at, end, open }] -> for each block, its shifts.
+function match(blocks, shifts) {
+  const out = blocks.map(() => []);
+  for (const s of shifts) {
+    const over = blocks.map((b) => Math.min(b.end, s.end) - Math.max(b.start, s.in_at)), best = Math.max(...over);
+    if (best > 0) blocks.forEach((b, i) => { if (over[i] > 0 && (s.open || over[i] === best || over[i] >= (b.end - b.start) / 2)) out[i].push(s); });
+    else { const i = blocks.findIndex((b) => b.start >= s.end && b.start - s.end < 3 * 3600000); if (i >= 0) out[i].push(s); }
+  }
+  return out;
+}
 function meters(aLat, aLng, bLat, bLng) {
   const r = Math.PI / 180, h = Math.sin((bLat - aLat) * r / 2) ** 2 + Math.cos(aLat * r) * Math.cos(bLat * r) * Math.sin((bLng - aLng) * r / 2) ** 2;
   return 12742000 * Math.asin(Math.sqrt(h));
 }
-module.exports = { TZ, MIN, parts, isDate, isTime, toMs, addDays, dow, weekOf, periodFor, segments, tally, floorMin, payTime, meters };
+module.exports = { TZ, MIN, parts, isDate, isTime, toMs, addDays, dow, weekOf, periodFor, segments, tally, floorMin, payTime, match, meters };

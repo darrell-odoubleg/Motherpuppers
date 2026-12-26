@@ -26,6 +26,8 @@ td { padding: 9px 8px; border-bottom: 1px solid #ece8f2; vertical-align: top; }
 .good { color: #1f7a4d; font-weight: 700; }
 .warn { background: #fff4dd; color: #6b4a00; border-radius: 10px; padding: 10px 14px; margin-bottom: 14px; }
 .btn { display: inline-block; padding: 8px 13px; border: 1px solid #cfc7db; border-radius: 8px; background: #fff; color: #2a2a2a; font: inherit; font-weight: 700; text-decoration: none; cursor: pointer; }
+.note { margin-top: 4px; padding: 5px 9px; background: #f4effa; color: #2a2a2a; border-radius: 6px; font-size: 14px; white-space: pre-wrap; word-wrap: break-word; max-width: 480px; }
+.punched + .punched { margin-top: 8px; }
 .btn.sm { padding: 4px 10px; font-size: 14px; }
 .btn.main { background: #7357a4; border-color: #7357a4; color: #fff; }
 .btn.no { color: #b42318; }
@@ -105,6 +107,7 @@ main.wide { max-width: none; }
   .grid .now, .sch .today td { background: #2a2438; }
   .tabs button { color: #a49fae; }
   .tabs button.on { color: #a78bdb; }
+  .note { background: #2d2638; color: #eeecf2; }
   input, select, textarea { background: #17151c; border-color: #4a4456; color: #eeecf2; }
 }
 @media print {

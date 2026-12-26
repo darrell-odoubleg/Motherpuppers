@@ -38,6 +38,7 @@ const addCol = (t, c, type) => { if (!db.prepare(`SELECT 1 FROM pragma_table_inf
 for (const [c, t] of [['lock', 'INTEGER NOT NULL DEFAULT 0'], ['bio_key', 'TEXT'], ['active_at', 'INTEGER NOT NULL DEFAULT 0'], ['unlocked_at', 'INTEGER NOT NULL DEFAULT 0']]) addCol('phones', c, t);   // face / fingerprint lock
 addCol('passkeys', 'pack', 'INTEGER NOT NULL DEFAULT 0');   // 1 = also signs in to The Pack (their password was typed for it)
 for (const w of ['in', 'out']) for (const c of ['lat', 'lng', 'acc', 'dist']) addCol('shifts', `${w}_${c}`, 'REAL');
+for (const w of ['in', 'out']) addCol('shifts', `${w}_note`, 'TEXT');   // owners' notes on a punch (2026-12-26), never shown to staff
 addCol('fixes', 'emailed_at', 'INTEGER'); addCol('fixes', 'email_error', 'TEXT');
 const users = new Database(process.env.CLEANING_DB || path.join(__dirname, '..', '..', 'db', 'cleaning.db'), { readonly: true, fileMustExist: true, timeout: 5000 });
 const sched = new Database(process.env.SCHEDULES_DB || path.join(__dirname, '..', '..', 'schedules', 'db', 'schedules.db'), { readonly: true, fileMustExist: true, timeout: 5000 });
