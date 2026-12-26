@@ -197,6 +197,24 @@ input[type=color] { width: 48px; height: 38px; padding: 2px; border: 1px solid v
 .apps { display: flex; gap: 10px; flex-wrap: wrap; }
 .apps label { display: inline-flex; align-items: center; gap: 4px; margin: 0; color: var(--ink); font-size: 13px; }
 
+/* section breaks: a heading and notes between the jobs, added by admins */
+.task-break { padding: 10px 12px; border-top: 1px solid var(--line); border-left: 4px solid var(--accent); background: var(--box); overflow-wrap: anywhere; }
+.task-break h3 { margin: 0; font-size: 14px; }
+.task-break .bnote { font-size: 14px; }
+.task-break h3 + .bnote { margin-top: 4px; }
+.task-break .bnote > :first-child { margin-top: 0; }
+.task-break .bnote > :last-child { margin-bottom: 0; }
+.task-break p { margin: 4px 0; }
+.task-break h4 { margin: 8px 0 2px; font-size: 14px; }
+.task-break ul, .task-break ol { margin: 4px 0; padding-left: 22px; }
+.ed-add { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; }
+.ed-break { border-left: 4px solid var(--accent); padding-left: 6px; background: var(--box); align-items: start; }
+.ed-break .ed-break-text { grid-column: 2 / 5; display: grid; gap: 6px; }
+.ed-break-tag { font-size: 12px; font-weight: 600; color: var(--muted); }
+.ed-break textarea { padding: 6px 8px; }
+.ed-newbreak { margin-top: 10px; padding: 4px 12px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--box); }
+@media (max-width: 720px) { .ed-break .ed-break-text { grid-column: 2 / 4; } }
+
 /* drag and drop tasks (admin) */
 .ed-tasks { min-height: 36px; }
 .ed-handle { cursor: grab; touch-action: none; user-select: none; padding: 6px 4px; font-size: 18px; line-height: 1; color: var(--muted); }
@@ -226,6 +244,7 @@ body:has(.ed-task.dragging) { user-select: none; cursor: grabbing; }
   .section { background: #fff; border-color: #999; overflow: visible; margin-bottom: 8px; }
   .section-title { background: #eee; border-color: #999; page-break-after: avoid; break-after: avoid; }
   .task { grid-template-columns: minmax(0, 1fr) auto; padding: 4px 10px; border-color: #ccc; page-break-inside: avoid; break-inside: avoid; }
+  .task-break { background: #f3f3f3; border-color: #999; page-break-inside: avoid; break-inside: avoid; page-break-after: avoid; break-after: avoid; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .boxes { justify-content: flex-end; }
   .box { flex: none; min-width: 58px; min-height: 28px; padding: 2px 8px; font-size: 11px; background: #fff; border-color: #777; color: #000; }
   .box.done, .dot, .section-title, .season-tag { -webkit-print-color-adjust: exact; print-color-adjust: exact; }

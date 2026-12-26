@@ -215,6 +215,26 @@ app.delete('/api/admin/sections/:id', requireAdmin, (req, res) => {
   res.json({ ok: true });
 });
 
+// A section break (2026-12-26) is a row in the tasks list with no boxes: label = its heading, note = its
+// notes (either may be blank, not both). It sits among the jobs and is never checked off or counted.
+app.post('/api/admin/breaks', requireAdmin, (req, res) => {
+  const b = req.body || {}, label = String(b.label || '').trim(), note = String(b.note || '').trim();
+  if (!label && !note) return res.status(400).json({ error: 'Enter a heading or some notes' });
+  const sec = db.prepare('SELECT id, period FROM sections WHERE id = ?').get(Number(b.section_id));
+  if (!sec || sec.period === 'info') return res.status(404).json({ error: 'Section not found' });
+  const ids = db.prepare('SELECT id FROM tasks WHERE section_id = ? ORDER BY sort, id').all(sec.id).map((t) => t.id);
+  // after: the row it goes below, 0 = the top of the section, anything else = the bottom.
+  const at = b.after === 0 ? 0 : ids.includes(b.after) ? ids.indexOf(b.after) + 1 : ids.length;
+  const id = db.transaction(() => {
+    const n = Number(db.prepare("INSERT INTO tasks (section_id, label, note, boxes, sort) VALUES (?, ?, ?, '[]', 0)").run(sec.id, label, note).lastInsertRowid);
+    ids.splice(at, 0, n);
+    const set = db.prepare('UPDATE tasks SET sort = ? WHERE id = ?');
+    ids.forEach((x, i) => set.run(i, x));
+    return n;
+  })();
+  res.json({ id });
+});
+
 app.post('/api/admin/tasks', requireAdmin, (req, res) => {
   const b = req.body || {};
   if (!b.section_id || !b.label) return res.status(400).json({ error: 'Section and label are required' });
@@ -244,11 +264,13 @@ app.put('/api/admin/tasks-order', requireAdmin, (req, res) => {
 app.put('/api/admin/tasks/:id', requireAdmin, (req, res) => {
   const t = db.prepare('SELECT * FROM tasks WHERE id = ?').get(req.params.id);
   if (!t) return res.status(404).json({ error: 'Not found' });
-  const b = req.body || {};
+  const b = req.body || {}, isBreak = t.boxes === '[]';
+  const text = (k) => (b[k] != null ? String(b[k]).trim() : t[k]);
+  if (isBreak && !text('label') && !text('note')) return res.status(400).json({ error: 'Keep a heading or some notes, or delete the break' });
   db.prepare('UPDATE tasks SET label = ?, note = ?, boxes = ?, months = ?, sort = ? WHERE id = ?').run(
     b.label != null ? String(b.label).trim() : t.label,
     b.note != null ? String(b.note) : t.note,
-    b.boxes != null ? JSON.stringify(cleanBoxes(b.boxes)) : t.boxes,
+    b.boxes != null && !isBreak ? JSON.stringify(cleanBoxes(b.boxes)) : t.boxes,
     b.months !== undefined ? cleanMonths(b.months) : t.months,
     b.sort != null ? Number(b.sort) : t.sort,
     t.id,

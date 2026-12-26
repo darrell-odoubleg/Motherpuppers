@@ -68,6 +68,30 @@ async function moveSection(id, dir) {
   toast('Order saved');
 }
 
+// A section break: a heading and notes between the jobs, with nothing to check off.
+const breakRow = (t) => `
+          <div class="ed-task ed-break" data-task="${t.id}">
+            <span class="ed-handle" title="Drag to move" aria-label="Drag to move">⠿</span>
+            <div class="ed-break-text">
+              <span class="ed-break-tag">Section break</span>
+              <input type="text" data-tf="label" value="${esc(t.label)}" placeholder="Heading" aria-label="Break heading">
+              <textarea data-tf="note" rows="${Math.min(8, Math.max(2, t.note.split('\n').length))}" placeholder="Notes" aria-label="Break notes">${esc(t.note)}</textarea>
+            </div>
+            <input type="text" data-tf="months" value="${t.months ? t.months.join(', ') : ''}" placeholder="every month" aria-label="Months">
+            <button class="btn danger" data-deltask title="Delete break">✕</button>
+          </div>`;
+const rowName = (t) => t.label || t.note.split('\n')[0].slice(0, 60);
+
+// The form under a section for adding a break.
+function breakForm(s) {
+  return `<div class="ed-newbreak">
+    <label>Heading</label><input type="text" data-nb="label" maxlength="200" placeholder="e.g. Before you start">
+    <label>Notes (- bullet, 1. step)</label><textarea data-nb="note" rows="4"></textarea>
+    <label>Where it goes</label><select data-nb="after"><option value="0">At the top of the section</option>${s.tasks.map((t, i) => `<option value="${t.id}" ${i === s.tasks.length - 1 ? 'selected' : ''}>${i === s.tasks.length - 1 ? 'At the bottom, below' : 'Below'} ${esc(rowName(t))}</option>`).join('')}</select>
+    <div style="margin-top:10px"><button class="btn primary" data-savebreak>Add section break</button> <button class="btn" data-cancelbreak>Cancel</button></div>
+  </div>`;
+}
+
 function renderEditor() {
   const area = areas.find((a) => a.id === areaId);
   if (!area) { $('editor').innerHTML = ''; return; }
@@ -91,7 +115,7 @@ function renderEditor() {
         : `<input type="text" data-sf="note" value="${esc(s.note)}">`}
       ${s.period === 'info' ? '' : `
         <div class="ed-task muted" style="border-top:0"><span></span><span>Task</span><span>Note</span><span>Boxes</span><span>Months</span><span></span></div>
-        <div class="ed-tasks" data-sec-tasks="${s.id}">${s.tasks.map((t) => `
+        <div class="ed-tasks" data-sec-tasks="${s.id}">${s.tasks.map((t) => (!t.boxes.length ? breakRow(t) : `
           <div class="ed-task" data-task="${t.id}">
             <span class="ed-handle" title="Drag to move" aria-label="Drag to move">⠿</span>
             <input type="text" data-tf="label" value="${esc(t.label)}">
@@ -99,8 +123,8 @@ function renderEditor() {
             <input type="text" data-tf="boxes" value="${esc(t.boxes.join(', '))}">
             <input type="text" data-tf="months" value="${t.months ? t.months.join(', ') : ''}" placeholder="every month">
             <button class="btn danger" data-deltask title="Delete task">✕</button>
-          </div>`).join('')}</div>
-        <button class="btn" data-addtask style="margin-top:8px">+ Add task</button>`}
+          </div>`)).join('')}</div>
+        <div class="ed-add"><button class="btn" data-addtask>+ Add task</button> <button class="btn" data-addbreak>+ Add section break</button></div>`}
     </div>`).join('') + `
     <div class="card">
       <div class="ed-sec-head">
@@ -138,13 +162,30 @@ $('editor').addEventListener('click', async (e) => {
       await moveSection(Number(el.closest('[data-sec]').dataset.sec), Number(el.dataset.move));
     } else if (el.matches('[data-deltask]')) {
       const row = el.closest('[data-task]');
-      if (!confirm(`Delete "${row.querySelector('[data-tf=label]').value}"?`)) return;
+      if (!confirm(row.matches('.ed-break') ? 'Delete this section break and its notes?' : `Delete "${row.querySelector('[data-tf=label]').value}"?`)) return;
       await api(`/api/admin/tasks/${row.dataset.task}`, { method: 'DELETE' });
       loadTasks();
     } else if (el.matches('[data-addtask]')) {
       const label = prompt('Task name');
       if (!label) return;
       await send('POST', '/api/admin/tasks', { section_id: Number(el.closest('[data-sec]').dataset.sec), label, boxes: ['Done'] });
+      loadTasks();
+    } else if (el.matches('[data-addbreak]')) {
+      const card = el.closest('[data-sec]'), open = card.querySelector('.ed-newbreak');
+      if (!open) {
+        const s = areas.find((a) => a.id === areaId).sections.find((x) => x.id === Number(card.dataset.sec));
+        el.parentElement.insertAdjacentHTML('afterend', breakForm(s));
+      }
+      card.querySelector('[data-nb=label]').focus();
+    } else if (el.matches('[data-cancelbreak]')) {
+      el.closest('.ed-newbreak').remove();
+    } else if (el.matches('[data-savebreak]')) {
+      const f = el.closest('.ed-newbreak'), v = (k) => f.querySelector(`[data-nb=${k}]`).value;
+      el.disabled = true;
+      try {
+        await send('POST', '/api/admin/breaks', { section_id: Number(el.closest('[data-sec]').dataset.sec), label: v('label'), note: v('note'), after: Number(v('after')) });
+      } catch (err) { el.disabled = false; throw err; }
+      toast('Section break added');
       loadTasks();
     } else if (el.matches('[data-delsec]')) {
       const card = el.closest('[data-sec]');

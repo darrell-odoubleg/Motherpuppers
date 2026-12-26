@@ -131,6 +131,11 @@ function render() {
         html += `<div class="section-title">${esc(sec.title)}${sec.season ? `<span class="season-tag">${sec.season}</span>` : ''}${sec.note ? `<span class="snote">${esc(sec.note)}</span>` : ''}</div>`;
       }
       for (const t of sec.tasks) {
+        // A section break the admins added: a heading and notes, nothing to check.
+        if (!t.boxes.length) {
+          html += `<div class="task-break">${t.label ? `<h3>${esc(t.label)}</h3>` : ''}${t.note ? `<div class="bnote">${renderInfo(t.note)}</div>` : ''}</div>`;
+          continue;
+        }
         html += `<div class="task"><div class="task-label">${esc(t.label)}${t.note ? `<span class="tnote">${esc(t.note)}</span>` : ''}</div><div class="boxes">`;
         for (const b of t.boxes) {
           const d = t.done[b];
