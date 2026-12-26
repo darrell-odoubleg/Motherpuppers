@@ -96,6 +96,7 @@ function render() {
   $('meName').textContent = s.me.name;
   $('meDot').style.background = s.me.color;
   $('adminLink').classList.toggle('hidden', !s.me.is_admin);
+  $('printBtn').classList.toggle('hidden', !s.me.is_admin);
   if (s.me.is_admin) mpNotes.on(s.me.name);   // owners' notes (shared/notes.js)
   $('histDate').classList.toggle('hidden', !s.me.is_admin);
   $('histDate').max = s.today;
@@ -116,6 +117,7 @@ function render() {
   }).join('');
 
   const area = s.areas.find((a) => a.id === areaId);
+  $('printTitle').textContent = `${area.name} cleaning list`;
   let html = '';
   for (const period of ['daily', 'weekly', 'monthly']) {
     const secs = area.sections.filter((x) => x.period === period);
@@ -158,6 +160,12 @@ function render() {
 
   $('legend').innerHTML = s.staff.map((u) => `<span><span class="dot" style="background:${u.color}"></span>${esc(u.name)}</span>`).join('');
 }
+
+// Admins: print the open list as it stands (the @media print rules in styles.css lay it out).
+$('printBtn').addEventListener('click', () => {
+  if (armed) { clearTimeout(armed.timer); armed = null; render(); }   // no "Tap again" on paper
+  window.print();
+});
 
 $('tabs').addEventListener('click', (e) => {
   const b = e.target.closest('.tab');

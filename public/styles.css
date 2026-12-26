@@ -205,3 +205,27 @@ input[type=color] { width: 48px; height: 38px; padding: 2px; border: 1px solid v
 .ed-task.dragging .ed-handle { cursor: grabbing; }
 .ed-ph { border: 2px dashed #7357a4; border-radius: 8px; margin: 4px 0; background: rgba(115,87,164,.08); }
 body:has(.ed-task.dragging) { user-select: none; cursor: grabbing; }
+
+/* printed list (admins' Print button on the lists page) */
+.print-title { display: none; }
+@media print {
+  @page { margin: 12mm; }
+  body { background: #fff; color: #000; font-size: 12px; }
+  .top { position: static; background: #fff; }
+  .top-row { padding: 0 0 8px; }
+  .top-row .btn, .top-row input, .me, .tabs, .banner, .toast { display: none !important; }
+  .brand, .brand small { color: #000; }
+  main { max-width: none; padding: 10px 0 0; }
+  .print-title { display: block; margin: 0 0 10px; font-size: 20px; }
+  .period { margin-bottom: 14px; }
+  .period-head { border-color: #000; page-break-after: avoid; break-after: avoid; }
+  .period-head h2 { font-size: 15px; }
+  .period-head .resets, .section-title .snote, .task-label .tnote, .legend { color: #444; }
+  .section { background: #fff; border-color: #999; overflow: visible; margin-bottom: 8px; }
+  .section-title { background: #eee; border-color: #999; page-break-after: avoid; break-after: avoid; }
+  .task { grid-template-columns: minmax(0, 1fr) auto; padding: 4px 10px; border-color: #ccc; page-break-inside: avoid; break-inside: avoid; }
+  .boxes { justify-content: flex-end; }
+  .box { flex: none; min-width: 58px; min-height: 28px; padding: 2px 8px; font-size: 11px; background: #fff; border-color: #777; color: #000; }
+  .box.done, .dot, .section-title, .season-tag { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .legend { page-break-inside: avoid; break-inside: avoid; }
+}
