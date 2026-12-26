@@ -303,6 +303,9 @@ function phoneKind(ua) {
   return m && m[1].length > 1 && m[1] !== 'wv' ? `Android (${m[1].slice(0, 40)})` : 'Android';
 }
 const phoneMe = (u) => ({ v: BOOT, name: u.name, on: !!(person(u.id) || {}).on, mine: mine(u.id) });
+// Public, no sign-in: shows Twilio's reviewers how staff agree to texts. Keep its wording the same as TC.remindBox in mine.js.
+r.get('/text-signup', (req, res) => res.sendFile(path.join(PUB, 'text-signup.html')));
+r.get('/text-signup.png', (req, res) => res.sendFile(path.join(PUB, 'text-signup.png')));
 r.get('/phone', (req, res) => res.sendFile(path.join(PUB, 'phone.html')));
 const keys = require('./passkeys')({ db, r, h, phone, phoneRaw, admin, byId, allowed, hash, history, phoneKind, newPhone, phoneMe, limits, packUser: (req, res) => mpauth.userFrom(req, res, users, AUTH) });
 r.get(/^\/(phone\.js|keys\.js|mine\.js|common\.js|app\.css|phone\.webmanifest|clock-(?:180|192|512|mask)\.png)$/, (req, res) => res.sendFile(path.join(PUB, req.path)));
