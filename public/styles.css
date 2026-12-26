@@ -207,7 +207,7 @@ input[type=color] { width: 48px; height: 38px; padding: 2px; border: 1px solid v
 body:has(.ed-task.dragging) { user-select: none; cursor: grabbing; }
 
 /* printed list (admins' Print button on the lists page) */
-.print-title { display: none; }
+.print-title, .print-logo { display: none; }
 @media print {
   @page { margin: 12mm; }
   body { background: #fff; color: #000; font-size: 12px; }
@@ -215,6 +215,8 @@ body:has(.ed-task.dragging) { user-select: none; cursor: grabbing; }
   .top-row { padding: 0 0 8px; }
   .top-row .btn, .top-row input, .me, .tabs, .banner, .toast { display: none !important; }
   .brand, .brand small { color: #000; }
+  .brand picture { display: none; }   /* on a dark-mode device it holds the white-lettered logo */
+  .print-logo { display: block; height: 46px; width: auto; }
   main { max-width: none; padding: 10px 0 0; }
   .print-title { display: block; margin: 0 0 10px; font-size: 20px; }
   .period { margin-bottom: 14px; }
