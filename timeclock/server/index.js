@@ -8,7 +8,7 @@ const fs = require('fs'), path = require('path'), crypto = require('crypto');
 const express = require('express');
 const mpauth = require('../../shared/mpauth');
 const T = require('./time');
-const { db, users, sched, settings, set } = require('./db');
+const { db, users, sched, hr, settings, set } = require('./db');
 const email = require('./email');
 const splitTips = require('../public/tips');
 
@@ -232,12 +232,15 @@ const underway = () => { const n = new Map(everyone().map((p) => [p.id, p])); re
 function mine(uid) {
   const s = settings(), today = T.parts(Date.now()).date, wk = T.weekOf(today, s.week_start), o = openShift(uid), r = report(wk, T.addDays(wk, 6), uid).people[0];
   const p = T.periodFor(today, s);
-  return { now: Date.now(), open: o ? shiftView(o) : null, week: r ? r.reg + r.ot : 0, today,
+  return { now: Date.now(), remind: onSchedule(person(uid)) ? remind.mine(uid) : null, open: o ? shiftView(o) : null, week: r ? r.reg + r.ot : 0, today,
     // Today's time that an owner already entered, so they know not to clock in for it.
     entered: shiftsIn(today, today, uid).filter(isAhead).map((x) => shiftView(x)),
     shifts: shiftsIn(T.addDays(today, -21), today, uid).filter((x) => !isAhead(x)).reverse().map((x) => ({ ...shiftView(x), min: x.out_at ? T.segments(x.in_at, x.out_at, s.round).reduce((a, g) => a + g.min, 0) : 0 })),
     period: p, fixes: db.prepare('SELECT * FROM fixes WHERE user_id = ? ORDER BY id DESC LIMIT 15').all(uid) };
 }
+
+const remind = require('./reminders')({ db, hr, T, settings, everyone, person, scheduled, openShift, history });
+const onSchedule = (p) => !!p.sched_person || !!sched.prepare('SELECT 1 FROM people WHERE user_id = ? AND active = 1 AND is_open = 0').get(p.id);
 
 // ---- web ----
 const app = express();
@@ -338,6 +341,9 @@ r.get(/^\/(app|kiosk|common|tips|scheduling)\.(js|css)$/, (req, res) => (deviceO
 r.all('/api/ping', who, mpauth.pingRoute(users, AUTH));
 r.get('/api/me', who, (req, res) => res.json({ id: req.user.id, name: req.user.name, admin: !!req.user.is_admin, on: !!(person(req.user.id) || {}).on, private: PRIVATE }));
 r.get('/api/mine', self, h((req, res) => res.json(mine(req.user.id))));
+// Shift reminders: each person's own choice, or an owner's for them.
+r.put('/api/remind', self, h((req, res) => { if (!settings().remind || !onSchedule(person(req.user.id))) throw err(404, 'Not found'); remind.save(req.user.id, req.body || {}, req.user.id); res.json(mine(req.user.id)); }));
+r.put('/api/remind/:id', admin, h((req, res) => { const p = person(req.params.id); if (!p || !p.active) throw err(404, 'Not found'); remind.save(p.id, req.body || {}, req.user.id); res.json({ ok: true }); }));
 r.post('/api/punch', self, h((req, res) => {
   const p = onClock(req.user.id), s = settings(), b = req.body || {};
   if (!s.phones) throw err(403, 'Clocking in from a phone is turned off. Please use the iPad at work.');
@@ -395,7 +401,7 @@ r.get('/api/fixes', admin, h((req, res) => {
   res.json({ fixes: list.map((f) => ({ ...f, name: nm(f.user_id), by: nm(f.decided_by) })), history: db.prepare('SELECT * FROM history ORDER BY id DESC LIMIT 100').all().map((x) => ({ at: x.at, by: nm(x.by_id), name: nm(x.user_id), what: x.what })) });
 }));
 r.post('/api/fixes/:id', admin, h((req, res) => { decide(req.params.id, req.body || {}, req.user); res.json({ ok: true }); }));
-r.get('/api/setup', admin, h((req, res) => res.json({ settings: settings(), here: !!deviceOf(req), people: everyone().filter((p) => p.active).map((p) => ({ ...p, pin: !!p.pin })),
+r.get('/api/setup', admin, h((req, res) => res.json({ settings: settings(), remind: remind.setup(onSchedule), here: !!deviceOf(req), people: everyone().filter((p) => p.active).map((p) => ({ ...p, pin: !!p.pin })),
   devices: db.prepare('SELECT id, name, created_at, last_seen FROM devices WHERE revoked_at IS NULL ORDER BY id').all(),
   phones: db.prepare('SELECT id, user_id, name, last_seen, lock FROM phones WHERE revoked_at IS NULL AND last_seen > ? ORDER BY last_seen DESC').all(Date.now() - PHONE_IDLE).map((d) => ({ id: d.id, name: d.name, last_seen: d.last_seen, lock: !!d.lock, who: (person(d.user_id) || {}).name || '?' })),
   passkeys: keys.all().map((k) => ({ id: k.id, name: k.name, created_at: k.created_at, last_used: k.last_used, pack: !!k.pack, who: (person(k.user_id) || {}).name || '?' })),
@@ -474,13 +480,14 @@ r.get('/api/tips', admin, h((req, res) => res.json(tipList(req.query.date))));
 r.post('/api/tips', admin, h((req, res) => { saveTips(req.body || {}, req.user.id); res.json(tipList(req.body.date)); }));
 r.put('/api/tips/:id', admin, h((req, res) => { saveTips(req.body || {}, req.user.id, Number(req.params.id)); res.json(tipList(req.body.date)); }));
 r.delete('/api/tips/:id', admin, h((req, res) => { const t = getTips(req.params.id); db.prepare('UPDATE tips SET deleted_at = ? WHERE id = ?').run(Date.now(), t.id); history(req.user.id, null, `Removed ${KIND[t.kind]} tips for ${t.date}: ${usd(t.total + (JSON.parse(t.data).groom_total || 0))}`); res.json(tipList(req.query.date)); }));
-const SETTING = { round: 'rounding', grace: 'minutes late', radius: 'phone distance', ot_hours: 'overtime hours', week_start: 'work week', period_type: 'pay period', phones: 'clocking in by phone', lat: 'building location' };
+const SETTING = { round: 'rounding', grace: 'minutes late', radius: 'phone distance', ot_hours: 'overtime hours', week_start: 'work week', period_type: 'pay period', phones: 'clocking in by phone', remind: 'shift reminders', lat: 'building location' };
 r.put('/api/settings', admin, h((req, res) => {
   const b = req.body || {}, put = {}, num = (k, lo, hi, what) => { if (b[k] === undefined) return; const n = Number(b[k]); if (b[k] === null || b[k] === '' || !Number.isFinite(n) || n < lo || n > hi) throw err(400, `${what} should be from ${lo} to ${hi}`); put[k] = n; };
   num('grace', 0, 60, 'Minutes late'); num('radius', 30, 2000, 'Distance'); num('ot_hours', 1, 168, 'Overtime hours'); num('week_start', 0, 6, 'Week start');
   if (b.lat !== undefined) { num('lat', -90, 90, 'Latitude'); num('lng', -180, 180, 'Longitude'); if (put.lng === undefined) throw err(400, 'Location is incomplete'); put.place_set = 1; }
   if (b.round !== undefined) { if (![0, 15].includes(Number(b.round))) throw err(400, 'Pick how to round'); put.round = Number(b.round); }
   if (b.phones !== undefined) put.phones = b.phones ? 1 : 0;
+  if (b.remind !== undefined) put.remind = b.remind ? 1 : 0;
   if (b.period_type !== undefined) {
     if (!['weekly', 'biweekly', 'semimonthly', 'monthly'].includes(b.period_type)) throw err(400, 'Pick a pay period');
     put.period_type = b.period_type; put.period_set = 1;
@@ -514,4 +521,5 @@ app.get('/timeclock', (req, res, next) => (req.path === '/timeclock' ? res.redir
 app.use('/timeclock', r);
 app.use((req, res) => hidden(res));
 app.use((e, req, res, next) => { if (!e.status) console.error(e); res.status(e.status || 500).json({ error: e.status && (e.status < 500 || e.status === 502) ? e.message : 'Something went wrong' }); });   // eslint-disable-line no-unused-vars
+remind.start();
 app.listen(PORT, '127.0.0.1', () => console.log(`motherpuppers-timeclock on 127.0.0.1:${PORT}${PRIVATE ? ` (only logins ${ONLY})` : ''}`));
