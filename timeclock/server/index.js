@@ -154,6 +154,7 @@ const shiftView = (s, step = settings().round) => ({ id: s.id, pay: s.out_at && 
   edited: !!s.edited, ahead: isAhead(s), open: !s.out_at && !s.stuck && !isStale(s), forgot: !s.out_at && (!!s.stuck || isStale(s)) });
 // Owners' notes on a clock-in or clock-out. Only for owners' pages: never add them to shiftView, which staff see too.
 const withNotes = (s) => ({ ...shiftView(s), in_note: s.in_note || '', out_note: s.out_note || '' });
+const dayNotes = (from, to) => db.prepare('SELECT user_id, date, note FROM day_notes WHERE date >= ? AND date <= ? ORDER BY date').all(from, to);
 const clashesByPerson = (all) => { const by = new Map(); for (const x of all) by.set(x.user_id, (by.get(x.user_id) || []).concat(x)); return new Set([...by.values()].flatMap((l) => [...clashes(l)])); };
 function report(from, to, uid) {
   const s = settings(), names = new Map(everyone().map((p) => [p.id, p]));
@@ -177,6 +178,15 @@ function report(from, to, uid) {
       Object.assign(p, { card: t.card, cash: t.cash, tips: t.list });
     }
   }
+  // Notes on a day, such as a no-show; someone with only a note is listed too.
+  if (!uid) {
+    for (const p of people) p.notes = [];
+    for (const n of dayNotes(from, to)) {
+      let p = people.find((x) => x.id === n.user_id);
+      if (!p) { const w = names.get(n.user_id) || { name: `#${n.user_id}` }; people.push(p = { id: n.user_id, name: w.name, color: w.color || '#777', reg: 0, ot: 0, open: 0, shifts: [], card: 0, cash: 0, tips: [], notes: [] }); }
+      p.notes.push({ date: n.date, note: n.note });
+    }
+  }
   people.sort((a, b) => a.name.localeCompare(b.name));
   return { from, to, people, pending: db.prepare("SELECT COUNT(*) n FROM fixes WHERE status = 'pending' AND want_in >= ? AND want_in < ?").get(T.toMs(from, '00:00'), T.toMs(T.addDays(to, 1), '00:00')).n };
 }
@@ -196,8 +206,8 @@ function scheduled(date) {
 }
 function day(date) {
   const plan = scheduled(date), now = Date.now(), grace = settings().grace * T.MIN, rows = [];
-  const worked = shiftsIn(date, date);
-  for (const p of everyone().filter((x) => x.on || worked.some((s) => s.user_id === x.id))) {
+  const worked = shiftsIn(date, date), noted = new Map(dayNotes(date, date).map((n) => [n.user_id, n.note]));
+  for (const p of everyone().filter((x) => x.on || noted.has(x.id) || worked.some((s) => s.user_id === x.id))) {
     const sh = worked.filter((s) => s.user_id === p.id), pl = plan.get(p.id) || [], flags = [], used = new Set();
     const fits = T.match(pl, sh.map((s) => ({ ...s, end: s.out_at || (s.stuck || isStale(s) ? s.in_at + T.MIN : now), open: !s.out_at && !s.stuck && !isStale(s) })));
     for (const [i, w] of pl.entries()) {
@@ -223,8 +233,8 @@ function day(date) {
       if (on.some((g) => g && g.away)) flags.push({ bad: 1, t: `Clocked ${w} away from the building` });
       if (on.some((g) => !g || g.vague)) flags.push({ bad: 1, t: `Clocked ${w} without a clear location` });
     }
-    if (!pl.length && !sh.length) continue;
-    rows.push({ id: p.id, name: p.name, color: p.color, plan: pl.map(({ start, end }) => ({ start, end })), shifts: sh.map(withNotes), flags });
+    if (!pl.length && !sh.length && !noted.has(p.id)) continue;
+    rows.push({ id: p.id, name: p.name, color: p.color, plan: pl.map(({ start, end }) => ({ start, end })), shifts: sh.map(withNotes), note: noted.get(p.id) || '', missing: fits.some((l) => !l.length), flags });
   }
   rows.sort((a, b) => ((a.plan[0] || a.shifts[0] || {}).start || a.shifts[0]?.in_at || 0) - ((b.plan[0] || {}).start || b.shifts[0]?.in_at || 0));
   return rows;
@@ -393,6 +403,7 @@ r.get('/api/hours.xlsx', admin, h(async (req, res) => {
   sheet('Totals', [['Employee', 24], ['Regular hours', 15, '0.00'], ['Overtime hours', 15, '0.00'], ['Total hours', 13, '0.00'], ['Card tips', 12, '$#,##0.00'], ['Cash tips', 12, '$#,##0.00'], ['Total tips', 12, '$#,##0.00'], ['Check', 34]], d.people.map((x) => [x.name, hrs(x.reg), hrs(x.ot), hrs(x.reg + x.ot), x.card / 100, x.cash / 100, (x.card + x.cash) / 100, x.open ? `${x.open} shift(s) without an end time` : '']));
   sheet('Shifts', [['Employee', 24], ['Start date', 12], ['Clock in', 10], ['End date', 12], ['Clock out', 10], ['Paid from', 10], ['Paid to', 10], ['Regular hours', 14, '0.00'], ['Overtime hours', 14, '0.00'], ['Note', 40], ['Clock-in note', 40], ['Clock-out note', 40]],
     d.people.flatMap((x) => x.shifts.map((y) => [x.name, y.in.date, y.in.time, y.out ? y.out.date : '', y.out ? y.out.time : '', y.out ? (y.pay || y).in.time : '', y.out ? (y.pay || y).out.time : '', hrs(y.reg), hrs(y.ot), note(y), y.in_note, y.out_note])));
+  sheet('Day notes', [['Employee', 24], ['Date', 12], ['Note', 70]], d.people.flatMap((x) => x.notes.map((n) => [x.name, n.date, n.note])));
   sheet('Tips', [['Employee', 24], ['Date', 12], ['Kind', 24], ['Amount', 12, '$#,##0.00']], d.people.flatMap((x) => x.tips.map((t) => [x.name, t.date, KIND[t.kind] + (t.grooming ? ', grooming' : ''), t.cents / 100])));
   res.set({ 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Content-Disposition': `attachment; filename="Mother Puppers hours ${p.from} to ${p.to}.xlsx"` });
   res.send(Buffer.from(await wb.xlsx.writeBuffer()));
@@ -400,6 +411,18 @@ r.get('/api/hours.xlsx', admin, h(async (req, res) => {
 const why = (b) => { const w = text(b.reason, 500, 'The reason'); if (!w) throw err(400, 'Say why, so there’s a record'); return `Reason: “${w}”`; };
 r.post('/api/shifts', admin, h((req, res) => { const b = req.body || {}, p = person(b.user_id), t = readTimes(b); if (!p) throw err(400, 'Pick a person'); db.transaction(() => saveShift(p.id, null, t.inAt, t.outAt, req.user.id, why(b)))(); res.json({ ok: true }); }));
 r.put('/api/shifts/:id', admin, h((req, res) => { const b = req.body || {}, s = getShift(req.params.id), t = readTimes(b); db.transaction(() => saveShift(s.user_id, s.id, t.inAt, t.outAt, req.user.id, why(b)))(); res.json({ ok: true }); }));
+r.put('/api/day-notes', admin, h((req, res) => {
+  const b = req.body || {}, p = person(b.user_id), n = text(b.note, 500, 'The note');
+  if (!p) throw err(400, 'Pick a person');
+  if (!T.isDate(b.date)) throw err(400, 'Pick a day');
+  const was = (db.prepare('SELECT note FROM day_notes WHERE user_id = ? AND date = ?').get(p.id, b.date) || {}).note || '';
+  if (n !== was) db.transaction(() => {
+    if (n) db.prepare('INSERT INTO day_notes (user_id, date, note, by_id, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET note = excluded.note, by_id = excluded.by_id, at = excluded.at').run(p.id, b.date, n, req.user.id, Date.now());
+    else db.prepare('DELETE FROM day_notes WHERE user_id = ? AND date = ?').run(p.id, b.date);
+    history(req.user.id, p.id, n ? `${was ? 'Changed the' : 'Added a'} note for ${b.date}: “${n}”` : `Removed the note for ${b.date}: “${was}”`);
+  })();
+  res.json({ ok: true });
+}));
 r.put('/api/shifts/:id/notes', admin, h((req, res) => {
   const b = req.body || {}, s = getShift(req.params.id);
   db.transaction(() => {

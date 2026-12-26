@@ -30,6 +30,8 @@ db.exec(`
   -- Saved tip splits. data = the names, times walked and tips as they were when saved.
   CREATE TABLE IF NOT EXISTS tips (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, date TEXT NOT NULL, total INTEGER NOT NULL,
     pct REAL NOT NULL, data TEXT NOT NULL, saved_by INTEGER NOT NULL, saved_at INTEGER NOT NULL, deleted_at INTEGER);
+  -- Owners' notes on a person's day (2026-12-26), for no-shows: there is no punch to put the note on. Never shown to staff.
+  CREATE TABLE IF NOT EXISTS day_notes (user_id INTEGER NOT NULL, date TEXT NOT NULL, note TEXT NOT NULL, by_id INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (user_id, date));
   CREATE TABLE IF NOT EXISTS history (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, by_id INTEGER NOT NULL,
     user_id INTEGER, what TEXT NOT NULL);
 `);
