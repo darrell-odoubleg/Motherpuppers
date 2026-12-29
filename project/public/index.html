@@ -35,7 +35,11 @@
     </div>
   </header>
   <main>
-    <div class="project-bar"><label for="project">Project</label><select id="project"></select></div>
+    <div class="project-bar"><label for="project">Project</label><select id="project"></select>
+      <button class="btn small hidden" id="addProject">+ Add project</button>
+      <button class="btn small hidden" id="renameProject">Rename project</button>
+      <button class="btn small danger hidden" id="deleteProject">Delete project</button>
+    </div>
     <section class="tiles" id="tiles"></section>
 
     <div class="toolbar">
@@ -60,6 +64,18 @@
     <section class="grand" id="grand"></section>
   </main>
 </div>
+
+<dialog id="projectDialog">
+  <form id="projectForm">
+    <h2>Add project</h2>
+    <label for="newName">Name</label>
+    <input type="text" id="newName" maxlength="100" autocomplete="off" required>
+    <label for="copyFrom">Start with</label>
+    <select id="copyFrom"></select>
+    <div class="err" id="projectErr"></div>
+    <div class="dialog-btns"><button class="btn" type="button" id="cancelProject">Cancel</button><button class="btn primary" type="submit">Add project</button></div>
+  </form>
+</dialog>
 
 <div class="toast hidden" id="toast"></div>
 <script src="/app.js"></script>

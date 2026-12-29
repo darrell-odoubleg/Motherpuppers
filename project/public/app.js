@@ -61,7 +61,7 @@ async function start() {
   $('#app').classList.remove('hidden');
   $('#meName').textContent = me.name + (canEdit ? '' : ' (view only)');
   $('#adminLink').classList.toggle('hidden', !me.is_admin);
-  $('#addSectionWrap').classList.toggle('hidden', !canEdit);
+  for (const id of ['addSectionWrap', 'addProject', 'renameProject']) $('#' + id).classList.toggle('hidden', !canEdit);
   await load();
 }
 
@@ -80,6 +80,7 @@ async function load() {
   data = next;
   $('#project').innerHTML = data.projects.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
   $('#project').value = data.project.id;
+  $('#deleteProject').classList.toggle('hidden', !me.is_admin || data.projects.length < 2);
   for (const ext of ['csv', 'pdf']) $('#' + ext).href = `/api/export.${ext}?project=${data.project.id}`;
   const sf = $('#statusFilter');
   if (sf.options.length === 1) {
@@ -100,6 +101,56 @@ $('#project').addEventListener('change', async (e) => {
     e.target.value = data.project.id;
     toast(err.message);
   }
+});
+
+$('#addProject').addEventListener('click', () => {
+  $('#projectForm').reset();
+  $('#projectErr').textContent = '';
+  $('#copyFrom').innerHTML = '<option value="">Blank project</option>'
+    + data.projects.map((p) => `<option value="${p.id}">Copy of ${esc(p.name)}</option>`).join('');
+  $('#projectDialog').showModal();
+  $('#newName').focus();
+});
+$('#cancelProject').addEventListener('click', () => $('#projectDialog').close());
+$('#projectForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const btn = $('#projectForm [type=submit]');
+  btn.disabled = true;
+  try {
+    const p = await api('/api/projects', { method: 'POST', body: { name: $('#newName').value, copy_from: Number($('#copyFrom').value) || null } });
+    store.set('project', p.id);
+    $('#projectDialog').close();
+    await load();
+    toast(`Added ${p.name}`);
+  } catch (err) {
+    if ($('#projectDialog').open) $('#projectErr').textContent = err.message; else toast(err.message);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$('#renameProject').addEventListener('click', async () => {
+  const p = data.project;
+  const name = prompt('Project name:', p.name);
+  if (!name || !name.trim() || name.trim() === p.name) return;
+  try {
+    await api(`/api/projects/${p.id}`, { method: 'PATCH', body: { name } });
+    await load();
+  } catch (err) { toast(err.message); }
+});
+
+$('#deleteProject').addEventListener('click', async () => {
+  const p = data.project;
+  const items = data.sections.reduce((n, s) => n + s.tasks.length, 0);
+  const typed = prompt(`Delete the whole "${p.name}" project, with its ${data.sections.length} sections and ${items} line items?\n\nType the project name to confirm:`);
+  if (typed == null) return;
+  if (typed.trim().toLowerCase() !== p.name.toLowerCase()) return toast("That name doesn't match, so nothing was deleted");
+  try {
+    await api(`/api/projects/${p.id}`, { method: 'DELETE' });
+    store.set('project', data.projects.find((x) => x.id !== p.id).id);
+    await load();
+    toast(`Deleted ${p.name}`);
+  } catch (err) { toast(err.message); }
 });
 
 // ---------- filters ----------
@@ -213,7 +264,7 @@ function render() {
     wrap.appendChild(el);
     renderSectionTotals(sec, el);
   }
-  if (!shown) wrap.innerHTML = '<div class="panel muted">Nothing matches those filters.</div>';
+  if (!shown) wrap.innerHTML = `<div class="panel muted">${data.sections.length ? 'Nothing matches those filters.' : 'This project has no sections yet.'}</div>`;
 }
 
 function findTask(id) {

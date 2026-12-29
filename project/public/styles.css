@@ -78,9 +78,14 @@ a { color: var(--accent); }
 main { max-width: 1400px; margin: 0 auto; padding: 16px; }
 
 /* project picker */
-.project-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+.project-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
 .project-bar label { color: var(--muted); font-weight: 600; }
 .project-bar select { font-weight: 700; font-size: 16px; min-width: 200px; max-width: 100%; }
+dialog { border: 1px solid var(--line); border-radius: 14px; background: var(--card); color: var(--ink); padding: 20px; width: 380px; max-width: calc(100% - 32px); }
+dialog::backdrop { background: rgba(0, 0, 0, .45); }
+dialog form { display: flex; flex-direction: column; gap: 8px; }
+dialog h2 { margin: 0 0 4px; font-size: 18px; }
+.dialog-btns { display: flex; justify-content: flex-end; gap: 8px; }
 
 /* summary tiles */
 .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 14px; }
@@ -218,7 +223,7 @@ body.is-dragging tr.dragging { pointer-events: none; }
 }
 
 @media print {
-  .top, .toolbar, .sec-foot, .x, .add-section, .toast, .banner { display: none !important; }
+  .top, .toolbar, .project-bar .btn, .sec-foot, .x, .add-section, .toast, .banner { display: none !important; }
   body { background: #fff; color: #000; font-size: 10px; }
   main { max-width: none; padding: 0; }
   .sec { break-inside: auto; border-color: #ccc; }

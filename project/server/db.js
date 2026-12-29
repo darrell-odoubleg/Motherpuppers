@@ -20,7 +20,8 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS projects (
     id INTEGER PRIMARY KEY,
     name TEXT NOT NULL UNIQUE COLLATE NOCASE,
-    sort INTEGER NOT NULL DEFAULT 0
+    sort INTEGER NOT NULL DEFAULT 0,
+    deleted_at TEXT
   );
   CREATE TABLE IF NOT EXISTS sections (
     id INTEGER PRIMARY KEY,
@@ -65,6 +66,10 @@ for (const table of ['sections', 'activity']) {
   if (!db.pragma(`table_info(${table})`).some((c) => c.name === 'project_id')) {
     db.exec(`ALTER TABLE ${table} ADD COLUMN project_id INTEGER NOT NULL DEFAULT 1`);
   }
+}
+// Deleting a project only hides it, so it can be brought back by clearing deleted_at.
+if (!db.pragma('table_info(projects)').some((c) => c.name === 'deleted_at')) {
+  db.exec('ALTER TABLE projects ADD COLUMN deleted_at TEXT');
 }
 if (!db.prepare('SELECT COUNT(*) n FROM projects').get().n) {
   db.prepare("INSERT INTO projects (id, name, sort) VALUES (1, 'Original', 10)").run();

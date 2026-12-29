@@ -108,7 +108,7 @@ function logChange(projectId, user, section, task, field, oldV, newV) {
     .run(projectId, user.id, user.name, section, task, field, oldV == null ? '' : String(oldV), newV == null ? '' : String(newV));
 }
 
-const listProjects = () => db.prepare('SELECT id, name FROM projects ORDER BY sort, id').all();
+const listProjects = () => db.prepare('SELECT id, name FROM projects WHERE deleted_at IS NULL ORDER BY sort, id').all();
 
 // Which project a request is about; with none given it's the first one.
 function withProject(req, res, next) {
@@ -132,6 +132,62 @@ app.get('/api/project', requireUser, withProject, (req, res) => {
   });
 });
 
+function projectName(req, res, exceptId) {
+  const name = String((req.body || {}).name || '').trim().slice(0, 100);
+  if (!name) { res.status(400).json({ error: 'Name is required' }); return null; }
+  if (db.prepare('SELECT 1 FROM projects WHERE name = ? AND id <> ?').get(name, exceptId || 0)) {
+    res.status(400).json({ error: 'There is already a project with that name' });
+    return null;
+  }
+  return name;
+}
+
+// copy_from: id of a project to copy every section and line item from; leave out for a blank one.
+app.post('/api/projects', requireEditor, (req, res) => {
+  const name = projectName(req, res);
+  if (!name) return;
+  const from = req.body.copy_from ? listProjects().find((p) => p.id === Number(req.body.copy_from)) : null;
+  if (req.body.copy_from && !from) return res.status(404).json({ error: 'The project to copy was not found' });
+  const id = db.transaction(() => {
+    const sort = (db.prepare('SELECT MAX(sort) m FROM projects').get().m || 0) + 10;
+    const pid = db.prepare('INSERT INTO projects (name, sort) VALUES (?, ?)').run(name, sort).lastInsertRowid;
+    if (from) {
+      const cols = 'task, assigned, start_date, end_date, status, budget, paid, comments, sort, updated_at, updated_by';
+      const insS = db.prepare('INSERT INTO sections (project_id, name, sort) VALUES (?, ?, ?)');
+      const copyT = db.prepare(`INSERT INTO tasks (section_id, ${cols}) SELECT ?, ${cols} FROM tasks WHERE section_id = ? ORDER BY sort, id`);
+      for (const s of db.prepare('SELECT * FROM sections WHERE project_id = ? ORDER BY sort, id').all(from.id)) {
+        copyT.run(insS.run(pid, s.name, s.sort).lastInsertRowid, s.id);
+      }
+    }
+    logChange(pid, req.user, '', '', 'project added', from ? `copy of ${from.name}` : '', name);
+    return pid;
+  })();
+  res.json({ id, name });
+});
+
+app.patch('/api/projects/:id', requireEditor, (req, res) => {
+  const p = listProjects().find((x) => x.id === Number(req.params.id));
+  if (!p) return res.status(404).json({ error: 'Project not found' });
+  const name = projectName(req, res, p.id);
+  if (!name) return;
+  db.prepare('UPDATE projects SET name = ? WHERE id = ?').run(name, p.id);
+  if (name !== p.name) logChange(p.id, req.user, '', '', 'project renamed', p.name, name);
+  res.json({ id: p.id, name });
+});
+
+app.delete('/api/projects/:id', requireAdmin, (req, res) => {
+  const list = listProjects();
+  const p = list.find((x) => x.id === Number(req.params.id));
+  if (!p) return res.status(404).json({ error: 'Project not found' });
+  if (list.length === 1) return res.status(400).json({ error: "You can't delete the only project" });
+  db.transaction(() => {
+    // the name changes too, so it's free to use again
+    db.prepare("UPDATE projects SET deleted_at = datetime('now'), name = ? WHERE id = ?").run(`${p.name} (deleted #${p.id})`, p.id);
+    logChange(p.id, req.user, '', '', 'project deleted', p.name, '');
+  })();
+  res.json({ ok: true });
+});
+
 // Money comes in as dollars (string or number); "" / null clears it.
 function parseMoney(v) {
   if (v === '' || v == null) return null;
@@ -149,7 +205,7 @@ function cleanText(field, v) {
 }
 
 app.patch('/api/tasks/:id', requireEditor, (req, res) => {
-  const t = db.prepare('SELECT t.*, s.name section_name, s.project_id FROM tasks t JOIN sections s ON s.id = t.section_id WHERE t.id = ?').get(req.params.id);
+  const t = db.prepare('SELECT t.*, s.name section_name, s.project_id FROM tasks t JOIN sections s ON s.id = t.section_id WHERE t.id = ? AND s.project_id IN (SELECT id FROM projects WHERE deleted_at IS NULL)').get(req.params.id);
   if (!t) return res.status(404).json({ error: 'Not found' });
   const body = req.body || {};
   const updates = {};
@@ -175,7 +231,7 @@ app.patch('/api/tasks/:id', requireEditor, (req, res) => {
 });
 
 app.post('/api/sections/:id/tasks', requireEditor, (req, res) => {
-  const s = db.prepare('SELECT * FROM sections WHERE id = ?').get(req.params.id);
+  const s = db.prepare('SELECT * FROM sections WHERE id = ? AND project_id IN (SELECT id FROM projects WHERE deleted_at IS NULL)').get(req.params.id);
   if (!s) return res.status(404).json({ error: 'Not found' });
   let name;
   try { name = cleanText('task', (req.body || {}).task); } catch (e) { return res.status(400).json({ error: e.message }); }
@@ -187,7 +243,7 @@ app.post('/api/sections/:id/tasks', requireEditor, (req, res) => {
 });
 
 app.delete('/api/tasks/:id', requireEditor, (req, res) => {
-  const t = db.prepare('SELECT t.*, s.name section_name, s.project_id FROM tasks t JOIN sections s ON s.id = t.section_id WHERE t.id = ?').get(req.params.id);
+  const t = db.prepare('SELECT t.*, s.name section_name, s.project_id FROM tasks t JOIN sections s ON s.id = t.section_id WHERE t.id = ? AND s.project_id IN (SELECT id FROM projects WHERE deleted_at IS NULL)').get(req.params.id);
   if (!t) return res.status(404).json({ error: 'Not found' });
   db.prepare('DELETE FROM tasks WHERE id = ?').run(t.id);
   logChange(t.project_id, req.user, t.section_name, t.task, 'deleted', `${t.assigned} ${fmtMoney(t.budget)}`.trim(), '');
@@ -197,11 +253,11 @@ app.delete('/api/tasks/:id', requireEditor, (req, res) => {
 // Drag-to-arrange: ids is the full new order of one section. A task coming from
 // another section is moved into it; the source section's order is still valid.
 app.put('/api/sections/:id/order', requireEditor, (req, res) => {
-  const s = db.prepare('SELECT * FROM sections WHERE id = ?').get(req.params.id);
+  const s = db.prepare('SELECT * FROM sections WHERE id = ? AND project_id IN (SELECT id FROM projects WHERE deleted_at IS NULL)').get(req.params.id);
   if (!s) return res.status(404).json({ error: 'Not found' });
   const ids = Array.isArray((req.body || {}).ids) ? req.body.ids.map(Number) : null;
   if (!ids || !ids.length || new Set(ids).size !== ids.length) return res.status(400).json({ error: 'Bad order' });
-  const find = db.prepare('SELECT t.id, t.task, t.section_id, s.name section_name, s.project_id FROM tasks t JOIN sections s ON s.id = t.section_id WHERE t.id = ?');
+  const find = db.prepare('SELECT t.id, t.task, t.section_id, s.name section_name, s.project_id FROM tasks t JOIN sections s ON s.id = t.section_id WHERE t.id = ? AND s.project_id IN (SELECT id FROM projects WHERE deleted_at IS NULL)');
   const before = ids.map((id) => find.get(id));
   if (before.some((t) => !t || t.project_id !== s.project_id)) return res.status(400).json({ error: 'Unknown line item — reload the page' });
   const current = db.prepare('SELECT id FROM tasks WHERE section_id = ?').all(s.id).map((r) => r.id);
@@ -232,7 +288,7 @@ app.post('/api/sections', requireEditor, withProject, (req, res) => {
 });
 
 app.patch('/api/sections/:id', requireEditor, (req, res) => {
-  const s = db.prepare('SELECT * FROM sections WHERE id = ?').get(req.params.id);
+  const s = db.prepare('SELECT * FROM sections WHERE id = ? AND project_id IN (SELECT id FROM projects WHERE deleted_at IS NULL)').get(req.params.id);
   if (!s) return res.status(404).json({ error: 'Not found' });
   const name = String((req.body || {}).name || '').trim().slice(0, 200);
   if (!name) return res.status(400).json({ error: 'Name is required' });
@@ -242,7 +298,7 @@ app.patch('/api/sections/:id', requireEditor, (req, res) => {
 });
 
 app.delete('/api/sections/:id', requireAdmin, (req, res) => {
-  const s = db.prepare('SELECT * FROM sections WHERE id = ?').get(req.params.id);
+  const s = db.prepare('SELECT * FROM sections WHERE id = ? AND project_id IN (SELECT id FROM projects WHERE deleted_at IS NULL)').get(req.params.id);
   if (!s) return res.status(404).json({ error: 'Not found' });
   const n = db.prepare('SELECT COUNT(*) n FROM tasks WHERE section_id = ?').get(s.id).n;
   db.prepare('DELETE FROM sections WHERE id = ?').run(s.id);
