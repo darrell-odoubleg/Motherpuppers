@@ -1,5 +1,7 @@
 require('dotenv').config({ path: require('path').join(__dirname, '..', '.env') });
 const path = require('path');
+const fs = require('fs');
+const crypto = require('crypto');
 const express = require('express');
 const session = require('express-session');
 const { db, hashPassword, checkPassword } = require('./db');
@@ -128,7 +130,7 @@ app.get('/api/project', requireUser, withProject, (req, res) => {
     projects: listProjects(),
     project: req.project,
     statuses: STATUSES,
-    sections: sections.map((s) => ({ ...s, tasks: tasks.filter((t) => t.section_id === s.id) })),
+    sections: sections.map((s) => ({ ...s, tasks: tasks.filter((t) => t.section_id === s.id), files: sectionFiles(s.id) })),
   });
 });
 
@@ -155,8 +157,12 @@ app.post('/api/projects', requireEditor, (req, res) => {
       const cols = 'task, assigned, start_date, end_date, status, budget, paid, comments, sort, updated_at, updated_by';
       const insS = db.prepare('INSERT INTO sections (project_id, name, sort) VALUES (?, ?, ?)');
       const copyT = db.prepare(`INSERT INTO tasks (section_id, ${cols}) SELECT ?, ${cols} FROM tasks WHERE section_id = ? ORDER BY sort, id`);
+      const fcols = 'name, stored, size, note, uploaded_at, uploaded_by';
+      const copyF = db.prepare(`INSERT INTO attachments (section_id, ${fcols}) SELECT ?, ${fcols} FROM attachments WHERE section_id = ? ORDER BY id`);
       for (const s of db.prepare('SELECT * FROM sections WHERE project_id = ? ORDER BY sort, id').all(from.id)) {
-        copyT.run(insS.run(pid, s.name, s.sort).lastInsertRowid, s.id);
+        const sid = insS.run(pid, s.name, s.sort).lastInsertRowid;
+        copyT.run(sid, s.id);
+        copyF.run(sid, s.id);
       }
     }
     logChange(pid, req.user, '', '', 'project added', from ? `copy of ${from.name}` : '', name);
@@ -284,7 +290,7 @@ app.post('/api/sections', requireEditor, withProject, (req, res) => {
   const sort = (db.prepare('SELECT MAX(sort) m FROM sections WHERE project_id = ?').get(req.project.id).m || 0) + 10;
   const id = db.prepare('INSERT INTO sections (project_id, name, sort) VALUES (?, ?, ?)').run(req.project.id, name, sort).lastInsertRowid;
   logChange(req.project.id, req.user, name, '', 'section added', '', name);
-  res.json({ id, name, sort, tasks: [] });
+  res.json({ id, name, sort, tasks: [], files: [] });
 });
 
 app.patch('/api/sections/:id', requireEditor, (req, res) => {
@@ -301,8 +307,105 @@ app.delete('/api/sections/:id', requireAdmin, (req, res) => {
   const s = db.prepare('SELECT * FROM sections WHERE id = ? AND project_id IN (SELECT id FROM projects WHERE deleted_at IS NULL)').get(req.params.id);
   if (!s) return res.status(404).json({ error: 'Not found' });
   const n = db.prepare('SELECT COUNT(*) n FROM tasks WHERE section_id = ?').get(s.id).n;
+  const files = db.prepare('SELECT stored FROM attachments WHERE section_id = ?').all(s.id);
   db.prepare('DELETE FROM sections WHERE id = ?').run(s.id);
-  logChange(s.project_id, req.user, s.name, '', 'section deleted', `${n} line items`, '');
+  files.forEach((f) => removeUnused(f.stored));
+  logChange(s.project_id, req.user, s.name, '', 'section deleted', `${n} line items${files.length ? `, ${files.length} files` : ''}`, '');
+  res.json({ ok: true });
+});
+
+// ---------- files attached to a section (quotes) ----------
+const FILES_DIR = path.join(__dirname, '..', 'files');
+fs.mkdirSync(FILES_DIR, { recursive: true });
+const MAX_FILE = 50 * 1024 * 1024;
+// Only these open in the browser; anything else downloads, so an uploaded page can't run as this site.
+const INLINE = { '.pdf': 'application/pdf', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
+
+const FILE_COLS = 'id, section_id, name, size, note, uploaded_at, uploaded_by';
+function sectionFiles(sectionId) {
+  return db.prepare(`SELECT ${FILE_COLS} FROM attachments WHERE section_id = ? ORDER BY id`).all(sectionId);
+}
+function removeUnused(stored) {
+  if (!db.prepare('SELECT 1 FROM attachments WHERE stored = ?').get(stored)) fs.unlink(path.join(FILES_DIR, stored), () => {});
+}
+function findFile(id) {
+  return db.prepare(`SELECT a.*, s.name section_name, s.project_id FROM attachments a JOIN sections s ON s.id = a.section_id
+    WHERE a.id = ? AND s.project_id IN (SELECT id FROM projects WHERE deleted_at IS NULL)`).get(id);
+}
+
+// The request body is the file itself; its name is in ?name=
+app.post('/api/sections/:id/files', requireEditor, (req, res) => {
+  const s = db.prepare('SELECT * FROM sections WHERE id = ? AND project_id IN (SELECT id FROM projects WHERE deleted_at IS NULL)').get(req.params.id);
+  if (!s) return res.status(404).json({ error: 'Not found' });
+  const name = String(req.query.name || '').replace(/[\u0000-\u001f\u007f/\\]/g, ' ').trim().slice(-200);
+  if (!name) return res.status(400).json({ error: 'The file needs a name' });
+  if (Number(req.headers['content-length']) > MAX_FILE) return res.status(413).json({ error: 'Files can be up to 50 MB' });
+
+  const stored = crypto.randomUUID();
+  const full = path.join(FILES_DIR, stored);
+  const out = fs.createWriteStream(full, { flags: 'wx' });
+  let size = 0;
+  let finished = false;
+  const fail = (code, error) => {
+    if (finished) return;
+    finished = true;
+    req.unpipe(out);
+    out.destroy();
+    fs.unlink(full, () => {});
+    req.resume();
+    if (!res.headersSent && !res.destroyed) res.status(code).json({ error });
+  };
+  req.on('data', (c) => { size += c.length; if (size > MAX_FILE) fail(413, 'Files can be up to 50 MB'); });
+  req.on('aborted', () => fail(400, 'Upload stopped'));
+  req.on('error', () => fail(400, 'Upload stopped'));
+  out.on('error', (e) => { if (finished) return; console.error('file upload', e); fail(500, 'Could not save the file'); });
+  out.on('finish', () => {
+    if (finished) return;
+    if (!size) return fail(400, 'That file is empty');
+    try {
+      const id = db.prepare('INSERT INTO attachments (section_id, name, stored, size, uploaded_by) VALUES (?, ?, ?, ?, ?)')
+        .run(s.id, name, stored, size, req.user.name).lastInsertRowid;
+      logChange(s.project_id, req.user, s.name, '', 'file added', '', name);
+      finished = true;
+      res.json(db.prepare(`SELECT ${FILE_COLS} FROM attachments WHERE id = ?`).get(id));
+    } catch (e) {
+      console.error('file upload', e);
+      fail(500, 'Could not save the file');
+    }
+  });
+  req.pipe(out);
+});
+
+app.get('/api/files/:id', requireUser, (req, res) => {
+  const f = findFile(req.params.id);
+  if (!f) return res.status(404).send('File not found');
+  const type = INLINE[path.extname(f.name).toLowerCase()];
+  res.attachment(f.name); // sets a safe filename for any characters
+  if (type && !('download' in req.query)) res.set('Content-Disposition', res.get('Content-Disposition').replace(/^attachment/, 'inline'));
+  res.set('Content-Type', type || 'application/octet-stream');
+  res.set('X-Content-Type-Options', 'nosniff');
+  res.sendFile(f.stored, { root: FILES_DIR, cacheControl: false }, (err) => {
+    if (err && !res.headersSent) res.status(404).send('File not found');
+  });
+});
+
+app.patch('/api/files/:id', requireEditor, (req, res) => {
+  const f = findFile(req.params.id);
+  if (!f) return res.status(404).json({ error: 'Not found' });
+  const note = String((req.body || {}).note || '').trim().slice(0, 500);
+  if (note !== f.note) {
+    db.prepare('UPDATE attachments SET note = ? WHERE id = ?').run(note, f.id);
+    logChange(f.project_id, req.user, f.section_name, f.name, 'file note', f.note, note);
+  }
+  res.json({ ok: true, note });
+});
+
+app.delete('/api/files/:id', requireEditor, (req, res) => {
+  const f = findFile(req.params.id);
+  if (!f) return res.status(404).json({ error: 'Not found' });
+  db.prepare('DELETE FROM attachments WHERE id = ?').run(f.id);
+  removeUnused(f.stored);
+  logChange(f.project_id, req.user, f.section_name, '', 'file deleted', [f.name, f.note].filter(Boolean).join(' · '), '');
   res.json({ ok: true });
 });
 

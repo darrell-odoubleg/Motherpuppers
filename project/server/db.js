@@ -58,6 +58,19 @@ db.exec(`
     old_value TEXT,
     new_value TEXT
   );
+  -- Files (quotes) attached to a section. The bytes are in files/<stored>; copies of a project
+  -- share the same stored file, so it is only removed when no row uses it any more.
+  CREATE TABLE IF NOT EXISTS attachments (
+    id INTEGER PRIMARY KEY,
+    section_id INTEGER NOT NULL REFERENCES sections(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    stored TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    uploaded_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
+    uploaded_by TEXT NOT NULL DEFAULT ''
+  );
+  CREATE INDEX IF NOT EXISTS attachments_section ON attachments(section_id);
   CREATE TABLE IF NOT EXISTS sessions (sid TEXT PRIMARY KEY, data TEXT NOT NULL, expires INTEGER NOT NULL);
 `);
 

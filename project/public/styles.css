@@ -157,6 +157,25 @@ select.status[data-s="Complete"] { color: var(--s-complete); }
 select.status[data-s="N/A"] { color: var(--s-na); }
 select.status option { color: var(--ink); background: var(--card); }
 
+/* files attached to a section */
+.files { padding: 10px 14px; border-top: 1px solid var(--line); }
+.files-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.files-head h3 { margin: 0; font-size: 13px; }
+.drop-hint, .file-info { font-size: 12px; }
+.file { display: flex; align-items: center; gap: 10px; padding: 4px 0; border-top: 1px solid var(--line); }
+.files-head + .file { margin-top: 8px; }
+.file a { flex: 0 1 34%; overflow-wrap: anywhere; font-weight: 600; }
+.file input.cell { flex: 1 1 0; width: auto; }
+.file-info { white-space: nowrap; }
+.sec.file-drop { outline: 3px dashed var(--accent); outline-offset: -3px; }
+@media (hover: none) { .drop-hint { display: none; } }
+@media (max-width: 700px) {
+  .file { flex-wrap: wrap; position: relative; padding-right: 30px; gap: 2px 10px; }
+  .file a, .file input.cell { flex: 1 1 100%; }
+  .file input.cell { border-color: var(--line); }
+  .file .x { position: absolute; top: 4px; right: 0; }
+}
+
 /* drag to arrange */
 .grip { border: 0; background: transparent; color: var(--muted); cursor: grab; font-size: 16px; line-height: 1; padding: 6px 4px; border-radius: 6px; touch-action: none; }
 .grip:hover, .grip:focus-visible { color: var(--accent); background: var(--box); }
@@ -223,7 +242,7 @@ body.is-dragging tr.dragging { pointer-events: none; }
 }
 
 @media print {
-  .top, .toolbar, .project-bar .btn, .sec-foot, .x, .add-section, .toast, .banner { display: none !important; }
+  .top, .toolbar, .project-bar .btn, .files-head .btn, .drop-hint, .sec-foot, .x, .add-section, .toast, .banner { display: none !important; }
   body { background: #fff; color: #000; font-size: 10px; }
   main { max-width: none; padding: 0; }
   .sec { break-inside: auto; border-color: #ccc; }

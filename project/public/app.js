@@ -8,12 +8,12 @@ async function api(url, opts = {}) {
   return j;
 }
 
-function toast(msg) {
+function toast(msg, stay) {
   const t = $('#toast');
   t.textContent = msg;
   t.classList.remove('hidden');
   clearTimeout(toast.t);
-  toast.t = setTimeout(() => t.classList.add('hidden'), 2600);
+  if (!stay) toast.t = setTimeout(() => t.classList.add('hidden'), 2600);
 }
 
 const money = (c) => (c == null ? '' : '$' + (c / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
@@ -201,7 +201,7 @@ function renderSectionTotals(sec, el) {
   $('.sum', el).textContent = s.budget ? moneyShort(s.budget) : '';
   const live = sec.tasks.filter((t) => !isNA(t));
   const done = live.filter((t) => t.status === 'Complete').length;
-  $('.meta', el).textContent = `${done}/${live.length} complete`;
+  $('.meta', el).textContent = `${sec.files.length ? `📎 ${sec.files.length} · ` : ''}${done}/${live.length} complete`;
   const f = $('tfoot', el);
   if (f) f.innerHTML = `<tr><td colspan="6" data-l="">Section total</td><td class="num">${money(s.budget)}</td><td class="num">${money(s.paid)}</td><td class="num">${money(s.due)}</td><td colspan="2"></td></tr>`;
 }
@@ -225,6 +225,20 @@ function row(t) {
     <td data-l="Comments" class="t-com"><textarea class="cell" data-f="comments" rows="1" ${dis} aria-label="Comments">${esc(t.comments)}</textarea>${who ? `<div class="who">${who}</div>` : ''}</td>
     <td class="t-x">${canEdit ? `<button class="x" data-del="${t.id}" title="Delete line item" aria-label="Delete">×</button>` : ''}</td>
   </tr>`;
+}
+
+const fileSize = (n) => (n < 1024 * 1024 ? Math.max(1, Math.round(n / 1024)) + ' KB' : (n / 1048576).toFixed(1) + ' MB');
+function filesHtml(sec) {
+  if (!canEdit && !sec.files.length) return '';
+  return `<div class="files">
+    <div class="files-head"><h3>Quotes &amp; files</h3>${canEdit ? `<button class="btn small" data-attach="${sec.id}">+ Attach files</button><span class="muted drop-hint">or drop them on this section</span>` : ''}</div>
+    ${sec.files.map((f) => `<div class="file" data-fid="${f.id}">
+      <a href="/api/files/${f.id}" target="_blank" rel="noopener">${esc(f.name)}</a>
+      <input class="cell" data-note="${f.id}" value="${esc(f.note)}" ${canEdit ? '' : 'disabled'} maxlength="500" placeholder="${canEdit ? 'Note: contractor, amount…' : ''}" aria-label="Note for ${esc(f.name)}">
+      <span class="muted file-info">${fileSize(f.size)} · ${esc(f.uploaded_by)} · ${new Date(f.uploaded_at).toLocaleDateString()}</span>
+      ${canEdit ? `<button class="x" data-delfile="${f.id}" title="Delete file" aria-label="Delete ${esc(f.name)}">×</button>` : ''}
+    </div>`).join('')}
+  </div>`;
 }
 
 function render() {
@@ -254,6 +268,7 @@ function render() {
           <tbody>${rows.map(row).join('')}</tbody>
           <tfoot></tfoot>
         </table>
+        ${filesHtml(sec)}
         ${canEdit ? `<div class="sec-foot">
           <button class="btn small" data-add="${sec.id}">+ Add line item</button>
           <span class="spacer"></span>
@@ -265,6 +280,14 @@ function render() {
     renderSectionTotals(sec, el);
   }
   if (!shown) wrap.innerHTML = `<div class="panel muted">${data.sections.length ? 'Nothing matches those filters.' : 'This project has no sections yet.'}</div>`;
+}
+
+function findFile(id) {
+  for (const s of data.sections) {
+    const f = s.files.find((x) => x.id === id);
+    if (f) return { sec: s, f };
+  }
+  return {};
 }
 
 function findTask(id) {
@@ -307,6 +330,16 @@ sectionsEl.addEventListener('click', async (e) => {
       await api(`/api/tasks/${t.id}`, { method: 'DELETE' });
       sec.tasks = sec.tasks.filter((x) => x !== t);
       render();
+    } else if (b.dataset.attach) {
+      attachTo = Number(b.dataset.attach);
+      filePick.value = '';
+      filePick.click();
+    } else if (b.dataset.delfile) {
+      const { sec, f } = findFile(Number(b.dataset.delfile));
+      if (!f || !confirm(`Delete the file "${f.name}" from ${sec.name}? This can't be undone.`)) return;
+      await api(`/api/files/${f.id}`, { method: 'DELETE' });
+      sec.files = sec.files.filter((x) => x !== f);
+      render();
     } else if (b.dataset.rename) {
       const sec = data.sections.find((s) => s.id === Number(b.dataset.rename));
       const name = prompt('Section name:', sec.name);
@@ -316,7 +349,7 @@ sectionsEl.addEventListener('click', async (e) => {
       render();
     } else if (b.dataset.delsec) {
       const sec = data.sections.find((s) => s.id === Number(b.dataset.delsec));
-      if (!confirm(`Delete the whole "${sec.name}" section and its ${sec.tasks.length} line items? This can't be undone.`)) return;
+      if (!confirm(`Delete the whole "${sec.name}" section and its ${sec.tasks.length} line items${sec.files.length ? ` and ${sec.files.length} attached files` : ''}? This can't be undone.`)) return;
       await api(`/api/sections/${sec.id}`, { method: 'DELETE' });
       data.sections = data.sections.filter((s) => s !== sec);
       render();
@@ -326,9 +359,76 @@ sectionsEl.addEventListener('click', async (e) => {
   }
 });
 
+// ---------- files ----------
+const filePick = $('#filePick');
+let attachTo = null;
+filePick.addEventListener('change', () => { if (filePick.files.length) uploadFiles(attachTo, [...filePick.files]); });
+
+async function uploadFiles(sid, files) {
+  const failed = [];
+  let added = 0;
+  for (const [i, file] of files.entries()) {
+    toast(`Uploading ${file.name}${files.length > 1 ? ` (${i + 1} of ${files.length})` : ''}…`, true);
+    try {
+      if (file.size > 50 * 1024 * 1024) throw new Error('files can be up to 50 MB');
+      const r = await fetch(`/api/sections/${sid}/files?name=${encodeURIComponent(file.name)}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || `error ${r.status}`);
+      added++;
+      // looked up each time: the page may have reloaded its data during the upload
+      const sec = data.sections.find((s) => s.id === sid);
+      if (sec && !sec.files.some((f) => f.id === j.id)) sec.files.push(j);
+    } catch (err) {
+      failed.push(`${file.name}: ${err.message}`);
+    }
+  }
+  render();
+  toast(added ? `Attached ${added} file${added > 1 ? 's' : ''}` : 'Nothing was attached');
+  if (failed.length) alert(`Not attached:\n${failed.join('\n')}`);
+}
+
+sectionsEl.addEventListener('change', async (e) => {
+  const id = Number(e.target.dataset.note);
+  if (!id) return;
+  const { f } = findFile(id);
+  try {
+    f.note = (await api(`/api/files/${id}`, { method: 'PATCH', body: { note: e.target.value } })).note;
+    e.target.classList.remove('bad');
+    e.target.classList.add('saved');
+    setTimeout(() => e.target.classList.remove('saved'), 900);
+  } catch (err) {
+    e.target.classList.add('bad');
+    toast(err.message);
+  }
+});
+
+const hasFiles = (e) => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+const markDrop = (sec) => sectionsEl.querySelectorAll('.sec').forEach((s) => s.classList.toggle('file-drop', s === sec));
+// a file dropped anywhere else must not make the browser leave the page
+document.addEventListener('dragover', (e) => {
+  if (!hasFiles(e)) return;
+  e.preventDefault();
+  const sec = canEdit && e.target.closest('.sec');
+  e.dataTransfer.dropEffect = sec ? 'copy' : 'none';
+  markDrop(sec || null);
+});
+document.addEventListener('dragleave', (e) => { if (!e.relatedTarget) markDrop(null); });
+document.addEventListener('drop', (e) => {
+  if (!hasFiles(e)) return;
+  e.preventDefault();
+  markDrop(null);
+  const sec = canEdit && e.target.closest('.sec');
+  if (!sec || !e.dataTransfer.files.length) return;
+  const sid = Number(sec.dataset.sid);
+  open.add(sid); store.set('open', [...open]);
+  uploadFiles(sid, [...e.dataTransfer.files]);
+});
+
 sectionsEl.addEventListener('keydown', (e) => {
   if ((e.key === 'Enter' || e.key === ' ') && e.target.classList.contains('sec-head')) { e.preventDefault(); e.target.click(); }
   if (e.key === 'Enter' && e.target.matches('input.cell')) e.target.blur();
+  if (e.key === 'Escape' && e.target.dataset.note) { e.target.value = findFile(Number(e.target.dataset.note)).f.note; e.target.blur(); return; }
   if (e.key === 'Escape' && e.target.matches('.cell')) {
     const { t } = findTask(Number(e.target.closest('tr').dataset.id));
     const f = e.target.dataset.f;
