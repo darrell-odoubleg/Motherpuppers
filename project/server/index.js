@@ -103,17 +103,30 @@ const MONEY_FIELDS = ['budget', 'paid'];
 
 function fmtMoney(c) { return c == null ? '' : '$' + (c / 100).toLocaleString('en-US', { minimumFractionDigits: 2 }); }
 
-function logChange(user, section, task, field, oldV, newV) {
-  db.prepare('INSERT INTO activity (user_id, user_name, section, task, field, old_value, new_value) VALUES (?, ?, ?, ?, ?, ?, ?)')
-    .run(user.id, user.name, section, task, field, oldV == null ? '' : String(oldV), newV == null ? '' : String(newV));
+function logChange(projectId, user, section, task, field, oldV, newV) {
+  db.prepare('INSERT INTO activity (project_id, user_id, user_name, section, task, field, old_value, new_value) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(projectId, user.id, user.name, section, task, field, oldV == null ? '' : String(oldV), newV == null ? '' : String(newV));
 }
 
-app.get('/api/project', requireUser, (req, res) => {
-  const sections = db.prepare('SELECT * FROM sections ORDER BY sort, id').all();
+const listProjects = () => db.prepare('SELECT id, name FROM projects ORDER BY sort, id').all();
+
+// Which project a request is about; with none given it's the first one.
+function withProject(req, res, next) {
+  const id = req.query.project || (req.body || {}).project_id;
+  const list = listProjects();
+  req.project = id ? list.find((p) => p.id === Number(id)) : list[0];
+  if (!req.project) return res.status(404).json({ error: 'Project not found' });
+  next();
+}
+
+app.get('/api/project', requireUser, withProject, (req, res) => {
+  const sections = db.prepare('SELECT * FROM sections WHERE project_id = ? ORDER BY sort, id').all(req.project.id);
   const tasks = db.prepare(`
     SELECT t.*, u.name updated_by_name FROM tasks t LEFT JOIN users u ON u.id = t.updated_by
     ORDER BY t.sort, t.id`).all();
   res.json({
+    projects: listProjects(),
+    project: req.project,
     statuses: STATUSES,
     sections: sections.map((s) => ({ ...s, tasks: tasks.filter((t) => t.section_id === s.id) })),
   });
@@ -136,7 +149,7 @@ function cleanText(field, v) {
 }
 
 app.patch('/api/tasks/:id', requireEditor, (req, res) => {
-  const t = db.prepare('SELECT t.*, s.name section_name FROM tasks t JOIN sections s ON s.id = t.section_id WHERE t.id = ?').get(req.params.id);
+  const t = db.prepare('SELECT t.*, s.name section_name, s.project_id FROM tasks t JOIN sections s ON s.id = t.section_id WHERE t.id = ?').get(req.params.id);
   if (!t) return res.status(404).json({ error: 'Not found' });
   const body = req.body || {};
   const updates = {};
@@ -154,7 +167,7 @@ app.patch('/api/tasks/:id', requireEditor, (req, res) => {
         .run({ ...Object.fromEntries(changed.map((f) => [f, updates[f]])), uid: req.user.id, id: t.id });
       for (const f of changed) {
         const money = MONEY_FIELDS.includes(f);
-        logChange(req.user, t.section_name, updates.task || t.task, f, money ? fmtMoney(t[f]) : t[f], money ? fmtMoney(updates[f]) : updates[f]);
+        logChange(t.project_id, req.user, t.section_name, updates.task || t.task, f, money ? fmtMoney(t[f]) : t[f], money ? fmtMoney(updates[f]) : updates[f]);
       }
     })();
   }
@@ -169,15 +182,15 @@ app.post('/api/sections/:id/tasks', requireEditor, (req, res) => {
   const sort = (db.prepare('SELECT MAX(sort) m FROM tasks WHERE section_id = ?').get(s.id).m || 0) + 10;
   const id = db.prepare(`INSERT INTO tasks (section_id, task, sort, updated_at, updated_by)
     VALUES (?, ?, ?, strftime('%Y-%m-%dT%H:%M:%SZ','now'), ?)`).run(s.id, name, sort, req.user.id).lastInsertRowid;
-  logChange(req.user, s.name, name, 'added', '', name);
+  logChange(s.project_id, req.user, s.name, name, 'added', '', name);
   res.json(db.prepare('SELECT * FROM tasks WHERE id = ?').get(id));
 });
 
 app.delete('/api/tasks/:id', requireEditor, (req, res) => {
-  const t = db.prepare('SELECT t.*, s.name section_name FROM tasks t JOIN sections s ON s.id = t.section_id WHERE t.id = ?').get(req.params.id);
+  const t = db.prepare('SELECT t.*, s.name section_name, s.project_id FROM tasks t JOIN sections s ON s.id = t.section_id WHERE t.id = ?').get(req.params.id);
   if (!t) return res.status(404).json({ error: 'Not found' });
   db.prepare('DELETE FROM tasks WHERE id = ?').run(t.id);
-  logChange(req.user, t.section_name, t.task, 'deleted', `${t.assigned} ${fmtMoney(t.budget)}`.trim(), '');
+  logChange(t.project_id, req.user, t.section_name, t.task, 'deleted', `${t.assigned} ${fmtMoney(t.budget)}`.trim(), '');
   res.json({ ok: true });
 });
 
@@ -188,9 +201,9 @@ app.put('/api/sections/:id/order', requireEditor, (req, res) => {
   if (!s) return res.status(404).json({ error: 'Not found' });
   const ids = Array.isArray((req.body || {}).ids) ? req.body.ids.map(Number) : null;
   if (!ids || !ids.length || new Set(ids).size !== ids.length) return res.status(400).json({ error: 'Bad order' });
-  const find = db.prepare('SELECT t.id, t.task, t.section_id, s.name section_name FROM tasks t JOIN sections s ON s.id = t.section_id WHERE t.id = ?');
+  const find = db.prepare('SELECT t.id, t.task, t.section_id, s.name section_name, s.project_id FROM tasks t JOIN sections s ON s.id = t.section_id WHERE t.id = ?');
   const before = ids.map((id) => find.get(id));
-  if (before.some((t) => !t)) return res.status(400).json({ error: 'Unknown line item — reload the page' });
+  if (before.some((t) => !t || t.project_id !== s.project_id)) return res.status(400).json({ error: 'Unknown line item — reload the page' });
   const current = db.prepare('SELECT id FROM tasks WHERE section_id = ?').all(s.id).map((r) => r.id);
   if (current.some((id) => !ids.includes(id))) return res.status(409).json({ error: 'This section changed — reload the page' });
 
@@ -203,18 +216,18 @@ app.put('/api/sections/:id/order', requireEditor, (req, res) => {
     ids.forEach((id, i) => upd.run(s.id, (i + 1) * 10, id));
     if (moved) {
       const from = moved.section_id === s.id ? `#${oldPos}` : `${moved.section_name}`;
-      logChange(req.user, s.name, moved.task, 'moved', from, `#${ids.indexOf(moved.id) + 1}${moved.section_id === s.id ? '' : ` in ${s.name}`}`);
+      logChange(s.project_id, req.user, s.name, moved.task, 'moved', from, `#${ids.indexOf(moved.id) + 1}${moved.section_id === s.id ? '' : ` in ${s.name}`}`);
     }
   })();
   res.json({ ok: true });
 });
 
-app.post('/api/sections', requireEditor, (req, res) => {
+app.post('/api/sections', requireEditor, withProject, (req, res) => {
   const name = String((req.body || {}).name || '').trim().slice(0, 200);
   if (!name) return res.status(400).json({ error: 'Name is required' });
-  const sort = (db.prepare('SELECT MAX(sort) m FROM sections').get().m || 0) + 10;
-  const id = db.prepare('INSERT INTO sections (name, sort) VALUES (?, ?)').run(name, sort).lastInsertRowid;
-  logChange(req.user, name, '', 'section added', '', name);
+  const sort = (db.prepare('SELECT MAX(sort) m FROM sections WHERE project_id = ?').get(req.project.id).m || 0) + 10;
+  const id = db.prepare('INSERT INTO sections (project_id, name, sort) VALUES (?, ?, ?)').run(req.project.id, name, sort).lastInsertRowid;
+  logChange(req.project.id, req.user, name, '', 'section added', '', name);
   res.json({ id, name, sort, tasks: [] });
 });
 
@@ -224,7 +237,7 @@ app.patch('/api/sections/:id', requireEditor, (req, res) => {
   const name = String((req.body || {}).name || '').trim().slice(0, 200);
   if (!name) return res.status(400).json({ error: 'Name is required' });
   db.prepare('UPDATE sections SET name = ? WHERE id = ?').run(name, s.id);
-  if (name !== s.name) logChange(req.user, name, '', 'section renamed', s.name, name);
+  if (name !== s.name) logChange(s.project_id, req.user, name, '', 'section renamed', s.name, name);
   res.json({ ok: true });
 });
 
@@ -233,37 +246,37 @@ app.delete('/api/sections/:id', requireAdmin, (req, res) => {
   if (!s) return res.status(404).json({ error: 'Not found' });
   const n = db.prepare('SELECT COUNT(*) n FROM tasks WHERE section_id = ?').get(s.id).n;
   db.prepare('DELETE FROM sections WHERE id = ?').run(s.id);
-  logChange(req.user, s.name, '', 'section deleted', `${n} line items`, '');
+  logChange(s.project_id, req.user, s.name, '', 'section deleted', `${n} line items`, '');
   res.json({ ok: true });
 });
 
 // Exports only carry line items that have a price (budget or paid) filled in.
-function pricedRows() {
+function pricedRows(projectId) {
   return db.prepare(`SELECT s.name section, t.* FROM tasks t JOIN sections s ON s.id = t.section_id
-    WHERE t.budget IS NOT NULL OR t.paid IS NOT NULL ORDER BY s.sort, s.id, t.sort, t.id`).all()
+    WHERE s.project_id = ? AND (t.budget IS NOT NULL OR t.paid IS NOT NULL) ORDER BY s.sort, s.id, t.sort, t.id`).all(projectId)
     .map((r) => ({ ...r, due: (r.budget || 0) - (r.paid || 0) }));
 }
-const exportName = (ext) => `mother-puppers-construction-${new Date().toISOString().slice(0, 10)}.${ext}`;
+const exportName = (project, ext) => `mother-puppers-construction-${project.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${new Date().toISOString().slice(0, 10)}.${ext}`;
 
-app.get('/api/export.csv', requireUser, (req, res) => {
+app.get('/api/export.csv', requireUser, withProject, (req, res) => {
   const q = (v) => `"${String(v == null ? '' : v).replace(/"/g, '""')}"`;
   const m = (c) => (c == null ? '' : (c / 100).toFixed(2));
   const lines = [['Section', 'Task', 'Assigned To', 'Start Date', 'End Date', 'Status', 'Budget', 'Already Paid', 'Due', 'Comments'].map(q).join(',')];
-  for (const r of pricedRows()) {
+  for (const r of pricedRows(req.project.id)) {
     lines.push([r.section, r.task, r.assigned, r.start_date, r.end_date, r.status, m(r.budget), m(r.paid), m(r.due), r.comments].map(q).join(','));
   }
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-  res.setHeader('Content-Disposition', `attachment; filename="${exportName('csv')}"`);
+  res.setHeader('Content-Disposition', `attachment; filename="${exportName(req.project, 'csv')}"`);
   res.send(lines.join('\r\n'));
 });
 
-app.get('/api/export.pdf', requireUser, (req, res) => {
+app.get('/api/export.pdf', requireUser, withProject, (req, res) => {
   const PDFDocument = require('pdfkit');
-  const rows = pricedRows();
+  const rows = pricedRows(req.project.id);
   const doc = new PDFDocument({ size: 'LETTER', layout: 'landscape', margin: 36, bufferPages: true,
     info: { Title: 'Mother Puppers Construction — Priced Line Items' } });
   res.setHeader('Content-Type', 'application/pdf');
-  res.setHeader('Content-Disposition', `attachment; filename="${exportName('pdf')}"`);
+  res.setHeader('Content-Disposition', `attachment; filename="${exportName(req.project, 'pdf')}"`);
   doc.pipe(res);
 
   const PURPLE = '#7357a4', LINE = '#e5e0ec', MUTED = '#6b6775', INK = '#2a2a2a';
@@ -301,7 +314,7 @@ app.get('/api/export.pdf', requireUser, (req, res) => {
   // title block
   const logo = path.join(__dirname, '..', 'public', 'logo.png');
   doc.image(logo, left, 30, { height: 48 });
-  doc.font('Helvetica-Bold').fontSize(16).fillColor(INK).text('Construction project — priced line items', left + 110, 38, { width: width - 110, align: 'right' });
+  doc.font('Helvetica-Bold').fontSize(16).fillColor(INK).text(`Construction project (${req.project.name}) — priced line items`, left + 110, 38, { width: width - 110, align: 'right' });
   doc.font('Helvetica').fontSize(9).fillColor(MUTED)
     .text(`${rows.length} line items · exported ${new Date().toLocaleDateString('en-US', { timeZone: 'America/Denver', month: 'long', day: 'numeric', year: 'numeric' })}`, left + 110, 60, { width: width - 110, align: 'right' });
   doc.x = left;
@@ -343,7 +356,7 @@ app.get('/api/export.pdf', requireUser, (req, res) => {
 // ---------- admin ----------
 app.get('/api/activity', requireUser, (req, res) => {
   const limit = Math.min(Number(req.query.limit) || 200, 1000);
-  res.json(db.prepare('SELECT * FROM activity ORDER BY id DESC LIMIT ?').all(limit));
+  res.json(db.prepare('SELECT a.*, p.name project FROM activity a LEFT JOIN projects p ON p.id = a.project_id ORDER BY a.id DESC LIMIT ?').all(limit));
 });
 
 app.get('/api/admin/users', requireAdmin, (req, res) => {

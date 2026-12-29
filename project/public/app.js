@@ -66,7 +66,21 @@ async function start() {
 }
 
 async function load() {
-  data = await api('/api/project');
+  let want = store.get('project', null);
+  let next;
+  try {
+    next = await api('/api/project' + (want ? `?project=${want}` : ''));
+  } catch (err) {
+    if (err.status !== 404 || !want) throw err;
+    next = await api('/api/project'); // the remembered project is gone: show the first one
+    want = next.project.id;
+    store.set('project', want);
+  }
+  if (store.get('project', null) !== want) return; // switched again while this was loading
+  data = next;
+  $('#project').innerHTML = data.projects.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
+  $('#project').value = data.project.id;
+  for (const ext of ['csv', 'pdf']) $('#' + ext).href = `/api/export.${ext}?project=${data.project.id}`;
   const sf = $('#statusFilter');
   if (sf.options.length === 1) {
     for (const s of data.statuses) sf.insertAdjacentHTML('beforeend', `<option value="${esc(s || '__blank')}">${esc(s || 'No status')}</option>`);
@@ -76,6 +90,17 @@ async function load() {
   }
   render();
 }
+
+$('#project').addEventListener('change', async (e) => {
+  store.set('project', Number(e.target.value));
+  try {
+    await load();
+  } catch (err) {
+    store.set('project', data.project.id);
+    e.target.value = data.project.id;
+    toast(err.message);
+  }
+});
 
 // ---------- filters ----------
 function matches(t) {
@@ -93,8 +118,8 @@ $('#q').addEventListener('input', render);
 for (const id of ['statusFilter', 'hideNA', 'onlyMoney']) {
   $('#' + id).addEventListener('change', (e) => { store.set(id === 'statusFilter' ? 'status' : id, e.target.type === 'checkbox' ? e.target.checked : e.target.value); render(); });
 }
-$('#expandAll').addEventListener('click', () => { open = new Set(data.sections.map((s) => s.id)); store.set('open', [...open]); render(); });
-$('#collapseAll').addEventListener('click', () => { open = new Set(); store.set('open', []); render(); });
+$('#expandAll').addEventListener('click', () => { for (const s of data.sections) open.add(s.id); store.set('open', [...open]); render(); });
+$('#collapseAll').addEventListener('click', () => { for (const s of data.sections) open.delete(s.id); store.set('open', [...open]); render(); });
 $('#print').addEventListener('click', () => window.print());
 
 // ---------- totals ----------
@@ -445,7 +470,7 @@ $('#addSection').addEventListener('click', async () => {
   const name = prompt('New section name:');
   if (!name || !name.trim()) return;
   try {
-    const s = await api('/api/sections', { method: 'POST', body: { name: name.trim().toUpperCase() } });
+    const s = await api('/api/sections', { method: 'POST', body: { name: name.trim().toUpperCase(), project_id: data.project.id } });
     data.sections.push(s);
     open.add(s.id); store.set('open', [...open]);
     render();

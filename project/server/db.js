@@ -17,8 +17,14 @@ db.exec(`
     active INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
+  CREATE TABLE IF NOT EXISTS projects (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    sort INTEGER NOT NULL DEFAULT 0
+  );
   CREATE TABLE IF NOT EXISTS sections (
     id INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL DEFAULT 1,
     name TEXT NOT NULL,
     sort INTEGER NOT NULL DEFAULT 0
   );
@@ -42,6 +48,7 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS activity (
     id INTEGER PRIMARY KEY,
     at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
+    project_id INTEGER NOT NULL DEFAULT 1,
     user_id INTEGER,
     user_name TEXT NOT NULL,
     section TEXT NOT NULL DEFAULT '',
@@ -52,6 +59,16 @@ db.exec(`
   );
   CREATE TABLE IF NOT EXISTS sessions (sid TEXT PRIMARY KEY, data TEXT NOT NULL, expires INTEGER NOT NULL);
 `);
+
+// There was only one project before 2026-12-29: everything from then belongs to project 1.
+for (const table of ['sections', 'activity']) {
+  if (!db.pragma(`table_info(${table})`).some((c) => c.name === 'project_id')) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN project_id INTEGER NOT NULL DEFAULT 1`);
+  }
+}
+if (!db.prepare('SELECT COUNT(*) n FROM projects').get().n) {
+  db.prepare("INSERT INTO projects (id, name, sort) VALUES (1, 'Original', 10)").run();
+}
 
 function hashPassword(pw) {
   const salt = crypto.randomBytes(16).toString('hex');

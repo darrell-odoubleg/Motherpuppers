@@ -19,8 +19,8 @@
 <main>
   <section class="panel">
     <table class="list">
-      <thead><tr><th>When</th><th>Who</th><th>Section</th><th>Line item</th><th>Field</th><th>From</th><th>To</th></tr></thead>
-      <tbody id="rows"><tr><td colspan="7" class="muted">Loading…</td></tr></tbody>
+      <thead><tr><th>When</th><th>Who</th><th>Project</th><th>Section</th><th>Line item</th><th>Field</th><th>From</th><th>To</th></tr></thead>
+      <tbody id="rows"><tr><td colspan="8" class="muted">Loading…</td></tr></tbody>
     </table>
   </section>
 </main>
@@ -29,9 +29,9 @@ const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&':
 const LABELS = { task: 'Task', assigned: 'Assigned to', start_date: 'Start date', end_date: 'End date', status: 'Status', budget: 'Budget', paid: 'Already paid', comments: 'Comments', moved: 'Moved' };
 fetch('/api/activity?limit=500').then((r) => { if (r.status === 401) location.href = '/'; return r.json(); }).then((rows) => {
   document.getElementById('rows').innerHTML = rows.length ? rows.map((a) => `<tr>
-    <td style="white-space:nowrap">${new Date(a.at).toLocaleString()}</td><td>${esc(a.user_name)}</td><td>${esc(a.section)}</td><td>${esc(a.task)}</td>
+    <td style="white-space:nowrap">${new Date(a.at).toLocaleString()}</td><td>${esc(a.user_name)}</td><td>${esc(a.project)}</td><td>${esc(a.section)}</td><td>${esc(a.task)}</td>
     <td>${esc(LABELS[a.field] || a.field)}</td><td class="muted">${esc(a.old_value)}</td><td>${esc(a.new_value)}</td></tr>`).join('')
-    : '<tr><td colspan="7" class="muted">No changes yet.</td></tr>';
+    : '<tr><td colspan="8" class="muted">No changes yet.</td></tr>';
 });
 </script>
 </body>

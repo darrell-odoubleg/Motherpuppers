@@ -35,6 +35,7 @@
     </div>
   </header>
   <main>
+    <div class="project-bar"><label for="project">Project</label><select id="project"></select></div>
     <section class="tiles" id="tiles"></section>
 
     <div class="toolbar">
@@ -45,8 +46,8 @@
       <span class="spacer"></span>
       <button class="btn" id="expandAll">Expand all</button>
       <button class="btn" id="collapseAll">Collapse all</button>
-      <a class="btn" href="/api/export.csv" title="Download a CSV of line items that have a price">CSV</a>
-      <a class="btn" href="/api/export.pdf" title="Download a PDF of line items that have a price">PDF</a>
+      <a class="btn" id="csv" href="/api/export.csv" title="Download a CSV of line items that have a price">CSV</a>
+      <a class="btn" id="pdf" href="/api/export.pdf" title="Download a PDF of line items that have a price">PDF</a>
       <button class="btn" id="print">Print</button>
     </div>
 
